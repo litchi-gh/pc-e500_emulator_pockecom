@@ -944,7 +944,7 @@ internal sealed class MainForm : Form
     }
     /// <summary>ウィンドウのタイトル：外観の機種名と、このアプリの版。</summary>
     /// <param name="model">外観の機種名</param>
-    internal static string Title(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeCom";
+    internal static string Title(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeComE500";
     /// <summary>本体の外観を変える。枠のない表示なら、ウィンドウを新しいケースの大きさに合わせ直す（拡大率は保つ）。</summary>
     /// <param name="model">HardwareSettings.Appearances のどれか</param>
     void SetAppearance(string model) {

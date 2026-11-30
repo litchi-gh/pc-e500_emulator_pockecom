@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Version>0.2.1</Version>
-    <Product>PC-E500 Emulator (PokeCom)</Product>
+    <Product>PC-E500 Emulator (PokeComE500)</Product>
   </PropertyGroup>
   <!-- The core of the system built for: named by the runtime identifier, or the one building. -->
   <PropertyGroup>

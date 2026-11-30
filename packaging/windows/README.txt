@@ -1,4 +1,4 @@
-pokecom for Windows @VERSION@ - SHARP PC-E500 series emulator, command line and MCP server
+pokecom-e500 for Windows @VERSION@ - SHARP PC-E500 series emulator, command line and MCP server
 https://github.com/litchi-gh/pc-e500_emulator_pockecom
 
 動作環境 / Requirements: Windows 10 / 11 (x64)
@@ -6,7 +6,7 @@ https://github.com/litchi-gh/pc-e500_emulator_pockecom
 PowerShell かコマンドプロンプトで、このフォルダに移って使います。
 In PowerShell or the Command Prompt, in this folder:
 
-  .\pokecom help
+  .\pokecom-e500 help
 
 ROMイメージは含まれていません。お手持ちの実機から吸い出した ROM を rom\ フォルダに
 置くか、--rom で指定してください。

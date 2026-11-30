@@ -14,14 +14,14 @@ for project in src/avalonia/*.csproj src/cli/*.csproj; do
 done
 OUT=$WORK/$NAME
 mkdir -p "$OUT/manual" dist
-for f in PC-E500 pokecom libe500core.so libSkiaSharp.so libHarfBuzzSharp.so; do cp "$WORK/out/$f" "$OUT/"; done
+for f in PC-E500 pokecom-e500 libe500core.so libSkiaSharp.so libHarfBuzzSharp.so; do cp "$WORK/out/$f" "$OUT/"; done
 cp src/avalonia/pc-e500.png LICENSE docs/THIRD_PARTY_NOTICES.md third_party/dotnet/DOTNET-*.txt third_party/avalonia/*.txt "$OUT/"
 sed "s/@VERSION@/$VERSION/" packaging/linux/README.txt > "$OUT/README.txt"
 cp -r app/manual/*.html app/manual/images app/manual/images-en "$OUT/manual/"
 mkdir "$OUT/rom" "$OUT/ram" "$OUT/drive-x"
 find "$OUT" -type d -exec chmod 755 {} +
 find "$OUT" -type f -exec chmod 644 {} +
-chmod 755 "$OUT/PC-E500" "$OUT/pokecom"
+chmod 755 "$OUT/PC-E500" "$OUT/pokecom-e500"
 tar czf "dist/$NAME.tar.gz" --owner=0 --group=0 -C "$WORK" "$NAME"
 # The .deb: the program in /opt, its data per user in ~/.local/share/PockeComE500 (told by the marker).
 DEB=$WORK/deb
@@ -30,7 +30,7 @@ cp -r "$OUT/." "$DEB/opt/pc-e500/"
 rmdir "$DEB/opt/pc-e500/rom" "$DEB/opt/pc-e500/ram" "$DEB/opt/pc-e500/drive-x"
 cp packaging/linux/PockeComE500.installed "$DEB/opt/pc-e500/"
 ln -s /opt/pc-e500/PC-E500 "$DEB/usr/bin/pc-e500"
-ln -s /opt/pc-e500/pokecom "$DEB/usr/bin/pokecom"
+ln -s /opt/pc-e500/pokecom-e500 "$DEB/usr/bin/pokecom-e500"
 cp packaging/linux/pc-e500.desktop "$DEB/usr/share/applications/"
 cp src/avalonia/pc-e500.png "$DEB/usr/share/icons/hicolor/256x256/apps/"
 sed -e "s/@VERSION@/$VERSION/" -e "s/@SIZE@/$(du -sk "$DEB/opt" | cut -f1)/" packaging/linux/control > "$DEB/DEBIAN/control"

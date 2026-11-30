@@ -16,7 +16,7 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
-#define AppName "PC-E500 Emulator (PokeCom)"
+#define AppName "PC-E500 Emulator (PokeComE500)"
 #ifndef AppSource
   #define AppSource "..\dist\stage"
 #endif

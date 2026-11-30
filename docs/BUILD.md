@@ -19,7 +19,7 @@ cd Emulator
 flowchart TB
   D["src/desktop<br/>Windows の画面（WinForms）"] --> U["src/ui<br/>2つの画面で共通の部品"]
   A["src/avalonia<br/>Ubuntu の画面（Avalonia）"] --> U
-  C["src/cli<br/>pokecom（コマンド・MCP）"] --> S
+  C["src/cli<br/>pokecom-e500（コマンド・MCP）"] --> S
   U --> S["src/shared<br/>C# の共通部分"]
   S --> N["src/native<br/>CPU とハードウェア（C++）"]
 ```
@@ -28,7 +28,7 @@ flowchart TB
 - `src/shared/`: DLL の呼び出し、BASIC のファイル、RAM の構成、液晶の文字の読み取りなど、全部のプログラムで使うもの
 - `src/ui/`: 液晶・本体の配置・パッドの割り当て・プログラム読込など、2つの画面のあるプログラムで使うもの
 - `src/avalonia/`: Ubuntu の画面（Avalonia）
-- `src/cli/`: `pokecom`。コマンドと MCP のツールは `Ops.cs` の1つの表から作ります
+- `src/cli/`: `pokecom-e500`。コマンドと MCP のツールは `Ops.cs` の1つの表から作ります
 - `src/desktop/`: C# / Windows Formsの画面・入力・保存（`Lang.cs` が言語切替。表示文字列は使用箇所で `L.T(日本語, 英語)` と書きます）
 - `tests/test_core.cpp`: CPU・全RAM容量・デバッガ書込み・LCD・タイマー・音声・CE-140F・CE-126P と11ピンのバス・保存形式（2万あまりのチェック）
 - `src/desktop/ManualShots.cs`: 取扱説明書用の画面画像の生成（`--manual-shots`）
@@ -36,9 +36,9 @@ flowchart TB
 - `tests/test_hardware.py`: 実ROMから全RAM容量、E650/U6000の増設RAM、E500Sの内蔵RAM、BATTの表示シンボル、ON＋RESETのオールリセット、BEEP波形とキークリックの時間、複数ブロック／ASCII保存・復元、連続ファイルとファイル操作を検証
 - `tests/test_roms.py`: `app/rom` にあるすべての ROM で、起動・計算・プログラム・CE-140F への SAVE と LOAD・LPRINT を試す（各段階の画面は `tests/output/roms/`）
 - `installer/`、`package.ps1`: インストーラーの定義と、zip とインストーラーを作るスクリプト
-- `tests/test_cli.py`: `pokecom` のコマンド・スクリプト・MCP と、マニュアルのコマンド一覧の漏れ
+- `tests/test_cli.py`: `pokecom-e500` のコマンド・スクリプト・MCP と、マニュアルのコマンド一覧の漏れ
 - `tests/test_cassette.cpp`: カセットの信号とコンテナ形式
-- `.github/workflows/`: GitHub の Mac での `pokecom` のビルドとコアのテスト（手動、または `ci/` で始まるブランチ）
+- `.github/workflows/`: GitHub の Mac での `pokecom-e500` のビルドとコアのテスト（手動、または `ci/` で始まるブランチ）
 - `tests/output/`: テスト結果と画面画像
 - `third_party/pockemul/`: 移植元のソースとライセンス
 
@@ -52,12 +52,12 @@ g++ と .NET 10 SDK を使います。`tests/test_cli.py` には、`app/rom` に
 sh tools/build-native.sh                        # bin/ に libe500core.so
 sh tools/test-native.sh                         # コアのテスト
 dotnet build src/avalonia -c Release            # 画面のあるもの
-dotnet build src/cli -c Release                 # pokecom
+dotnet build src/cli -c Release                 # pokecom-e500
 python3 tests/test_cli.py
 sh tools/package-linux.sh                       # dist/ に tar.gz と .deb
 ```
 
-## macOS（pokecom）
+## macOS（pokecom-e500）
 
 Xcode のコマンドラインツールと .NET 10 SDK を使います。`dist/` に Apple シリコン用と Intel 用の tar.gz ができます。
 
@@ -66,7 +66,7 @@ sh tools/package-macos.sh
 CXX=clang++ sh tools/test-native.sh
 ```
 
-Windows の `pokecom` は `package.ps1` が zip にします（`tools/package-pokecom.ps1` だけでも作れます）。単独でビルドするなら、`build.ps1` のあとに `dotnet build src/cli -c Release` です。
+Windows の `pokecom-e500` は `package.ps1` が zip にします（`tools/package-pokecom-e500.ps1` だけでも作れます）。単独でビルドするなら、`build.ps1` のあとに `dotnet build src/cli -c Release` です。
 
 ## install.sh（Ubuntu・Mac）
 

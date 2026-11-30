@@ -1,6 +1,6 @@
-# 17. pokecom command reference
+# 17. pokecom-e500 command reference
 
-Every command of [chapter 16](16_CLI.md); `pokecom help <command>` shows the same. The MCP tools ([chapter 18](18_MCP.md)) are these too, with `_` for each `-` in a name.
+Every command of [chapter 16](16_CLI.md); `pokecom-e500 help <command>` shows the same. The MCP tools ([chapter 18](18_MCP.md)) are these too, with `_` for each `-` in a name.
 
 - `<...>` is required and `[...]` may be left out. Any argument can also be written `--name value`.
 - A number in parentheses is the value when it is left out. Seconds are the machine's own.
@@ -10,7 +10,7 @@ Every command of [chapter 16](16_CLI.md); `pokecom help <command>` shows the sam
 
 | Option | |
 |---|---|
-| `--rom <file>` | ROM image (else POKECOM_ROM, or one in a rom folder) |
+| `--rom <file>` | ROM image (else POKECOM_E500_ROM, or one in a rom folder) |
 | `--ram <KB>` | Internal RAM in KB (32) |
 | `--card <file>` | RAM card image file |
 | `--disk <folder>` | Folder for the CE-140F drive X: (else a temporary one) |
@@ -27,7 +27,7 @@ Every command of [chapter 16](16_CLI.md); `pokecom help <command>` shows the sam
 ### start
 
 ```
-pokecom start
+pokecom-e500 start
 ```
 
 Starts a fresh machine (RAM empty) at BASIC's RUN prompt. Other operations start one by themselves; this is for a clean start, another ROM or another set-up.
@@ -42,7 +42,7 @@ Starts a fresh machine (RAM empty) at BASIC's RUN prompt. Other operations start
 ### info
 
 ```
-pokecom info
+pokecom-e500 info
 ```
 
 Tells the ROM, RAM, card, drive, printer, power, symbols lit, machine-code area and free memory.
@@ -50,7 +50,7 @@ Tells the ROM, RAM, card, drive, printer, power, symbols lit, machine-code area 
 ### configure
 
 ```
-pokecom configure
+pokecom-e500 configure
 ```
 
 Changes the set-up. Another RAM size or card switches the machine on afresh (the internal RAM's contents stay when its size does); the rest changes at once.
@@ -67,7 +67,7 @@ Changes the set-up. Another RAM size or card switches the machine on afresh (the
 ### reset
 
 ```
-pokecom reset
+pokecom-e500 reset
 ```
 
 Presses the RESET hole: the CPU, LCD and keys start again, the data stays.
@@ -75,7 +75,7 @@ Presses the RESET hole: the CPU, LCD and keys start again, the data stays.
 ### all-reset
 
 ```
-pokecom all-reset [answer]
+pokecom-e500 all-reset [answer]
 ```
 
 ON+RESET, which asks whether to erase everything.
@@ -87,7 +87,7 @@ ON+RESET, which asks whether to erase everything.
 ### save-state
 
 ```
-pokecom save-state <path>
+pokecom-e500 save-state <path>
 ```
 
 Saves the whole machine to a file, to go back to later (the emulator with a window reads it too).
@@ -99,7 +99,7 @@ Saves the whole machine to a file, to go back to later (the emulator with a wind
 ### load-state
 
 ```
-pokecom load-state <path>
+pokecom-e500 load-state <path>
 ```
 
 Goes back to a saved state (of the same ROM and RAM card size).
@@ -111,7 +111,7 @@ Goes back to a saved state (of the same ROM and RAM card size).
 ### roms
 
 ```
-pokecom roms
+pokecom-e500 roms
 ```
 
 Lists the ROM images found.
@@ -121,7 +121,7 @@ Lists the ROM images found.
 ### run
 
 ```
-pokecom run [file]
+pokecom-e500 run [file]
 ```
 
 Replaces the BASIC program with this one, runs it, and shows the screen and what it printed (LPRINT). Only the last four lines of PRINT stay on the screen: use LPRINT for long output. A BIN is only loaded.
@@ -136,7 +136,7 @@ Replaces the BASIC program with this one, runs it, and shows the screen and what
 ### load
 
 ```
-pokecom load [file]
+pokecom-e500 load [file]
 ```
 
 Loads a program without running it, as the emulator's "Load program" does: BASIC text, one the machine saved, or a BIN with the SAVE M header.
@@ -150,7 +150,7 @@ Loads a program without running it, as the emulator's "Load program" does: BASIC
 ### program
 
 ```
-pokecom program
+pokecom-e500 program
 ```
 
 Reads the BASIC program in the machine, changing nothing.
@@ -163,7 +163,7 @@ Reads the BASIC program in the machine, changing nothing.
 ### exec
 
 ```
-pokecom exec <line>
+pokecom-e500 exec <line>
 ```
 
 Runs one line of BASIC at the RUN prompt (PRINT 12*34, LIST, RUN ...), stopping a program that is running.
@@ -176,7 +176,7 @@ Runs one line of BASIC at the RUN prompt (PRINT 12*34, LIST, RUN ...), stopping 
 ### reserve
 
 ```
-pokecom reserve <size>
+pokecom-e500 reserve <size>
 ```
 
 Sets the machine-code area's size (0 gives it back). The program and variables stay.
@@ -190,7 +190,7 @@ Sets the machine-code area's size (0 gives it back). The program and variables s
 ### type
 
 ```
-pokecom type <text>
+pokecom-e500 type <text>
 ```
 
 Types text on the keyboard as it stands (a newline is ENTER). Letters come out as capitals.
@@ -203,7 +203,7 @@ Types text on the keyboard as it stands (a newline is ENTER). Letters come out a
 ### key
 
 ```
-pokecom key <keys...>
+pokecom-e500 key <keys...>
 ```
 
 Presses keys one after another. Names: letters, digits, ENTER SPACE BS DEL INS LEFT RIGHT UP DOWN SHIFT CTRL BASIC MENU F1-F5 (PF1-PF5) 2ndF C-CE BRK OFF and the others printed on the case. SHIFT+Q holds SHIFT with Q.
@@ -217,7 +217,7 @@ Presses keys one after another. Names: letters, digits, ENTER SPACE BS DEL INS L
 ### key-down
 
 ```
-pokecom key-down <keys...>
+pokecom-e500 key-down <keys...>
 ```
 
 Presses keys and keeps them down (a game's keys, with wait between).
@@ -229,7 +229,7 @@ Presses keys and keeps them down (a game's keys, with wait between).
 ### key-up
 
 ```
-pokecom key-up [keys...]
+pokecom-e500 key-up [keys...]
 ```
 
 Lets go of keys.
@@ -241,7 +241,7 @@ Lets go of keys.
 ### wait
 
 ```
-pokecom wait [seconds]
+pokecom-e500 wait [seconds]
 ```
 
 Lets the machine run for a while.
@@ -253,7 +253,7 @@ Lets the machine run for a while.
 ### wait-text
 
 ```
-pokecom wait-text <text>
+pokecom-e500 wait-text <text>
 ```
 
 Lets the machine run until the screen shows a text.
@@ -266,7 +266,7 @@ Lets the machine run until the screen shows a text.
 ### screen
 
 ```
-pokecom screen
+pokecom-e500 screen
 ```
 
 Shows the LCD: the 40x4 characters read from it and the symbols lit, and its dots as a picture.
@@ -282,7 +282,7 @@ Shows the LCD: the 40x4 characters read from it and the symbols lit, and its dot
 ### record
 
 ```
-pokecom record <to>
+pokecom-e500 record <to>
 ```
 
 Records the sound (BEEP) to a WAV file while the machine runs, after a line of BASIC if one is given.
@@ -298,7 +298,7 @@ Records the sound (BEEP) to a WAV file while the machine runs, after a line of B
 ### printed
 
 ```
-pokecom printed
+pokecom-e500 printed
 ```
 
 Shows everything on the CE-126P printer's paper.
@@ -311,7 +311,7 @@ Shows everything on the CE-126P printer's paper.
 ### paper-cut
 
 ```
-pokecom paper-cut
+pokecom-e500 paper-cut
 ```
 
 Cuts the CE-126P's paper: what was printed is gone.
@@ -321,7 +321,7 @@ Cuts the CE-126P's paper: what was printed is gone.
 ### drive-files
 
 ```
-pokecom drive-files
+pokecom-e500 drive-files
 ```
 
 Lists the files on the CE-140F (X:).
@@ -329,7 +329,7 @@ Lists the files on the CE-140F (X:).
 ### drive-put
 
 ```
-pokecom drive-put <from> [name]
+pokecom-e500 drive-put <from> [name]
 ```
 
 Copies a file to the CE-140F (X:).
@@ -342,7 +342,7 @@ Copies a file to the CE-140F (X:).
 ### drive-get
 
 ```
-pokecom drive-get <name> <to>
+pokecom-e500 drive-get <name> <to>
 ```
 
 Copies a file from the CE-140F (X:).
@@ -355,7 +355,7 @@ Copies a file from the CE-140F (X:).
 ### drive-trace
 
 ```
-pokecom drive-trace
+pokecom-e500 drive-trace
 ```
 
 Shows the CE-140F's commands and errors.
@@ -365,7 +365,7 @@ Shows the CE-140F's commands and errors.
 ### card-create
 
 ```
-pokecom card-create <path> <kb>
+pokecom-e500 card-create <path> <kb>
 ```
 
 Makes a RAM card image file (empty), for configure or --card.
@@ -380,7 +380,7 @@ Makes a RAM card image file (empty), for configure or --card.
 ### registers
 
 ```
-pokecom registers
+pokecom-e500 registers
 ```
 
 Shows the CPU's registers.
@@ -388,7 +388,7 @@ Shows the CPU's registers.
 ### set-register
 
 ```
-pokecom set-register <name> <value>
+pokecom-e500 set-register <name> <value>
 ```
 
 Sets a CPU register.
@@ -401,7 +401,7 @@ Sets a CPU register.
 ### memory
 
 ```
-pokecom memory <address> [length]
+pokecom-e500 memory <address> [length]
 ```
 
 Shows memory in hex (ROM, RAM, the card).
@@ -414,7 +414,7 @@ Shows memory in hex (ROM, RAM, the card).
 ### poke
 
 ```
-pokecom poke <address> <bytes>
+pokecom-e500 poke <address> <bytes>
 ```
 
 Writes bytes to RAM: all of them, or none if any is not RAM.
@@ -427,7 +427,7 @@ Writes bytes to RAM: all of them, or none if any is not RAM.
 ### imem
 
 ```
-pokecom imem
+pokecom-e500 imem
 ```
 
 Shows the CPU's 256 bytes of internal RAM.
@@ -435,7 +435,7 @@ Shows the CPU's 256 bytes of internal RAM.
 ### poke-imem
 
 ```
-pokecom poke-imem <address> <bytes>
+pokecom-e500 poke-imem <address> <bytes>
 ```
 
 Writes the CPU's internal RAM, 00 to EE.
@@ -448,7 +448,7 @@ Writes the CPU's internal RAM, 00 to EE.
 ### ram-map
 
 ```
-pokecom ram-map
+pokecom-e500 ram-map
 ```
 
 Shows how the RAM (and the card) is laid out: program, variables, free space, stacks, work areas, machine-code area.
@@ -456,7 +456,7 @@ Shows how the RAM (and the card) is laid out: program, variables, free space, st
 ### load-bin
 
 ```
-pokecom load-bin <file> [address]
+pokecom-e500 load-bin <file> [address]
 ```
 
 Writes a file's bytes to RAM at an address (any RAM), or at the one its SAVE M header names.
@@ -469,7 +469,7 @@ Writes a file's bytes to RAM at an address (any RAM), or at the one its SAVE M h
 ### save-bin
 
 ```
-pokecom save-bin <file> <address> <length>
+pokecom-e500 save-bin <file> <address> <length>
 ```
 
 Saves a range of memory to a file.
@@ -492,4 +492,4 @@ Saves a range of memory to a file.
 
 ---
 
-[← 16. The command line (pokecom)](16_CLI.md) ｜ [Contents](../README_en.md) ｜ [18. The MCP server (for AI tools) →](18_MCP.md)
+[← 16. The command line (pokecom-e500)](16_CLI.md) ｜ [Contents](../README_en.md) ｜ [18. The MCP server (for AI tools) →](18_MCP.md)

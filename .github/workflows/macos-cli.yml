@@ -1,4 +1,4 @@
-# Builds and tries pokecom on GitHub's Macs. Only by hand, or on a branch named ci/...: there is no ROM here,
+# Builds and tries pokecom-e500 on GitHub's Macs. Only by hand, or on a branch named ci/...: there is no ROM here,
 # so it goes as far as the core's own tests and starting the program.
 name: macOS command line
 on:
@@ -27,16 +27,16 @@ jobs:
       - run: CXX=clang++ sh tools/test-native.sh
       # Unpacked as a user would; without a ROM it must say so, with exit code 1.
       - run: |
-          mkdir try && tar xzf dist/pokecom-*-${{ matrix.rid }}.tar.gz -C try && cd try/*
-          file pokecom libe500core.dylib
-          codesign --verify --verbose pokecom libe500core.dylib
-          ./pokecom help | head -5
-          if ./pokecom exec "PRINT 1"; then exit 1; else test $? -eq 1; fi
+          mkdir try && tar xzf dist/pokecom-e500-*-${{ matrix.rid }}.tar.gz -C try && cd try/*
+          file pokecom-e500 libe500core.dylib
+          codesign --verify --verbose pokecom-e500 libe500core.dylib
+          ./pokecom-e500 help | head -5
+          if ./pokecom-e500 exec "PRINT 1"; then exit 1; else test $? -eq 1; fi
           # A blank image of the right size loads the core, makes a machine of it and runs it; BASIC never comes up.
           head -c 262144 /dev/zero > rom/blank.rom
-          ./pokecom exec "PRINT 1" --rom rom/blank.rom --lang en 2>&1 | tee out.txt || true
+          ./pokecom-e500 exec "PRINT 1" --rom rom/blank.rom --lang en 2>&1 | tee out.txt || true
           grep -q BASIC out.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: pokecom-${{ matrix.rid }}
-          path: dist/pokecom-*-${{ matrix.rid }}.tar.gz
+          name: pokecom-e500-${{ matrix.rid }}
+          path: dist/pokecom-e500-*-${{ matrix.rid }}.tar.gz

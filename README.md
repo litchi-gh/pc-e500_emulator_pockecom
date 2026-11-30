@@ -1,4 +1,4 @@
-# PC-E500 シリーズ エミュレータ（PokeCom）
+# PC-E500 シリーズ エミュレータ（PokeComE500）
 
 [English](README_en.md)
 
@@ -95,10 +95,10 @@ CPU のレジスタ、内部 RAM、メモリを見ながら、その場で書き
 
 ### コマンドラインと AI からの操作（MCP）
 
-`pokecom` は、ウィンドウなしでエミュレータを動かすコマンドです。BASIC を実行して液晶や印字を受け取れるので、プログラムの自動テストにも使えます。`pokecom mcp` は MCP サーバーで、Claude Code・VS Code・Cursor などの AI のツールが、BASIC のプログラムを書いて実際に動かせます。
+`pokecom-e500` は、ウィンドウなしでエミュレータを動かすコマンドです。BASIC を実行して液晶や印字を受け取れるので、プログラムの自動テストにも使えます。`pokecom-e500 mcp` は MCP サーバーで、Claude Code・VS Code・Cursor などの AI のツールが、BASIC のプログラムを書いて実際に動かせます。
 
 ```console
-$ pokecom exec "PRINT 12*34"
+$ pokecom-e500 exec "PRINT 12*34"
 PRINT 12*34
                                      408
 >
@@ -130,7 +130,7 @@ Ubuntu：
 wget -qO- https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
 ```
 
-Mac（コマンドラインの `pokecom`）：
+Mac（コマンドラインの `pokecom-e500`）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
@@ -152,8 +152,8 @@ curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom
 ## 0.2.0 の主な変更（0.1.0 から）
 
 - Ubuntu 版：Windows 版と同じ操作のウィンドウで、Ubuntu 24.04 以降で動きます。端末に1行貼り付けて入れられます（tar.gz と `.deb` もあります）。
-- コマンドライン `pokecom`：BASIC の1行やプログラムの実行、キー入力、液晶の読み取り、メモリの読み書きなど37の操作を、端末やスクリプトから使えます。Windows・Ubuntu・Mac（Apple シリコンと Intel）で動きます。
-- MCP サーバー：`pokecom mcp` で、AI のツールからエミュレータを操作できます。
+- コマンドライン `pokecom-e500`：BASIC の1行やプログラムの実行、キー入力、液晶の読み取り、メモリの読み書きなど37の操作を、端末やスクリプトから使えます。Windows・Ubuntu・Mac（Apple シリコンと Intel）で動きます。
+- MCP サーバー：`pokecom-e500 mcp` で、AI のツールからエミュレータを操作できます。
 - PC-E500S：384KB の ROM のうち PC-E500S のものを見分け、内蔵 RAM を PC-E500 と同じ 32KB にします。
 - CE-140F：エラーが実機と同じ BASIC のエラーになりました。行末が LF だけのテキストも `LOAD` できます。
 - 液晶の BATT：ROM が点けた BATT の表示シンボルが出るようにしました。
