@@ -59,6 +59,40 @@ class WhereTheRomIs(Folder):
         self.assertIn('PC-E500.ROM', chosen())
 
 
+class BinCall(Folder):
+    # MV A,5Ah / MV [BF810h],A / RC / RETF, at BF800h.
+    CODE = bytes([0x08, 0x5A, 0xA8, 0x10, 0xF8, 0x0B, 0x9F, 0x07])
+
+    def write(self, name, run=None):
+        data = saved_bin(0xBF800, self.CODE)
+        if run is not None:
+            data = data[:11] + run.to_bytes(3, 'little') + data[14:]
+        pathlib.Path(self.path(name)).write_bytes(data)
+        return self.path(name)
+
+    def test_load_says_where_and_run_calls(self):
+        """load says where to CALL a BIN; run CALLs it at the run address in the header, or at --call, and else only loads it."""
+        with_run, without = self.write('run.bin', 0xBF800), self.write('norun.bin')
+        got, out, err = cli('load', with_run)
+        self.assertEqual(got, 0, out + err)
+        self.assertIn('CALL &HBF800 (the run address in the file)', out)
+        got, out, err = cli('load', without)
+        self.assertIn('the address to CALL looks like BF800h', out)
+        self.assertIn('BF810: 5A', self.script(f'run "{with_run}"\nmemory BF810 1\n'))
+        out = self.script(f'run "{without}"\nmemory BF810 1\n')
+        self.assertNotIn('BF810: 5A', out)
+        self.assertIn('To run it, give call', out)
+        self.assertIn('BF810: 5A', self.script(f'run "{without}" --call BF800\nmemory BF810 1\n'))
+
+    def test_pc_g800_rom_is_named(self):
+        """A ROM of the PC-G800 series is told apart from a wrong size."""
+        for size in (131136, 262208, 294976, 360448, 360512):
+            pathlib.Path(self.path('g.rom')).write_bytes(bytes(size))
+            got, out, err = cli('info', rom=self.path('g.rom'))
+            self.assertNotEqual(got, 0)
+            self.assertIn('PC-G800 series', out + err)
+
+
 class Manual(unittest.TestCase):
     def test_reference_holds_every_command(self):
         """The manual's command reference has every command, with every argument, in both languages."""

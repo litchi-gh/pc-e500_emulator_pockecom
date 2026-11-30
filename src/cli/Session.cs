@@ -337,6 +337,17 @@ internal sealed class Session : IDisposable
     /// <summary>BIN を読み込む。address があればその番地へ（RAM ならどこでも）、なければヘッダーの番地へ。</summary>
     /// <param name="reserve">機械語エリアの外なら、先に確保するか</param>
     /// <returns>結果の説明</returns>
+    // As the emulator's "Load program" does, it also says where to CALL it: the run
+    // address in the header, the one CALL &H... into it in the BASIC program, or a guess.
+    /// <summary>ヘッダー付きの BIN を「プログラム読込」と同じに読み込み、CALL する番地も返す。</summary>
+    /// <returns>結果の説明と、CALL する番地（分からなければ null）</returns>
+    internal (string Said,EntryFinder.Entry? Entry) LoadProgramBin(byte[] file,bool reserve) {
+        var entry=BinaryTransfer.TryReadHeader(file,out int start,out int length)?EntryFinder.Locate(Core,file,start,length):null;
+        string said=LoadBin(file,null,reserve);
+        if(entry is {} e)said+=e.Sure?L.T($" 実行は CALL &H{e.Address:X5}（{e.Source}）。",$" To run it: CALL &H{e.Address:X5} ({e.Source}).")
+            :L.T($" 実行アドレスは書かれていません。CALL する番地は {e.Address:X5}h のようです（{e.Source}{EntryFinder.Others(e)}）。",$" No run address is given; the address to CALL looks like {e.Address:X5}h ({e.Source}{EntryFinder.Others(e)}).");
+        return (said,entry);
+    }
     internal string LoadBin(byte[] file,int? address,bool reserve) {
         bool headed=BinaryTransfer.TryReadHeader(file,out int start,out int length);
         if(address is int to) {

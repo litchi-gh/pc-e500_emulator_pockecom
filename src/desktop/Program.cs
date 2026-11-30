@@ -1036,7 +1036,7 @@ internal sealed class MainForm : Form
         if(core is null)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
         bool run=settings.LoadRun;
         string? path=FileDialogs.OpenWithCheck(this,[(L.T("BASIC・機械語 (*.bas;*.bin;*.txt)","BASIC and machine code (*.bas;*.bin;*.txt)"),"*.bas;*.bin;*.txt"),(L.T("すべてのファイル","All files"),"*.*")],
-            settings.DiskFolder,L.T("読み込んだら実行する（BAS は RUN）","Run after loading (RUN for a BAS)"),ref run);
+            settings.DiskFolder,L.T("読み込んだら実行する（BAS は RUN、BIN は CALL）","Run after loading (RUN for a BAS, CALL for a BIN)"),ref run);
         if(run!=settings.LoadRun){settings=settings with{LoadRun=run};SaveSettings();}
         if(path is not null)Notify(LoadProgramFile(path,run));
     }

@@ -124,13 +124,14 @@ Lists the ROM images found.
 pokecom-e500 run [file]
 ```
 
-Replaces the BASIC program with this one, runs it, and shows the screen and what it printed (LPRINT). Only the last four lines of PRINT stay on the screen: use LPRINT for long output. A BIN is only loaded.
+Replaces the BASIC program with this one, runs it, and shows the screen and what it printed (LPRINT). Only the last four lines of PRINT stay on the screen: use LPRINT for long output. A BIN is loaded and CALLed at call, or at the run address in its header, or at the one CALL &H... into it in the BASIC program; with none of them it is only loaded, and the address it seems to start at is told.
 
 | Argument | |
 |---|---|
 | `file` | Program file: BASIC text (UTF-8), one the machine saved, or a BIN; - is standard input |
 | `--program` | The program text itself, one numbered line per line |
 | `--input` | Typed while it runs, one line per INPUT |
+| `--call` | For a BIN: the address to CALL, in hex |
 | `--seconds` | Emulated seconds to wait for it to end (60) |
 
 ### load
@@ -139,7 +140,7 @@ Replaces the BASIC program with this one, runs it, and shows the screen and what
 pokecom-e500 load [file]
 ```
 
-Loads a program without running it, as the emulator's "Load program" does: BASIC text, one the machine saved, or a BIN with the SAVE M header.
+Loads a program without running it, as the emulator's "Load program" does: BASIC text, one the machine saved, or a BIN with the SAVE M header. For a BIN it also says where to CALL it: the run address in its header, the CALL &H... in the BASIC program, or else a guess from its contents.
 
 | Argument | |
 |---|---|

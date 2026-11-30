@@ -21,6 +21,15 @@ internal static class BinaryTransfer
         length=file[5]|file[6]<<8|file[7]<<16;start=file[8]|file[9]<<8|file[10]<<16;
         return length>0 && length==file.Length-HeaderLength && start<=0xfffff;
     }
+    // Bytes 11-13 of the header are the address to run, as SAVE M "X:...",start,end,run
+    // writes it (checked on the CE-140F of the emulator); FF FF FF when none was given.
+    /// <summary>SAVEM ヘッダーに書かれた実行アドレス（SAVE M の4つ目の引数）。なければ null。</summary>
+    /// <param name="file">ヘッダー付きのファイルの中身</param>
+    internal static int? ExecAddress(byte[] file) {
+        if(!TryReadHeader(file,out _,out _))return null;
+        int exec=file[11]|file[12]<<8|file[13]<<16;
+        return exec==0xffffff || exec>0xfffff?null:exec;
+    }
     // Writes the file to the machine; returns where it went and how many bytes.
     /// <summary>ファイルをメモリに書く（RAM の範囲だけ）。</summary>
     /// <param name="core">書き込み先のコア</param>
