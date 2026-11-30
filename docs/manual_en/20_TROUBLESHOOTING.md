@@ -12,7 +12,7 @@
 | Japanese shows as boxes on Ubuntu | `sudo apt install fonts-noto-cjk` |
 | A Mac says the developer cannot be verified | It was downloaded with a browser. Install it with the line of [chapter 3](03_MACOS.md#installing), or run `xattr -dr com.apple.quarantine ~/pockecom/Emulator` |
 | Installing stops with "The latest release has no file that ends in ..." | The newest [release](https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases) has no file for that system |
-| `pokecom` or `pc-e500` is not found after installing | Open a new terminal: the PATH is read when one opens |
+| `pokecom-e500` or `pc-e500` is not found after installing | Open a new terminal: the PATH is read when one opens |
 
 ## In use
 
@@ -55,6 +55,7 @@
 | Only four lines come out | The LCD has four. What is `LPRINT`ed is all shown |
 | The program loaded before is gone | The machine starts afresh each time. `--state` goes on ([chapter 16](16_CLI.md#go-on-from-before---state)) |
 | `"` does not get through PowerShell on Windows | Put the program in a file, or give it on standard input with `-`; a `script` file works too |
+| `pokecom` is not found, or an AI tool no longer connects | That was the name up to 0.2.1. It is `pokecom-e500` now, and the environment variable `POKECOM_E500_ROM`. Change scripts and the MCP entry to the new names (in Claude Code, `claude mcp remove pokecom`, then add it again as in [chapter 18](18_MCP.md)) |
 | An AI tool does not connect | See [chapter 18](18_MCP.md#when-it-does-not-connect) |
 
 ---

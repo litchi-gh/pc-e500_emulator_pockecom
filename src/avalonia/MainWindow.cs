@@ -129,7 +129,7 @@ internal sealed class MainWindow : Window
             if(testing)_=RunScript(shot,script);
         };
     }
-    static string TitleOf(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeCom";
+    static string TitleOf(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeComE500";
 
     // --- Commands ----------------------------------------------------------------
     sealed record Command(string Text,string Icon,Action Action,Func<bool>? Checked=null,bool Pause=false);

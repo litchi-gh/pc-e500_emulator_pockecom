@@ -12,4 +12,4 @@ Homepage: https://github.com/litchi-gh/pc-e500_emulator_pockecom
 Description: SHARP PC-E500 series pocket computer emulator
  Emulates the PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490U, PC-E650 and
  PC-U6000 with the CE-140F drive and the CE-126P printer. A ROM dumped from
- your own machine is needed. Includes the pokecom command line and MCP server.
+ your own machine is needed. Includes the pokecom-e500 command line and MCP server.

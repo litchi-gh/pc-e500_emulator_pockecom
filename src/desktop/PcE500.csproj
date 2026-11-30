@@ -9,7 +9,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Version>0.2.1</Version>
-    <Product>PC-E500 Emulator (PokeCom)</Product>
+    <Product>PC-E500 Emulator (PokeComE500)</Product>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../shared/*.cs" LinkBase="shared" />

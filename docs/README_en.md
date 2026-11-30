@@ -41,8 +41,8 @@
 
 | Chapter | |
 |---|---|
-| [16. The command line (pokecom)](manual_en/16_CLI.md) | With no window, scripts, taking results |
-| [17. pokecom command reference](manual_en/17_CLI_REFERENCE.md) | Every command and argument |
+| [16. The command line (pokecom-e500)](manual_en/16_CLI.md) | With no window, scripts, taking results |
+| [17. pokecom-e500 command reference](manual_en/17_CLI_REFERENCE.md) | Every command and argument |
 | [18. The MCP server (for AI tools)](manual_en/18_MCP.md) | Connecting Claude Code, VS Code and others; the tools |
 
 ## Reference

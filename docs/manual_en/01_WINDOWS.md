@@ -21,9 +21,9 @@ Built from source, double-click `Start-PC-E500.cmd`, or open `app/PC-E500.exe` d
 - ROMs are read from `app/rom/`. "Open ROM" accepts 256KB and 384KB images; a dump straight from the machine with its 16-byte `SAVEM` header (256KB+16) opens as it is. Verified to work with ROMs of the PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
 - The system requirements (OS, CPU, memory and so on) are in [the README](../../README_en.md#system-requirements). Tested on Windows 11 (x64); Windows 10 and Windows on ARM are untested.
 
-## The emulator with no window (pokecom)
+## The emulator with no window (pokecom-e500)
 
-The command line, for terminals, scripts and AI tools, comes separately as `pokecom-<version>-win-x64.zip`: see [chapter 16](16_CLI.md).
+The command line, for terminals, scripts and AI tools, comes separately as `pokecom-e500-<version>-win-x64.zip`: see [chapter 16](16_CLI.md).
 
 ## New versions
 
@@ -43,12 +43,12 @@ Updating is done by hand. Quit the emulator first, then do as fits the way it wa
 |---|---|
 | The installer | Get the new `PC-E500-Emulator-<version>-win-x64-setup.exe` from [Releases](https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases) and run it. It installs over the old one |
 | The zip | Unpack the new `PC-E500-Emulator-<version>-win-x64.zip` over the folder that holds `PC-E500.exe` now. The `rom`, `ram`, `drive-x` and `state` folders stay |
-| The command line (`pokecom`) | Unpacking the new `pokecom-<version>-win-x64.zip` makes a new folder, `pokecom-<version>-win-x64`. If you kept a ROM in the old folder's `rom`, move it to the new folder's `rom`. The old folder can then go |
+| The command line (`pokecom-e500`) | Unpacking the new `pokecom-e500-<version>-win-x64.zip` makes a new folder, `pokecom-e500-<version>-win-x64`. If you kept a ROM in the old folder's `rom`, move it to the new folder's `rom`. The old folder can then go |
 
 - With the command line's ROM in `%LocalAppData%\PockeComE500\rom`, nothing needs moving at an update ([chapter 16](16_CLI.md#where-the-rom-is-looked-for)).
-- If the PATH or an AI tool's settings name the old folder's `pokecom.exe`, change them to the new folder.
+- If the PATH or an AI tool's settings name the old folder's `pokecom-e500.exe`, change them to the new folder.
 
-To see that it worked, look at the title bar ("PC-E500 Emulator v0.2.0" or the like) or at what `pokecom version` prints.
+To see that it worked, look at the title bar ("PC-E500 Emulator v0.2.0" or the like) or at what `pokecom-e500 version` prints.
 
 ---
 

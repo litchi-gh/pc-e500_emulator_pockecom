@@ -22,7 +22,7 @@ The machine itself (the CPU, the ROM's work, the peripherals) is the same code e
 | State files, RAM cards | Yes | Yes | Yes (`--state`, `--card`) |
 | Autosave of RAM and settings | Yes | Yes | No |
 | New version notice | Yes | Yes | No |
-| MCP (for AI tools) | No | No | Yes (`pokecom mcp`) |
+| MCP (for AI tools) | No | No | Yes (`pokecom-e500 mcp`) |
 
 There is no emulator with a window for the Mac ([chapter 3](03_MACOS.md)).
 

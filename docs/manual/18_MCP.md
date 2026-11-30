@@ -1,13 +1,13 @@
 # 18. MCP サーバー（AI から使う）
 
-`pokecom mcp` は、AI のツール（Claude Code、Claude Desktop、VS Code、Cursor など）からエミュレータを操作するための MCP サーバーです。AI が BASIC のプログラムを書き、実際に動かし、液晶や印字を見て直す、といった使い方ができます。
+`pokecom-e500 mcp` は、AI のツール（Claude Code、Claude Desktop、VS Code、Cursor など）からエミュレータを操作するための MCP サーバーです。AI が BASIC のプログラムを書き、実際に動かし、液晶や印字を見て直す、といった使い方ができます。
 
 [MCP](https://modelcontextprotocol.io/)（Model Context Protocol）は、AI のツールに外の道具をつなぐための共通の取り決めです。
 
 ```mermaid
 flowchart LR
   U["使う人"] --> C["AI のツール<br/>(MCP クライアント)"]
-  C -- "標準入出力<br/>JSON-RPC" --> P["pokecom mcp<br/>(MCP サーバー)"]
+  C -- "標準入出力<br/>JSON-RPC" --> P["pokecom-e500 mcp<br/>(MCP サーバー)"]
   P --> E["エミュレータの本体<br/>(実機の ROM)"]
 ```
 
@@ -18,13 +18,13 @@ flowchart LR
 
 ## 用意するもの
 
-1. `pokecom`（[16章](16_CLI.md#用意するもの)）
-2. ROM（[ROM の探し方](16_CLI.md#rom-の探し方)）。AI のツールが思わぬフォルダでサーバーを起動することがあるので、**環境変数 `POKECOM_ROM` か `--rom` で場所をはっきり指定する**のが確実です
+1. `pokecom-e500`（[16章](16_CLI.md#用意するもの)）
+2. ROM（[ROM の探し方](16_CLI.md#rom-の探し方)）。AI のツールが思わぬフォルダでサーバーを起動することがあるので、**環境変数 `POKECOM_E500_ROM` か `--rom` で場所をはっきり指定する**のが確実です
 
 先に、端末で動くことを確かめておきます。
 
 ```console
-$ pokecom exec "PRINT 1+2" --rom "/path/to/PC-E500(7.2).ROM"
+$ pokecom-e500 exec "PRINT 1+2" --rom "/path/to/PC-E500(7.2).ROM"
 ```
 
 ## つなぎかた
@@ -33,7 +33,7 @@ $ pokecom exec "PRINT 1+2" --rom "/path/to/PC-E500(7.2).ROM"
 
 | 項目 | 値 |
 |---|---|
-| コマンド | `pokecom`（フルパスで書くのが確実） |
+| コマンド | `pokecom-e500`（フルパスで書くのが確実） |
 | 引数 | `mcp` と、要るオプション（`--rom`・`--ram`・`--card`・`--disk` など） |
 | 種類 | stdio（標準入出力） |
 
@@ -41,15 +41,15 @@ $ pokecom exec "PRINT 1+2" --rom "/path/to/PC-E500(7.2).ROM"
 
 | システム | コマンド |
 |---|---|
-| Windows | `C:\\Tools\\pokecom\\pokecom.exe`（JSON では `\` を2つ書きます） |
-| Ubuntu（`--deb`） | `/usr/bin/pokecom` |
-| Ubuntu（`--deb` なし） | `/home/名前/pockecom/Emulator/pokecom` |
-| Mac | `/Users/名前/pockecom/Emulator/pokecom` |
+| Windows | `C:\\Tools\\pokecom-e500\\pokecom-e500.exe`（JSON では `\` を2つ書きます） |
+| Ubuntu（`--deb`） | `/usr/bin/pokecom-e500` |
+| Ubuntu（`--deb` なし） | `/home/名前/pockecom/Emulator/pokecom-e500` |
+| Mac | `/Users/名前/pockecom/Emulator/pokecom-e500` |
 
 ### Claude Code
 
 ```sh
-claude mcp add pokecom -- /usr/bin/pokecom mcp --rom "/home/me/PC-E500(7.2).ROM"
+claude mcp add pokecom-e500 -- /usr/bin/pokecom-e500 mcp --rom "/home/me/PC-E500(7.2).ROM"
 ```
 
 プロジェクトで共有するなら、フォルダに `.mcp.json` を置きます。
@@ -57,10 +57,10 @@ claude mcp add pokecom -- /usr/bin/pokecom mcp --rom "/home/me/PC-E500(7.2).ROM"
 ```json
 {
   "mcpServers": {
-    "pokecom": {
-      "command": "/usr/bin/pokecom",
+    "pokecom-e500": {
+      "command": "/usr/bin/pokecom-e500",
       "args": ["mcp", "--disk", "./disk"],
-      "env": { "POKECOM_ROM": "/home/me/PC-E500(7.2).ROM" }
+      "env": { "POKECOM_E500_ROM": "/home/me/PC-E500(7.2).ROM" }
     }
   }
 }
@@ -80,10 +80,10 @@ claude mcp add pokecom -- /usr/bin/pokecom mcp --rom "/home/me/PC-E500(7.2).ROM"
 ```json
 {
   "mcpServers": {
-    "pokecom": {
-      "command": "C:\\Tools\\pokecom\\pokecom.exe",
+    "pokecom-e500": {
+      "command": "C:\\Tools\\pokecom-e500\\pokecom-e500.exe",
       "args": ["mcp"],
-      "env": { "POKECOM_ROM": "C:\\Tools\\pokecom\\rom\\PC-E500(7.2).ROM" }
+      "env": { "POKECOM_E500_ROM": "C:\\Tools\\pokecom-e500\\rom\\PC-E500(7.2).ROM" }
     }
   }
 }
@@ -96,11 +96,11 @@ claude mcp add pokecom -- /usr/bin/pokecom mcp --rom "/home/me/PC-E500(7.2).ROM"
 ```json
 {
   "servers": {
-    "pokecom": {
+    "pokecom-e500": {
       "type": "stdio",
-      "command": "/usr/bin/pokecom",
+      "command": "/usr/bin/pokecom-e500",
       "args": ["mcp"],
-      "env": { "POKECOM_ROM": "/home/me/PC-E500(7.2).ROM" }
+      "env": { "POKECOM_E500_ROM": "/home/me/PC-E500(7.2).ROM" }
     }
   }
 }
@@ -115,10 +115,10 @@ claude mcp add pokecom -- /usr/bin/pokecom mcp --rom "/home/me/PC-E500(7.2).ROM"
 `~/.codex/config.toml` に書きます。
 
 ```toml
-[mcp_servers.pokecom]
-command = "/usr/bin/pokecom"
+[mcp_servers.pokecom-e500]
+command = "/usr/bin/pokecom-e500"
 args = ["mcp"]
-env = { POKECOM_ROM = "/home/me/PC-E500(7.2).ROM" }
+env = { POKECOM_E500_ROM = "/home/me/PC-E500(7.2).ROM" }
 ```
 
 ### そのほかのツール
@@ -190,7 +190,7 @@ Symbols: RUN CAPS DEG
 | 症状 | 見るところ |
 |---|---|
 | サーバーが起動しない | コマンドのパスを端末で実行できるか。Mac では [3章](03_MACOS.md#入れかた)の `install.sh` で入れたか |
-| 「ROM が見つかりません」 | `POKECOM_ROM` か `--rom` をフルパスで指定したか |
+| 「ROM が見つかりません」 | `POKECOM_E500_ROM` か `--rom` をフルパスで指定したか |
 | ツールが出てこない | ツールの設定を読み直したか（多くは再起動が要ります） |
 | 画面が変わらない | 前のプログラムが動いたままでないか。`key` で `BRK`、または `start` でまっさらにします |
 | 自分で通信を見たい | 下のように、1行の JSON を流せます |
@@ -200,9 +200,9 @@ $ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"program":"10 PRINT 5*5"}}}' \
-  | pokecom mcp
+  | pokecom-e500 mcp
 ```
 
 ---
 
-[← 17. pokecom のコマンド一覧](17_CLI_REFERENCE.md) ｜ [目次](../README.md) ｜ [19. 対応範囲と、環境ごとの違い →](19_COMPATIBILITY.md)
+[← 17. pokecom-e500 のコマンド一覧](17_CLI_REFERENCE.md) ｜ [目次](../README.md) ｜ [19. 対応範囲と、環境ごとの違い →](19_COMPATIBILITY.md)

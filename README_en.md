@@ -1,4 +1,4 @@
-# PC-E500 Series Emulator (PokeCom)
+# PC-E500 Series Emulator (PokeComE500)
 
 [日本語](README.md)
 
@@ -95,10 +95,10 @@ Watch the CPU registers, the internal RAM and memory, and edit them in place. Lo
 
 ### The command line, and AI tools (MCP)
 
-`pokecom` runs the emulator with no window: it runs BASIC and hands back the LCD and what was printed, so programs can be tested automatically. `pokecom mcp` is an MCP server with which AI tools (Claude Code, VS Code, Cursor and others) write BASIC programs and really run them.
+`pokecom-e500` runs the emulator with no window: it runs BASIC and hands back the LCD and what was printed, so programs can be tested automatically. `pokecom-e500 mcp` is an MCP server with which AI tools (Claude Code, VS Code, Cursor and others) write BASIC programs and really run them.
 
 ```console
-$ pokecom exec "PRINT 12*34"
+$ pokecom-e500 exec "PRINT 12*34"
 PRINT 12*34
                                      408
 >
@@ -130,7 +130,7 @@ Ubuntu:
 wget -qO- https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
 ```
 
-Mac (the `pokecom` command line):
+Mac (the `pokecom-e500` command line):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
@@ -152,8 +152,8 @@ What follows is for Windows.
 ## What is new in 0.2.0 (since 0.1.0)
 
 - **Ubuntu**: a window with the same controls as on Windows, for Ubuntu 24.04 or later. One line pasted into a terminal installs it (a tar.gz and a `.deb` are there too).
-- **The command line `pokecom`**: 37 operations, from running a line of BASIC or a program to typing keys, reading the LCD and reading or writing memory, for terminals and scripts. It runs on Windows, Ubuntu and the Mac (Apple silicon and Intel).
-- **MCP server**: with `pokecom mcp`, AI tools can drive the emulator.
+- **The command line `pokecom-e500`**: 37 operations, from running a line of BASIC or a program to typing keys, reading the LCD and reading or writing memory, for terminals and scripts. It runs on Windows, Ubuntu and the Mac (Apple silicon and Intel).
+- **MCP server**: with `pokecom-e500 mcp`, AI tools can drive the emulator.
 - **PC-E500S**: a 384 KB ROM from a PC-E500S is told apart, and the internal RAM is 32 KB as on the PC-E500.
 - **CE-140F**: errors are now the same BASIC errors as on the real machine, and a text with LF-only line ends can be `LOAD`ed.
 - **BATT on the LCD**: the BATT symbol shows when the ROM turns it on.

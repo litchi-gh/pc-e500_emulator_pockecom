@@ -42,7 +42,7 @@ internal sealed class Session : IDisposable
 
     internal Session(Setup setup) {
         Setup=setup;
-        scratch=Directory.CreateTempSubdirectory("pokecom-").FullName;
+        scratch=Directory.CreateTempSubdirectory("pokecom-e500-").FullName;
         try {Core=Make(setup);} catch {Directory.Delete(scratch,true);throw;}
     }
     Core Make(Setup s) {

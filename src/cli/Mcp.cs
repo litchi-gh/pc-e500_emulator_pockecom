@@ -47,7 +47,7 @@ internal static class Mcp
             return Result(new JsonObject{
                 ["protocolVersion"]=Versions.Contains(asked)?asked:Versions[0],
                 ["capabilities"]=new JsonObject{["tools"]=new JsonObject()},
-                ["serverInfo"]=new JsonObject{["name"]="pokecom",["version"]=typeof(Mcp).Assembly.GetName().Version?.ToString(3)},
+                ["serverInfo"]=new JsonObject{["name"]="pokecom-e500",["version"]=typeof(Mcp).Assembly.GetName().Version?.ToString(3)},
                 ["instructions"]="Drives a SHARP PC-E500 pocket computer emulator: a 240x32 dot LCD (40x4 characters), BASIC, a key matrix, a CE-140F drive (X:) and a CE-126P printer. It runs as fast as the PC goes, so seconds are emulated time. run is the usual way to try a program. Only four lines stay on the screen: use LPRINT for long output. Letters are typed as capitals."
             });
         case "ping":return Result([]);
