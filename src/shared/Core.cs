@@ -112,6 +112,12 @@ internal sealed class Core : IDisposable
         // ROM を読み、SAVEM ヘッダー付きなら本体 ROM（C0000-FFFFF）だけを取り出す。
         // A file larger than any ROM is refused before it is read: picked by mistake it may be gigabytes.
         // どの ROM より大きいファイルは読む前に断る（間違えて選んだ大きなファイルを読み込まないため）。
+        // A ROM of the PC-G800 family (PC-G850, G815, E200 ...) is pages of 16KB, as a rule
+        // with 64 bytes of RAM in front (8 to 22 pages); a PC-G850 one may come without them
+        // (18, 19 or 22 pages). No PC-E500 ROM is of those sizes.
+        // PC-G800 系（G850・G815・E200 など）の ROM は 16KB の頁の並び（ふつうは先頭に 64 バイトの RAM の初期値）。E500 の ROM にこの大きさはない。
+        if(new FileInfo(path).Length is var size && (size%0x4000==64 && size>64 || size is 18*0x4000 or 19*0x4000 or 22*0x4000))
+            throw new InvalidDataException(L.T("これは PC-G800 シリーズ（PC-G850・PC-G815・PC-E200 など）の ROM のようです。このエミュレータは PC-E500 シリーズ用です。","This looks like a ROM of the PC-G800 series (PC-G850, PC-G815, PC-E200 ...). This emulator is for the PC-E500 series."));
         if(new FileInfo(path).Length>384*1024+BinaryTransfer.HeaderLength)throw new InvalidDataException(WrongRomSize);
         var rom=File.ReadAllBytes(path);
         // A dump straight from the machine (SAVEM "d:S3A.ROM",&HC0000,&HFFFFF)

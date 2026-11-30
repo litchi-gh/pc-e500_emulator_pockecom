@@ -302,6 +302,30 @@ internal static class SmokeTest
                 said=form.TestLoadFile(bin);
                 if(core.Dump(at,4) is not [0xde,0xad,0xbe,0xef])throw new Exception("A BIN with the SAVE M header was not written to its address: "+said);
                 core.Write(at,keep);
+                // Where to CALL a BIN. The code: a data byte, then MV A,5Ah / MV [data],A /
+                // RC / RETF, entered one byte in. With "run after loading", the run address
+                // in the header is CALLed at once; with none, a guess from the bytes is asked
+                // about first (Yes in a test) and CALLed; without it, only said. The one
+                // CALL &H... into it in the BASIC program is taken as sure.
+                {
+                    int code=at,entry=code+1;byte[] keepCode=core.Dump(code,9);
+                    byte[] body=[0x00,0x08,0x5a,0xa8,(byte)code,(byte)(code>>8),(byte)(code>>16),0x9f,0x07];
+                    void Ml(int exec)=>File.WriteAllBytes(bin,[0xff,0x00,0x06,0x01,0x10,(byte)body.Length,0,0,(byte)code,(byte)(code>>8),(byte)(code>>16),
+                        (byte)exec,(byte)(exec>>8),(byte)(exec>>16),0x00,0x0f,..body]);
+                    string call=$"CALL &H{entry:X5}";
+                    Ml(entry);Type("CLS");said=form.TestLoadFile(bin,true);core.Run(768000*2);
+                    if(core.Dump(code,1)[0]!=0x5a || !said.Contains(call,StringComparison.Ordinal))throw new Exception("The run address in the header was not CALLed: "+said+" / "+core.ScreenText().Replace(Environment.NewLine," / "));
+                    Ml(0xffffff);said=form.TestLoadFile(bin);core.Run(768000);
+                    if(core.Dump(code,1)[0]!=0 || !said.Contains($"{entry:X5}h",StringComparison.Ordinal))throw new Exception("Without run after loading, a BIN was run, or where to CALL it was not said: "+said);
+                    said=form.TestLoadFile(bin,true);core.Run(768000*2);
+                    if(core.Dump(code,1)[0]!=0x5a || !said.Contains(call,StringComparison.Ordinal))throw new Exception("The guessed entry was not CALLed: "+said);
+                    string caller=Path.Combine(output,"caller.bas");File.WriteAllText(caller,$"10 POKE &HBFE03,0:{call}\r\n");
+                    form.TestLoadFile(caller);core.Run(768000*3);
+                    if(!BasicImage.CallAddresses(core).Contains(entry))throw new Exception("CALL &H... was not found in the BASIC program");
+                    said=form.TestLoadFile(bin);
+                    if(!said.Contains(call+L.T("（BASIC のプログラムの CALL）"," (the CALL in the BASIC program)"),StringComparison.Ordinal))throw new Exception("The CALL in the BASIC program was not taken: "+said);
+                    core.Write(code,keepCode);
+                }
                 File.WriteAllBytes(bin,[1,2,3,4]);
                 try{form.TestLoadFile(bin);throw new Exception("A BIN without a header was written somewhere");}
                 catch(InvalidDataException){}

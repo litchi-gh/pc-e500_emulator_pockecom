@@ -197,11 +197,19 @@ internal sealed class Ops : IDisposable
             s.Core.Load(f);return new();
         }),
         // ---- programs ----
-        new("run","Replaces the BASIC program with this one, runs it, and shows the screen and what it printed (LPRINT). Only the last four lines of PRINT stay on the screen: use LPRINT for long output. A BIN is only loaded.",[
+        new("run","Replaces the BASIC program with this one, runs it, and shows the screen and what it printed (LPRINT). Only the last four lines of PRINT stay on the screen: use LPRINT for long output. A BIN is loaded and CALLed at call, or at the run address in its header, or at the one CALL &H... into it in the BASIC program; with none of them it is only loaded, and the address it seems to start at is told.",[
             F("file",Kind.Text,"Program file: BASIC text (UTF-8), one the machine saved, or a BIN; - is standard input",place:1),F("program",Kind.Text,"The program text itself, one numbered line per line"),
-            F("input",Kind.Text,"Typed while it runs, one line per INPUT"),Seconds("Emulated seconds to wait for it to end (60)")],v=>{
+            F("input",Kind.Text,"Typed while it runs, one line per INPUT"),F("call",Kind.Address,"For a BIN: the address to CALL, in hex"),Seconds("Emulated seconds to wait for it to end (60)")],v=>{
                 double seconds=v.Number("seconds",60,36000);var (data,bin)=Program(v);var s=Machine;
-                if(bin)return new(s.LoadBin(data,null,true));
+                if(bin) {
+                    int? given=v.Address("call");
+                    var (said,entry)=s.LoadProgramBin(data,true);
+                    if((given??(entry is {Sure:true} e?e.Address:null)) is not int at)
+                        return new(said+L.T(" 実行するときは call に番地を書いてください。"," To run it, give call."));
+                    long from=s.Paper.Dropped+s.Paper.Count;
+                    bool done=s.Exec($"CALL &H{at:X5}",seconds);
+                    return Ended(done,said+L.T($" CALL &H{at:X5} で実行しました。",$" Ran it with CALL &H{at:X5}.")+"\n"+Since(s,from));
+                }
                 s.LoadBasic(data);
                 long before=s.Paper.Dropped+s.Paper.Count;
                 bool ended=s.RunBasic(v.Text("input"),seconds);
@@ -210,7 +218,7 @@ internal sealed class Ops : IDisposable
         new("load","Loads a program without running it, as the emulator's \"Load program\" does: BASIC text, one the machine saved, or a BIN with the SAVE M header.",[
             F("file",Kind.Text,"The file; - is standard input",place:1),F("program",Kind.Text,"BASIC text itself"),F("no_reserve",Kind.Flag,"Do not reserve the machine-code area for a BIN outside it")],v=>{
                 var (data,bin)=Program(v);var s=Machine;
-                if(bin)return new(s.LoadBin(data,null,v.Flag("no_reserve")!=true));
+                if(bin)return new(s.LoadProgramBin(data,v.Flag("no_reserve")!=true).Said);
                 s.LoadBasic(data);return new(L.T("読み込みました。","Loaded."));
             }),
         new("program","Reads the BASIC program in the machine, changing nothing.",[F("to",Kind.Text,"Write it to this file instead of showing it"),F("saved",Kind.Flag,"In the form the machine saves (with to)")],v=>{

@@ -75,6 +75,23 @@ internal static class BasicImage
         }
         return blocks.Count>0?blocks:null;
     }
+    // CALL is the token FE 31; an address written &H... follows as its characters
+    // (CALL &HBE000 is FE 31 26 48 42 45 30 30 30, the space dropped). A number
+    // written in decimal is stored as 1D and BCD and is not looked for.
+    /// <summary>RAM の BASIC のプログラムにある `CALL &amp;H…` の番地（出てくる順、重なりなし）。</summary>
+    internal static List<int> CallAddresses(Core core) {
+        var found=new List<int>();
+        int at=Le3(core.InternalMemory().AsSpan(0xcb));
+        if(Chain(core)?.Find(b=>b.At==at && b.Text) is not {Text:true} text)return found;
+        byte[] p=core.Dump(text.At+ProgramAt,Math.Max(0,text.Used-ProgramAt));
+        for(int i=0;i+4<p.Length;i++) {
+            if(p[i]!=0xfe || p[i+1]!=0x31 || p[i+2]!=(byte)'&' || p[i+3]!=(byte)'H')continue;
+            int j=i+4,v=0,digits=0;
+            for(;j<p.Length && digits<6 && Uri.IsHexDigit((char)p[j]);j++,digits++)v=v<<4|Convert.ToInt32(((char)p[j]).ToString(),16);
+            if(digits>0 && v<=0xfffff && !found.Contains(v))found.Add(v);
+        }
+        return found;
+    }
     /// <summary>区画の並びの空き領域（バイト。並びが読めなければ -1）。</summary>
     internal static int FreeBytes(Core core) {
         var blocks=Chain(core);

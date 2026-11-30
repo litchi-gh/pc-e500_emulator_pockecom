@@ -10,6 +10,8 @@ Load program on the toolbar, or a file dropped on the window, loads a PC file in
   - When the range lies only in free space outside the machine-code area (BASIC's free space), BASIC can overwrite it, so you are asked whether to reserve the machine-code area from its start up to `BFBFF` first. Yes reserves and writes once that is done, No writes without reserving, Cancel does nothing.
   - When the range touches space in use (BASIC's program, variables, stacks, work areas, the system and so on), it is not written as it is. Only when that range can be reserved as the machine-code area first are you asked whether to reserve it and then load (No does nothing).
   - Reserving works at BASIC's RUN or PRO prompt, when there is enough free space. For a BIN that could not be loaded, or one without the header, use Load BIN in the debugger and give the address.
+  - Where to `CALL` it is looked for too: the run address in the header (the fourth value of `SAVE M "X:name",start,end,run`), the one `CALL &H…` into it in the BASIC program, or else a guess from its contents. The guess follows the code from each place and takes an entry whose code gets back to BASIC by `RETF` and reads no register before setting it.
+  - With "Run after loading" ticked, an address from the header or the BASIC program is run by typing `CALL &H…` at BASIC's RUN or PRO prompt; a guessed one is asked about first. Unticked, where to `CALL` it is only said (with the confidence and the other candidates for a guess).
 
 BASIC text loads with CR+LF at the line ends or with LF alone (made on Linux or a Mac).
 

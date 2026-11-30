@@ -6,6 +6,7 @@
 |---|---|
 | It asks for a ROM, or says none was found | No ROM is included. Put one in the `rom` folder ([chapter 4](04_ROM.md)), or choose it with "Open ROM" |
 | You have nothing to dump the ROM with | [ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) does it by sound ([chapter 4](04_ROM.md#romdump-by-sound)) |
+| "This looks like a ROM of the PC-G800 series" | It is a ROM of a PC-G850 or the like. This emulator is for the PC-E500 series |
 | The ROM does not open | Its size must be 256 KB (or 256 KB + 16) or 384 KB. Dumped with `SAVEM` from a PC-E500S, PC-E650 or PC-U6000, the two files must be [merged](04_ROM.md#with-savem-toolsmerge_savem_rompy) first |
 | `S1(MAIN): NEW CARD` | Normal at the first start. PF1 (F1) initialises the memory ([chapter 5](05_FIRST_STEPS.md)) |
 | `pc-e500` does not start on Ubuntu | Start it from a terminal and read the message. If libraries are missing, install again with `--deb` ([chapter 2](02_LINUX.md#installing)), or try `sudo apt install libx11-6 libice6 libsm6 libfontconfig1 libasound2t64` |
