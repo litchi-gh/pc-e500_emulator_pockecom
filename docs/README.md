@@ -41,8 +41,8 @@
 
 | 章 | 内容 |
 |---|---|
-| [16. コマンドライン（pokecom）](manual/16_CLI.md) | 画面なしで動かす、スクリプト、結果の受け取り |
-| [17. pokecom のコマンド一覧](manual/17_CLI_REFERENCE.md) | 全部のコマンドと引数 |
+| [16. コマンドライン（pokecom-e500）](manual/16_CLI.md) | 画面なしで動かす、スクリプト、結果の受け取り |
+| [17. pokecom-e500 のコマンド一覧](manual/17_CLI_REFERENCE.md) | 全部のコマンドと引数 |
 | [18. MCP サーバー（AI から使う）](manual/18_MCP.md) | Claude Code・VS Code などへのつなぎかた、ツール |
 
 ## 資料

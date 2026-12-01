@@ -6,12 +6,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 namespace PokeCom;
 
-/// <summary>pokecom：エミュレータを、画面なしでコマンドラインか MCP から使う。</summary>
+/// <summary>pokecom-e500：エミュレータを、画面なしでコマンドラインか MCP から使う。</summary>
 internal static class Program
 {
     // Options that go with any command: how the machine is made, and what is done with the end of it.
     static readonly Field[] Common=[
-        new("rom",Kind.Text,"ROM image (else POKECOM_ROM, or one in a rom folder)"),new("ram",Kind.Integer,"Internal RAM in KB (32)"),
+        new("rom",Kind.Text,"ROM image (else POKECOM_E500_ROM, or one in a rom folder)"),new("ram",Kind.Integer,"Internal RAM in KB (32)"),
         new("card",Kind.Text,"RAM card image file"),new("disk",Kind.Text,"Folder for the CE-140F drive X: (else a temporary one)"),new("disk_read_only",Kind.Flag,"Write-protect the drive"),
         new("no_printer",Kind.Flag,"Without the CE-126P"),new("state",Kind.Text,"Go on from this state file and write it back at the end (made if missing)"),
         new("png",Kind.Text,"Save the screen at the end as a PNG"),new("json",Kind.Flag,"Answer in JSON"),new("lang",Kind.Text,"Language of the messages: ja or en"),new("help",Kind.Flag,"Show help")];
@@ -83,6 +83,7 @@ internal static class Program
     }
     // A command a line, on one machine from the first to the last.
     static int Script(Ops ops,string file,bool json) {
+        if(file=="-")Ops.StandardInputTaken=true;
         using var reader=file=="-"?new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false)):new StreamReader(file,new UTF8Encoding(false));
         int n=0;
         while(reader.ReadLine() is string line) {
@@ -145,7 +146,7 @@ internal static class Program
         }
         if(many.Count>0)own.Add(new(places[place].Name,many.ToArray()));
         try {
-            return (new Values(op,own),new Values(new Op("pokecom","",Common,_=>new()),shared));
+            return (new Values(op,own),new Values(new Op("pokecom-e500","",Common,_=>new()),shared));
         } catch(ArgumentException e){throw new UsageException(e.Message+"\n\n"+Help(op));}
     }
     // Text to be typed and programs given on the command line have no other way to a new line.
@@ -163,7 +164,7 @@ internal static class Program
     // ---- help ----
     static string Usage(Op op)=>op.Name.Replace('_','-')+string.Concat(op.Fields.Where(f=>f.Place>0).OrderBy(f=>f.Place).Select(f=>{string n=f.Name+(f.Kind==Kind.List?"...":"");return f.Required?$" <{n}>":$" [{n}]";}));
     static string Help(Op op) {
-        var b=new StringBuilder($"pokecom {Usage(op)}\n\n{(L.En?op.About:About(op)+"\n"+op.About)}\n");
+        var b=new StringBuilder($"pokecom-e500 {Usage(op)}\n\n{(L.En?op.About:About(op)+"\n"+op.About)}\n");
         if(op.Fields.Length>0)b.Append('\n');
         foreach(var f in op.Fields)b.Append($"  {(f.Place>0?f.Name:"--"+f.Name.Replace('_','-')),-18} {f.About}\n");
         return b.ToString().TrimEnd('\n');
@@ -171,8 +172,8 @@ internal static class Program
     static string Help() {
         using var ops=new Ops(new Setup(""));
         var b=new StringBuilder();
-        b.Append(L.T("pokecom: PC-E500 シリーズのエミュレータを、画面なしで動かします。\n\n  pokecom <コマンド> [引数] [オプション]\n","pokecom: runs a PC-E500 series machine with no window.\n\n  pokecom <command> [arguments] [options]\n"));
-        b.Append(L.T("\nコマンド（くわしくは pokecom help <コマンド>）:\n","\nCommands (more with pokecom help <command>):\n"));
+        b.Append(L.T("pokecom-e500: PC-E500 シリーズのエミュレータを、画面なしで動かします。\n\n  pokecom-e500 <コマンド> [引数] [オプション]\n","pokecom-e500: runs a PC-E500 series machine with no window.\n\n  pokecom-e500 <command> [arguments] [options]\n"));
+        b.Append(L.T("\nコマンド（くわしくは pokecom-e500 help <コマンド>）:\n","\nCommands (more with pokecom-e500 help <command>):\n"));
         foreach(var op in ops.All.Where(o=>!Lasting.Contains(o.Name)))b.Append($"  {Usage(op),-38} {About(op)}\n");
         b.Append(L.T("\n続けて動かす:\n  script <file>                          1行に1つのコマンドを、同じ本体で順に実行（- は標準入力）\n  mcp                                    MCP サーバー（標準入出力）\n","\nOn one machine throughout:\n  script <file>                          One command a line (- is standard input)\n  mcp                                    An MCP server on standard input and output\n"));
         b.Append(L.T("  これらの中では、","  In these, also: ")+string.Join(L.T("、",", "),Lasting.Select(n=>n.Replace('_','-')))+L.T(" も使えます。\n","\n"));
@@ -250,13 +251,13 @@ internal static class Roms
         var m=System.Text.RegularExpressions.Regex.Match(Path.GetFileName(path),@"^PC-E500\((\d+\.\d+)\)",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         return m.Success && Version.TryParse(m.Groups[1].Value,out var v)?v:null;
     }
-    /// <summary>使う ROM（指定、環境変数 POKECOM_ROM、見つかったものの順）。</summary>
+    /// <summary>使う ROM（指定、環境変数 POKECOM_E500_ROM、見つかったものの順）。</summary>
     internal static string Find(string? asked) {
-        asked??=Environment.GetEnvironmentVariable("POKECOM_ROM") is {Length:>0} e?e:null;
+        asked??=Environment.GetEnvironmentVariable("POKECOM_E500_ROM") is {Length:>0} e?e:null;
         if(asked is not null)return File.Exists(asked)?asked:throw new FileNotFoundException(L.T($"ROM が見つかりません: {asked}",$"No ROM here: {asked}"));
         // The first folder with a ROM: there, the PC-E500 of the highest version, else whatever comes first.
         var roms=Folders().Where(Directory.Exists).Select(In).FirstOrDefault(r=>r.Count>0);
         return roms?.Where(f=>E500Version(f) is not null).MaxBy(E500Version) ?? roms?[0]
-            ?? throw new FileNotFoundException(L.T("ROM が見つかりません。--rom か環境変数 POKECOM_ROM で指定するか、次のどこかに置いてください。","No ROM was found. Give it with --rom or POKECOM_ROM, or put one in one of these folders.")+"\n"+string.Join("\n",Folders()));
+            ?? throw new FileNotFoundException(L.T("ROM が見つかりません。--rom か環境変数 POKECOM_E500_ROM で指定するか、次のどこかに置いてください。","No ROM was found. Give it with --rom or POKECOM_E500_ROM, or put one in one of these folders.")+"\n"+string.Join("\n",Folders()));
     }
 }

@@ -18,8 +18,32 @@ internal sealed class ProgramLoader(Func<Core?> getCore,IKeyInput input,Func<boo
     const int CpuHz=768000;
     /// <summary>機械語エリアについての質問の題。</summary>
     internal static string MachineCodeTitle=>L.T("機械語エリア","Machine-code area");
-    /// <summary>確保が終わるのを待って書き込む BIN（名前、ファイルの中身、確保する大きさ）。</summary>
-    (string Name,byte[] Data,int Size)? pendingBin;
+    /// <summary>実行アドレスについての質問の題。</summary>
+    internal static string RunAddressTitle=>L.T("実行アドレス","Run address");
+    /// <summary>確保が終わるのを待って書き込む BIN（名前、ファイルの中身、確保する大きさ、書いたあと CALL する番地）。</summary>
+    (string Name,byte[] Data,int Size,int? Call)? pendingBin;
+    /// <summary>CALL を打てるか（BASIC の RUN か PRO の表示で、プログラムが動いていない）。</summary>
+    bool CanCall(Core core){int mode=Native.e500_symbols(core.Handle,0);return (mode&1)==0 && (mode&6)!=0 && !paused();}
+    void TypeCall(int address){input.Tap(Keyboard.Codes["C-CE"]);input.Paste($"CALL &H{address:X5}\n");}
+    // With "run after loading", a sure address is CALLed at once; a guess or one of
+    // several CALLs is asked about first. Without it, the message says where to CALL.
+    // 「読み込んだら実行する」なら、確かな番地はすぐ CALL し、推定や複数の CALL のうちの1つは先に聞く。
+    // 実行しないときは、CALL する番地をメッセージで知らせる。
+    /// <summary>BIN を書いたあとに CALL する番地（しなければ null）と、知らせる言葉を決める。</summary>
+    async Task<(int? Call,string Note)> RunPlan(Core core,string name,byte[] file,int start,int length,bool run) {
+        var entry=EntryFinder.Locate(core,file,start,length);
+        if(entry is not {} e)return (null,run?L.T(" 実行アドレスが分かりませんでした。CALL する番地を確かめてください。"," Where to CALL it is not known; check the address."):"");
+        string where=e.Sure?L.T($" 実行は CALL &H{e.Address:X5}（{e.Source}）。",$" To run it: CALL &H{e.Address:X5} ({e.Source}).")
+            :L.T($" 実行アドレスは書かれていません。CALL する番地は {e.Address:X5}h のようです（{e.Source}{EntryFinder.Others(e)}）。",$" No run address is given; the address to CALL looks like {e.Address:X5}h ({e.Source}{EntryFinder.Others(e)}).");
+        if(!run)return (null,where);
+        if(!e.Sure) {
+            string question=L.T($"{name} には実行アドレスが書かれていません。\n\nCALL する番地は {e.Address:X5}h のようです（{e.Source}{EntryFinder.Others(e)}）。\n\nCALL &H{e.Address:X5} で実行しますか？",
+                $"{name} gives no run address.\n\nThe address to CALL looks like {e.Address:X5}h ({e.Source}{EntryFinder.Others(e)}).\n\nRun it with CALL &H{e.Address:X5}?");
+            if(await ask(RunAddressTitle,question,false)!=Answer.Yes)return (null,where);
+        }
+        if(!CanCall(core))return (null,where+L.T(" BASIC の RUN か PRO の表示で打ってください。"," Type it at BASIC's RUN or PRO prompt."));
+        return (e.Address,L.T($" CALL &H{e.Address:X5} で実行します（{e.Source}）。",$" Running it with CALL &H{e.Address:X5} ({e.Source})."));
+    }
     /// <summary>確保を待っている BIN があれば、やめる。</summary>
     /// <returns>やめた BIN の名前（なければ null）</returns>
     internal string? Drop(){string? name=pendingBin?.Name;pendingBin=null;return name;}
@@ -83,7 +107,12 @@ internal sealed class ProgramLoader(Func<Core?> getCore,IKeyInput input,Func<boo
         try {
             var (address,length)=BinaryTransfer.Load(core,job.Data,0,true);
             refreshed();
-            notify(L.T($"機械語エリアを確保し、{job.Name} を {address:X5}-{address+length-1:X5} に書き込みました。",$"Reserved the machine-code area and wrote {job.Name} to {address:X5}-{address+length-1:X5}."));
+            string wrote=L.T($"機械語エリアを確保し、{job.Name} を {address:X5}-{address+length-1:X5} に書き込みました。",$"Reserved the machine-code area and wrote {job.Name} to {address:X5}-{address+length-1:X5}.");
+            if(job.Call is int call) {
+                if(CanCall(core)){TypeCall(call);wrote+=L.T($" CALL &H{call:X5} で実行します。",$" Running it with CALL &H{call:X5}.");}
+                else wrote+=L.T($" 実行は CALL &H{call:X5}（BASIC の RUN か PRO の表示で）。",$" To run it: CALL &H{call:X5} (at BASIC's RUN or PRO prompt).");
+            }
+            notify(wrote);
         } catch(Exception ex) {notify(ex.Message);}
     }
     /// <summary>機械語エリアを size バイトにする（ROM の確保の処理を打ち込み、メインメニューから BASIC に戻す）。</summary>
@@ -133,10 +162,15 @@ internal sealed class ProgramLoader(Func<Core?> getCore,IKeyInput input,Func<boo
             // where the program, the variables or a later reservation can overwrite
             // it: offer to take the area down to its start first, then load.
             // 機械語エリアの外の機械語は BASIC の空きにあり、上書きされうるので、先に確保してから読み込むかを聞く。
-            if(await MachineCodeOffer(core,info.Name,binStart,binLength) is string reserving){pendingBin=(info.Name,data,0xbfc00-binStart);return reserving;}
+            string? reserving=await MachineCodeOffer(core,info.Name,binStart,binLength);
+            // Where to CALL it is settled now, while the BASIC program is as it was.
+            // CALL する番地はここで決める（BASIC のプログラムがまだそのままのうちに）。
+            var (call,note)=await RunPlan(core,info.Name,data,binStart,binLength,run);
+            if(reserving is not null){pendingBin=(info.Name,data,0xbfc00-binStart,call);return reserving;}
             var (address,length)=BinaryTransfer.Load(core,data,0,true);
             refreshed();
-            return L.T($"{info.Name} を {address:X5}-{address+length-1:X5} に書き込みました（{length}バイト）。",$"Wrote {info.Name} to {address:X5}-{address+length-1:X5} ({length} bytes).");
+            if(call is int c)TypeCall(c);
+            return L.T($"{info.Name} を {address:X5}-{address+length-1:X5} に書き込みました（{length}バイト）。",$"Wrote {info.Name} to {address:X5}-{address+length-1:X5} ({length} bytes).")+note;
         }
         // A program the machine saved goes straight into RAM: no LOAD, no CE-140F,
         // any mode. A layout this does not know, or a text file, goes on to LOAD.

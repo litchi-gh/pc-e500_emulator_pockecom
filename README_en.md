@@ -1,4 +1,4 @@
-# PC-E500 Series Emulator (PokeCom)
+# PC-E500 Series Emulator (PokeComE500)
 
 [日本語](README.md)
 
@@ -95,10 +95,10 @@ Watch the CPU registers, the internal RAM and memory, and edit them in place. Lo
 
 ### The command line, and AI tools (MCP)
 
-`pokecom` runs the emulator with no window: it runs BASIC and hands back the LCD and what was printed, so programs can be tested automatically. `pokecom mcp` is an MCP server with which AI tools (Claude Code, VS Code, Cursor and others) write BASIC programs and really run them.
+`pokecom-e500` runs the emulator with no window: it runs BASIC and hands back the LCD and what was printed, so programs can be tested automatically. `pokecom-e500 mcp` is an MCP server with which AI tools (Claude Code, VS Code, Cursor and others) write BASIC programs and really run them.
 
 ```console
-$ pokecom exec "PRINT 12*34"
+$ pokecom-e500 exec "PRINT 12*34"
 PRINT 12*34
                                      408
 >
@@ -118,7 +118,7 @@ PRINT 12*34
 - **Saving**: the contents survive power-off. Save and restore the whole state at any time.
 - **Speed**: 0.5x to 4x, with BEEP sound.
 - **Language**: Japanese or English.
-- **Updates**: the emulator with a window announces a newer release on the toolbar. You update by hand ([Windows](docs/manual_en/01_WINDOWS.md#updating), [Ubuntu](docs/manual_en/02_LINUX.md#updating-and-uninstalling), [Mac](docs/manual_en/03_MACOS.md#updating)).
+- **Updates**: the emulator with a window announces a newer release on the toolbar; a copy put in with the installer or the one-line command updates from that notice. The zip, the `.deb` and the command line are updated by hand ([Windows](docs/manual_en/01_WINDOWS.md#updating), [Ubuntu](docs/manual_en/02_LINUX.md#updating-and-uninstalling), [Mac](docs/manual_en/03_MACOS.md#updating)).
 
 ## Getting started (Windows)
 
@@ -130,7 +130,7 @@ Ubuntu:
 wget -qO- https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
 ```
 
-Mac (the `pokecom` command line):
+Mac (the `pokecom-e500` command line):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
@@ -142,6 +142,15 @@ What follows is for Windows.
 2. Put the ROM dumped from your machine (with [ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md), for one) in the data folder's `rom`. "Open the data folder" in the right-click menu opens it.
 3. Start it, press **PF1** (F1 on the PC) to initialise memory, then **BASIC** (F7).
 
+## What is new in 0.3.0 (since 0.2.1)
+
+- **CALL address of a BIN**: loading a BIN with Load program now finds the address to CALL: the run address in the file's header, a `CALL &H…` in the BASIC program in RAM, or a guess from the BIN's contents. With "Run after loading" ticked it runs the BIN with `CALL` (asking first when the address is a guess). For 93 of 95 BINs that were once handed round, the guess was the address in their manuals.
+- **Name**: PokeCom is now PokeComE500. The command line and the MCP server are `pokecom-e500`, and the environment variable is `POKECOM_E500_ROM`. Change your scripts and your AI tool's MCP entry to the new names.
+- **Command line**: `load` also tells the address to `CALL` a BIN at, and `run` runs a BIN with `CALL` when the address is known.
+- **Updates**: from the next version on, the new-version notice can update the emulator for you (the installer copy, and on Ubuntu the `install.sh` copy).
+- **Sound**: games that time their notes with `WAIT` no longer sound rough.
+- **Your data**: the window version can no longer be started twice on the same data, and a RAM card's contents, or a file on the CE-140F, could be lost or broken. Fixed.
+
 ## What is new in 0.2.1 (since 0.2.0)
 
 - **LCD**: a program that shows grey by blinking dots fast now looks grey, as on the real machine. Each dot is drawn by the share of time it was on.
@@ -152,8 +161,8 @@ What follows is for Windows.
 ## What is new in 0.2.0 (since 0.1.0)
 
 - **Ubuntu**: a window with the same controls as on Windows, for Ubuntu 24.04 or later. One line pasted into a terminal installs it (a tar.gz and a `.deb` are there too).
-- **The command line `pokecom`**: 37 operations, from running a line of BASIC or a program to typing keys, reading the LCD and reading or writing memory, for terminals and scripts. It runs on Windows, Ubuntu and the Mac (Apple silicon and Intel).
-- **MCP server**: with `pokecom mcp`, AI tools can drive the emulator.
+- **The command line `pokecom-e500`**: 37 operations, from running a line of BASIC or a program to typing keys, reading the LCD and reading or writing memory, for terminals and scripts. It runs on Windows, Ubuntu and the Mac (Apple silicon and Intel).
+- **MCP server**: with `pokecom-e500 mcp`, AI tools can drive the emulator.
 - **PC-E500S**: a 384 KB ROM from a PC-E500S is told apart, and the internal RAM is 32 KB as on the PC-E500.
 - **CE-140F**: errors are now the same BASIC errors as on the real machine, and a text with LF-only line ends can be `LOAD`ed.
 - **BATT on the LCD**: the BATT symbol shows when the ROM turns it on.

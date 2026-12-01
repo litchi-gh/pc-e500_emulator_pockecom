@@ -1,9 +1,9 @@
-# 16. コマンドライン（pokecom）
+# 16. コマンドライン（pokecom-e500）
 
-`pokecom` はエミュレータを画面なしで動かすコマンドです。BASIC の1行を実行する、プログラムを走らせて結果を受け取る、キーを押して液晶を読む、といったことが、端末・スクリプト・自動テストからできます。Windows・Linux・Mac で同じように使えます。
+`pokecom-e500` はエミュレータを画面なしで動かすコマンドです。BASIC の1行を実行する、プログラムを走らせて結果を受け取る、キーを押して液晶を読む、といったことが、端末・スクリプト・自動テストからできます。Windows・Linux・Mac で同じように使えます。
 
 ```console
-$ pokecom exec "PRINT 12*34"
+$ pokecom-e500 exec "PRINT 12*34"
 PRINT 12*34
                                      408
 >
@@ -16,19 +16,19 @@ PRINT 12*34
 
 ## 用意するもの
 
-| システム | `pokecom` の場所 |
+| システム | `pokecom-e500` の場所 |
 |---|---|
-| Windows | `pokecom-<バージョン>-win-x64.zip` を展開したフォルダの `pokecom.exe` |
-| Ubuntu | [2章](02_LINUX.md#入れかた)の1行で入れれば `pokecom` |
-| Mac | [3章](03_MACOS.md#入れかた)の1行で入れれば `pokecom` |
+| Windows | `pokecom-e500-<バージョン>-win-x64.zip` を展開したフォルダの `pokecom-e500.exe` |
+| Ubuntu | [2章](02_LINUX.md#入れかた)の1行で入れれば `pokecom-e500` |
+| Mac | [3章](03_MACOS.md#入れかた)の1行で入れれば `pokecom-e500` |
 
 ### ROM の探し方
 
 次の順に探し、見つかったものを使います。
 
 1. `--rom` で指定したファイル
-2. 環境変数 `POKECOM_ROM` のファイル
-3. `rom` フォルダの中（いまいるフォルダ、`pokecom` のあるフォルダ、利用者のデータフォルダ、の順）。ROM のある最初のフォルダを使い、その中に `PC-E500(バージョン).ROM` という名前があればいちばん新しいバージョンを、なければ名前の順で最初のものを使います。大きさが 256KB（ヘッダー付きの 256KB+16 も可）か 384KB のファイルを ROM とみなします
+2. 環境変数 `POKECOM_E500_ROM` のファイル
+3. `rom` フォルダの中（いまいるフォルダ、`pokecom-e500` のあるフォルダ、利用者のデータフォルダ、の順）。ROM のある最初のフォルダを使い、その中に `PC-E500(バージョン).ROM` という名前があればいちばん新しいバージョンを、なければ名前の順で最初のものを使います。大きさが 256KB（ヘッダー付きの 256KB+16 も可）か 384KB のファイルを ROM とみなします
 
 | システム | 利用者のデータフォルダ |
 |---|---|
@@ -36,21 +36,21 @@ PRINT 12*34
 | Ubuntu | `~/.local/share/PockeComE500/rom` |
 | Mac | `~/Library/Application Support/PockeComE500/rom` |
 
-`pokecom roms` で、見つかった ROM の一覧が出ます。
+`pokecom-e500 roms` で、見つかった ROM の一覧が出ます。
 
 ## 基本の使い方
 
 ```
-pokecom <コマンド> [引数] [オプション]
+pokecom-e500 <コマンド> [引数] [オプション]
 ```
 
-`pokecom help` で一覧、`pokecom help <コマンド>` でくわしい説明が出ます。全部のコマンドは [17章](17_CLI_REFERENCE.md)にあります。
+`pokecom-e500 help` で一覧、`pokecom-e500 help <コマンド>` でくわしい説明が出ます。全部のコマンドは [17章](17_CLI_REFERENCE.md)にあります。
 
 ### BASIC の1行を実行する：exec
 
 ```console
-$ pokecom exec "PRINT SQR 2"
-$ pokecom exec 'SAVE "X:TEST.BAS"' --disk ./mydisk
+$ pokecom-e500 exec "PRINT SQR 2"
+$ pokecom-e500 exec 'SAVE "X:TEST.BAS"' --disk ./mydisk
 ```
 
 終わると、液晶の文字（40桁×4行）を表示します。
@@ -65,7 +65,7 @@ $ cat sq.bas
 40 NEXT I
 50 PRINT "OK"
 
-$ pokecom run sq.bas --input 3
+$ pokecom-e500 run sq.bas --input 3
 RUN
 N=3
 OK
@@ -87,8 +87,8 @@ OK
 1回ごとに本体が作り直されるので、続きから動かすには `--state` を付けます。ファイルがあればその状態から始め、終わりの状態を書き戻します（なければ作ります）。
 
 ```console
-$ pokecom exec "A=5" --state work.e500state
-$ pokecom exec "PRINT A" --state work.e500state
+$ pokecom-e500 exec "A=5" --state work.e500state
+$ pokecom-e500 exec "PRINT A" --state work.e500state
 PRINT A
                                        5
 >
@@ -110,7 +110,7 @@ type "4\n"
 wait 2
 printed
 
-$ pokecom script demo.txt
+$ pokecom-e500 script demo.txt
 ```
 
 - 空白で区切ります。空白を含む語は `"..."` でくくり、その中の `"` は `""` と書きます。
@@ -121,9 +121,9 @@ $ pokecom script demo.txt
 ### 画面・音・紙を残す
 
 ```console
-$ pokecom exec "PRINT 1" --png lcd.png
-$ pokecom record beep.wav --line "BEEP 3"
-$ pokecom script work.txt
+$ pokecom-e500 exec "PRINT 1" --png lcd.png
+$ pokecom-e500 record beep.wav --line "BEEP 3"
+$ pokecom-e500 script work.txt
 ```
 
 上から、終わりの液晶を PNG に、音を WAV に、紙をテキストと PNG に残します。紙を残すには `work.txt` の中に `printed --to out.txt --png out.png` と書きます。
@@ -136,7 +136,7 @@ $ pokecom script work.txt
 |---|---|
 | `--rom <ファイル>` | ROM |
 | `--ram <KB>` | 内蔵 RAM（8・16・32・64・128・256。既定は 32。E650/U6000 の ROM では 64 以上） |
-| `--card <ファイル>` | RAM カードのイメージ（`pokecom card-create card.ram 64` で作れます） |
+| `--card <ファイル>` | RAM カードのイメージ（`pokecom-e500 card-create card.ram 64` で作れます） |
 | `--disk <フォルダ>` | CE-140F（X:）のフォルダ。指定しなければ、終わると消える一時フォルダです |
 | `--disk-read-only` | X: を書き込み禁止にする |
 | `--no-printer` | CE-126P をつながない |
@@ -162,7 +162,7 @@ RAM カードのイメージは、中身が変わると書き戻します。
 BASIC のエラーは、ROM が持つメッセージの表と照らし合わせて見分けます。
 
 ```console
-$ pokecom exec "PRIMT 5"; echo $?
+$ pokecom-e500 exec "PRIMT 5"; echo $?
 PRIMT 5
 Syntax error
 BASIC のエラー: Syntax error
@@ -174,7 +174,7 @@ BASIC のエラー: Syntax error
 ### JSON
 
 ```console
-$ pokecom run sq.bas --input 3 --json
+$ pokecom-e500 run sq.bas --input 3 --json
 {"code":0,"text":"印字:\n 1  1\n 2  4\n 3  9","screen":["RUN","N=3","OK",">"],"symbols":["RUN","CAPS","DEG"]}
 ```
 
@@ -192,7 +192,7 @@ $ pokecom run sq.bas --input 3 --json
 ```sh
 #!/bin/sh
 # 期待する印字と比べる
-pokecom run sq.bas --input 3 --json | python3 -c '
+pokecom-e500 run sq.bas --input 3 --json | python3 -c '
 import json, sys
 r = json.load(sys.stdin)
 assert r["code"] == 0, r["text"]
@@ -211,7 +211,7 @@ registers
 ```
 
 ```console
-$ pokecom script ml.txt
+$ pokecom-e500 script ml.txt
 ```
 
 `load-bin` は、`SAVE M` のヘッダーがあればそこに書かれた番地へ、なければ引数の番地へ書きます。
@@ -236,10 +236,10 @@ screen --png after.png
 ```sh
 for rom in roms/*.ROM; do
   echo "$rom"
-  pokecom run test.bas --rom "$rom" || exit 1
+  pokecom-e500 run test.bas --rom "$rom" || exit 1
 done
 ```
 
 ---
 
-[← 15. 保存と復元](15_SAVE.md) ｜ [目次](../README.md) ｜ [17. pokecom のコマンド一覧 →](17_CLI_REFERENCE.md)
+[← 15. 保存と復元](15_SAVE.md) ｜ [目次](../README.md) ｜ [17. pokecom-e500 のコマンド一覧 →](17_CLI_REFERENCE.md)
