@@ -107,7 +107,23 @@ internal sealed class Ops : IDisposable
         if(!ended)return new((text+"\n"+L.T("時間内に終わりませんでした（実行中か入力待ち）。","It did not end in time (running, or waiting for input).")).TrimStart('\n'),Code:3);
         return Machine.BasicError() is string e?new((text+"\n"+L.T("BASIC のエラー: ","BASIC error: ")+e).TrimStart('\n'),Code:4):new(text);
     }
+    /// <summary>標準入力がほかに使われている（MCP のやり取り、script -）。そのときは - をファイルとして読まない。</summary>
+    internal static bool StandardInputTaken;
     static byte[] ReadFile(string path) {
+        // Under MCP or script -, standard input carries the next requests: reading it
+        // to the end as a file would hang and swallow them, whatever the argument is called.
+        // MCP や script - では標準入力が次の要求なので、どの引数でもファイルとして読まない。
+        if(path=="-" && StandardInputTaken)throw new ArgumentException(L.T("ここでは標準入力（-）をファイルにできません。","Standard input (-) cannot be a file here."));
+        // /dev/stdin, /dev/fd/0 and /proc/self/fd/0 are standard input under other names.
+        // /dev/stdin などは別の名前の標準入力なので、同じく断る。
+        if(StandardInputTaken && !OperatingSystem.IsWindows() && path!="-") {
+            string full=Path.GetFullPath(path);
+            if(!File.Exists(full) && !Directory.Exists(full))throw new FileNotFoundException(L.T($"ファイルが見つかりません: {path}",$"No such file: {path}"));
+            string target=new FileInfo(full).ResolveLinkTarget(true)?.FullName??full;
+            if(full.StartsWith("/dev/",StringComparison.Ordinal) || full.StartsWith("/proc/",StringComparison.Ordinal)
+               || target.StartsWith("/dev/",StringComparison.Ordinal) || target.StartsWith("/proc/",StringComparison.Ordinal) || !File.Exists(target))
+                throw new ArgumentException(L.T("ここでは標準入力や装置のファイルを読めません。","Standard input or a device cannot be read here."));
+        }
         if(path=="-"){using var m=new MemoryStream();using var i=Console.OpenStandardInput();i.CopyTo(m);return m.ToArray();}
         var info=new FileInfo(path);
         if(!info.Exists)throw new FileNotFoundException(L.T($"ファイルが見つかりません: {path}",$"No such file: {path}"));

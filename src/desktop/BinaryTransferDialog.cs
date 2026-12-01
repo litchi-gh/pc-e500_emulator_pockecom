@@ -91,8 +91,16 @@ internal sealed class BinaryTransferDialog : ThemedForm
             AtomicFile.Write(file.Text,BinaryTransfer.Save(core,at,count,header.Checked));
             Done=at;
         } else {
-            if(loaded is null)Inspect();
-            if(loaded is null)throw new FileNotFoundException(L.T("読み込むファイルを指定してください。","Choose the file to load."));
+            if(loaded is null) {
+                // A path typed in is looked at only now. When it turns out to have a SAVE M
+                // header, the address and the check box change: shown, not written - the
+                // user had not seen where it would go. 手で入力したファイルは、ここで初めて調べる。
+                // ヘッダーがあって番地が変わったら、書かずに表示だけする（利用者は行き先を見ていない）。
+                bool wasHeader=header.Checked;string wasAt=address.Text;
+                Inspect();
+                if(loaded is null)throw new FileNotFoundException(L.T("読み込むファイルを指定してください。","Choose the file to load."));
+                if(header.Checked!=wasHeader || address.Text!=wasAt)return;
+            }
             var result=BinaryTransfer.Load(core,loaded,at,header.Checked);
             Done=result.Address;
         }
