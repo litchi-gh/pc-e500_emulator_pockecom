@@ -52,29 +52,29 @@ sh install.sh
 | もの | `--deb` なし | `--deb` あり |
 |---|---|---|
 | プログラム | `~/pockecom/Emulator` | `/opt/pc-e500` |
-| 端末のコマンド（`pc-e500`・[`pokecom`](16_CLI.md)） | `~/.local/bin` | `/usr/bin` |
+| 端末のコマンド（`pc-e500`・[`pokecom-e500`](16_CLI.md)） | `~/.local/bin` | `/usr/bin` |
 | ROM・RAM カード・X: のフォルダ・設定 | `~/pockecom/Emulator` の中 | `~/.local/share/PockeComE500`（利用者ごと） |
 | アプリの一覧 | 「PC-E500 Emulator」 | 「PC-E500 Emulator」 |
 | 管理者の権限 | 要らない | 要る |
 | 足りないライブラリ（X11・フォント・ALSA など） | 入らない（足りなければ、終わりに名前が出る） | 一緒に入る |
 
 - `sudo` を付けずに実行します。`--deb` のときだけ、スクリプトが `sudo apt-get` を使います。
-- `~/.local/bin` が PATH（コマンドを探すフォルダの一覧）になければ、スクリプトが `~/.bashrc` に1行足します。**新しい端末を開くと**、`pc-e500` と `pokecom` が打てるようになります。
+- `~/.local/bin` が PATH（コマンドを探すフォルダの一覧）になければ、スクリプトが `~/.bashrc` に1行足します。**新しい端末を開くと**、`pc-e500` と `pokecom-e500` が打てるようになります。
 - `~/pockecom` を別の場所にするには、`POCKECOM_HOME=フォルダ sh install.sh` のように書きます。
 - 置き場所は[PC-E500 開発ツール](https://github.com/litchi-gh/pc-e500_tools)の `install.sh` と同じです。そちらで入れたエミュレータはそのまま使えます。
 
 入ったかどうかを確かめます。
 
 ```sh
-pokecom version
-pokecom roms
+pokecom-e500 version
+pokecom-e500 roms
 pc-e500
 ```
 
 | コマンド | 何をするか | 正しいとき |
 |---|---|---|
-| `pokecom version` | バージョンを表示する | `0.2.1` など |
-| `pokecom roms` | 見つかった ROM を並べる | 自分の ROM が出る |
+| `pokecom-e500 version` | バージョンを表示する | `0.3.0` など |
+| `pokecom-e500 roms` | 見つかった ROM を並べる | 自分の ROM が出る |
 | `pc-e500` | エミュレータを起動する | ウィンドウが開く |
 
 ## ROM を置く
@@ -115,7 +115,11 @@ cp ~/'PC-E500(7.2).ROM' ~/.local/share/PockeComE500/rom/
 
 ## 更新とアンインストール
 
-新しいバージョンが出ると、ツールバーに「新しいバージョン」のボタンが出ます（1日に1回まで GitHub に問い合わせます。「設定」で止められます）。更新は手で行います。ROM・RAM・設定・X: のファイルはそのまま残ります。
+新しいバージョンが出ると、ツールバーに「新しいバージョン」のボタンが出ます（1日に1回まで GitHub に問い合わせます。「設定」で止められます）。ROM・RAM・設定・X: のファイルは、更新してもそのまま残ります。
+
+[入れかた](#入れかた)の1行で入れたときは、ボタンを押して出るお知らせの「インストール」で更新できます。エミュレータが新しいバージョンをダウンロードし、リリースのものと同じかを SHA-256 で確かめ、そのリリースの `install.sh` で今のフォルダに上書きしてから起動し直します。
+
+`--deb` で入れたときは、お知らせに更新のコマンドが出て、「コマンドをコピー」でコピーできます。手で更新するときは、次のようにします。
 
 1. エミュレータを終了します。
 2. [入れかた](#入れかた)の1行をもう一度実行します。いちばん新しいバージョンを取って、今のものに上書きします。
@@ -130,13 +134,13 @@ cp ~/'PC-E500(7.2).ROM' ~/.local/share/PockeComE500/rom/
    wget -qO- https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh -s -- --deb
    ```
 
-3. `pokecom version` で、新しいバージョンになったことを確かめます。
+3. `pokecom-e500 version` で、新しいバージョンになったことを確かめます。
 
 消すときは、次のようにします。`--deb` なしで入れたときはデータも消えるので、ROM などを先に移してから実行してください。
 
 ```sh
 rm -r ~/pockecom/Emulator
-rm ~/.local/bin/pc-e500 ~/.local/bin/pokecom ~/.local/share/applications/pc-e500.desktop
+rm ~/.local/bin/pc-e500 ~/.local/bin/pokecom-e500 ~/.local/share/applications/pc-e500.desktop
 ```
 
 `--deb` で入れたときは、こちらです。データは残ります。

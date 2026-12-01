@@ -15,6 +15,7 @@ internal static class Mcp
     static readonly JsonSerializerOptions Plain=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
 
     internal static int Serve(Ops ops) {
+        Ops.StandardInputTaken=true;
         using var input=new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false));
         using var output=new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true,NewLine="\n"};
         while(input.ReadLine() is string line) {
@@ -23,9 +24,23 @@ internal static class Mcp
             try {message=JsonNode.Parse(line);}
             catch(JsonException e){Send(output,Error(null,-32700,e.Message));continue;}
             if(message is not JsonObject o){Send(output,Error(null,-32600,"Invalid request"));continue;}
-            // A notification (no id) is not answered.
-            if(!o.TryGetPropertyValue("id",out var id) || id is null)continue;
-            Send(output,Answer(ops,o,id.DeepClone()));
+            // A message the parser took but that breaks later (a key twice, half a
+            // UTF-16 pair) is answered as invalid: the server, and the session it
+            // saves on the way out, must not end over one bad line.
+            // 解析は通っても後で壊れる要求（キーの重複、対のないサロゲート）は不正な要求として答える
+            // （1行でサーバーと、終わるときに保存するセッションを失わない）。
+            JsonObject answer;JsonNode? known=null;
+            try {
+                // A notification (no id) is not answered.
+                if(!o.TryGetPropertyValue("id",out var id) || id is null)continue;
+                // The id is kept apart, so that an answer that breaks later still reaches its caller.
+                // id は先に取っておく（あとで壊れても、待っている呼び出し元に答える）。
+                known=id.DeepClone();
+                answer=Answer(ops,o,id.DeepClone());
+                answer.ToJsonString(Plain);
+            }
+            catch(Exception e) when(e is not OutOfMemoryException){answer=Error(known,-32600,"Invalid request: "+e.Message);}
+            Send(output,answer);
         }
         return 0;
     }
@@ -47,7 +62,7 @@ internal static class Mcp
             return Result(new JsonObject{
                 ["protocolVersion"]=Versions.Contains(asked)?asked:Versions[0],
                 ["capabilities"]=new JsonObject{["tools"]=new JsonObject()},
-                ["serverInfo"]=new JsonObject{["name"]="pokecom",["version"]=typeof(Mcp).Assembly.GetName().Version?.ToString(3)},
+                ["serverInfo"]=new JsonObject{["name"]="pokecom-e500",["version"]=typeof(Mcp).Assembly.GetName().Version?.ToString(3)},
                 ["instructions"]="Drives a SHARP PC-E500 pocket computer emulator: a 240x32 dot LCD (40x4 characters), BASIC, a key matrix, a CE-140F drive (X:) and a CE-126P printer. It runs as fast as the PC goes, so seconds are emulated time. run is the usual way to try a program. Only four lines stay on the screen: use LPRINT for long output. Letters are typed as capitals."
             });
         case "ping":return Result([]);

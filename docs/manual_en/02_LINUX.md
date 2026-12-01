@@ -52,29 +52,29 @@ sh install.sh
 | What | Without `--deb` | With `--deb` |
 |---|---|---|
 | The program | `~/pockecom/Emulator` | `/opt/pc-e500` |
-| Terminal commands (`pc-e500`, [`pokecom`](16_CLI.md)) | `~/.local/bin` | `/usr/bin` |
+| Terminal commands (`pc-e500`, [`pokecom-e500`](16_CLI.md)) | `~/.local/bin` | `/usr/bin` |
 | ROMs, RAM cards, the X: folder, settings | In `~/pockecom/Emulator` | `~/.local/share/PockeComE500`, per user |
 | The app list | "PC-E500 Emulator" | "PC-E500 Emulator" |
 | Administrator | Not needed | Needed |
 | Libraries missing (X11, fonts, ALSA...) | Not installed (their names show at the end) | Installed too |
 
 - Run it without `sudo`. Only with `--deb` does the script use `sudo apt-get`.
-- If `~/.local/bin` is not on the PATH (where commands are looked for), a line is added to `~/.bashrc`. **Open a new terminal** and `pc-e500` and `pokecom` work.
+- If `~/.local/bin` is not on the PATH (where commands are looked for), a line is added to `~/.bashrc`. **Open a new terminal** and `pc-e500` and `pokecom-e500` work.
 - For another folder than `~/pockecom`, write `POCKECOM_HOME=folder sh install.sh`.
 - The folders are those of the [PC-E500 development tools](https://github.com/litchi-gh/pc-e500_tools)' `install.sh`; an emulator installed by that one is used as it is.
 
 See that it is installed:
 
 ```sh
-pokecom version
-pokecom roms
+pokecom-e500 version
+pokecom-e500 roms
 pc-e500
 ```
 
 | Command | What it does | When all is well |
 |---|---|---|
-| `pokecom version` | Shows the version | `0.2.1` or the like |
-| `pokecom roms` | Lists the ROMs found | Yours is there |
+| `pokecom-e500 version` | Shows the version | `0.3.0` or the like |
+| `pokecom-e500 roms` | Lists the ROMs found | Yours is there |
 | `pc-e500` | Starts the emulator | Its window opens |
 
 ## Putting the ROM in place
@@ -115,7 +115,11 @@ The case-only and screen-only views, moving by dragging, sizing by the edges and
 
 ## Updating and uninstalling
 
-When a new version is out, a "New version" button appears on the toolbar (GitHub is asked once a day at most; Settings can stop it). Updating is done by hand. ROMs, RAM, settings and the files of X: stay.
+When a new version is out, a "New version" button appears on the toolbar (GitHub is asked once a day at most; Settings can stop it). ROMs, RAM, settings and the files of X: stay through an update.
+
+Put in with the line of [Installing](#installing), it updates from "Install" in the notice that button opens: the new version is downloaded, checked to be the release's own (SHA-256) and put over this folder by that release's `install.sh`, and the emulator starts again.
+
+Put in with `--deb`, the notice shows the update command, with "Copy the command". To update by hand:
 
 1. Quit the emulator.
 2. Run the line of [Installing](#installing) again. It gets the newest version and puts it over the one there.
@@ -130,13 +134,13 @@ When a new version is out, a "New version" button appears on the toolbar (GitHub
    wget -qO- https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh -s -- --deb
    ```
 
-3. Check with `pokecom version` that the new version is in.
+3. Check with `pokecom-e500 version` that the new version is in.
 
 To take it out, installed without `--deb` (the data goes too, so move ROMs and the like first):
 
 ```sh
 rm -r ~/pockecom/Emulator
-rm ~/.local/bin/pc-e500 ~/.local/bin/pokecom ~/.local/share/applications/pc-e500.desktop
+rm ~/.local/bin/pc-e500 ~/.local/bin/pokecom-e500 ~/.local/share/applications/pc-e500.desktop
 ```
 
 Installed with `--deb` (the data stays):

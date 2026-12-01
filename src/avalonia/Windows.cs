@@ -202,18 +202,64 @@ internal sealed class MachineCodeWindow : AppWindow
     }
 }
 
-/// <summary>新しい版のお知らせ（変更点、ダウンロードのページ）。</summary>
+/// <summary>新しい版のお知らせ（変更点、ダウンロードのページ。install.sh で入れたものはここから更新でき、.deb は更新のコマンドを見せる）。</summary>
 internal sealed class UpdateWindow : AppWindow
 {
     /// <summary>「この版は通知しない」を押したか。</summary>
     internal bool Skip {get;private set;}
-    internal UpdateWindow(Release release) : base(L.T("新しいバージョンのお知らせ","New version"),620,480) {
+    /// <summary>新しい版を入れ終えたか（エミュレータを起動し直す）。</summary>
+    internal bool Updated {get;private set;}
+    CancellationTokenSource? download;
+    bool busy,installing;
+    /// <summary>ウィンドウを作る。</summary>
+    /// <param name="release">新しい版</param>
+    /// <param name="way">更新のしかた</param>
+    /// <param name="programFolder">プログラムのフォルダ（Script のときに上書きする所）</param>
+    internal UpdateWindow(Release release,UpdateWay way=UpdateWay.Page,string programFolder="") : base(L.T("新しいバージョンのお知らせ","New version"),way==UpdateWay.Page?620:700,480) {
         var heading=Ui.Heading(L.T($"新しいバージョン {release.Tag} が公開されています（今のバージョンは {UpdateCheck.Current}）。",$"Version {release.Tag} is out (this is {UpdateCheck.Current})."));heading.Margin=new Thickness(0,0,0,10);
         var notes=new TextBox{IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),Text=(release.Notes.Length>0?release.Notes:release.Name).Replace("\r\n","\n")};
-        var how=Ui.Note(L.T("更新：エミュレータを終了して、ダウンロードしたものを今のフォルダに上書きで展開します。ROM・RAM・設定はそのまま残ります。","To update: quit the emulator and unpack the download over its folder. ROMs, RAM and settings stay."));how.Margin=new Thickness(0,8,0,0);
-        var body=new DockPanel();DockPanel.SetDock(heading,Dock.Top);DockPanel.SetDock(how,Dock.Bottom);body.Children.AddRange([heading,how,Ui.CardOf(L.T("変更点","Changes"),notes)]);
-        var open=Ui.Button(L.T("ダウンロードのページを開く","Open the download page"),async ()=>{try{UpdateCheck.Open(release.Url);Close();}catch(Exception ex){await Ask.Message(this,ex.Message);}},true);open.IsDefault=true;
-        Fill(body,Ui.Footer(null,open,Ui.Button(L.T("このバージョンは通知しない","Skip this version"),()=>{Skip=true;Close();}),Ui.Button(L.T("閉じる","Close"),Close)));
+        var how=Ui.Note(way switch {
+            UpdateWay.Script=>L.T("「インストール」を押すと、新しいバージョンをダウンロードして、リリースのものと同じか（SHA-256）を確かめ、install.sh で今のフォルダに上書きしてから起動し直します。ROM・RAM・設定はそのまま残ります。","Install downloads the new version, checks that it is the release's own (SHA-256), puts it over this folder with install.sh and starts the emulator again. ROMs, RAM and settings stay."),
+            UpdateWay.DebCommand=>L.T("更新：エミュレータを終了して、端末で次のコマンドを実行します（.deb で入れたときのもの）。ROM・RAM・設定はそのまま残ります。","To update: quit the emulator and run this command in a terminal (for a copy put in with the .deb). ROMs, RAM and settings stay."),
+            _=>L.T("更新：エミュレータを終了して、ダウンロードしたものを今のフォルダに上書きで展開します。ROM・RAM・設定はそのまま残ります。","To update: quit the emulator and unpack the download over its folder. ROMs, RAM and settings stay.")});
+        how.Margin=new Thickness(0,8,0,0);
+        var bottom=new StackPanel{Spacing=6};bottom.Children.Add(how);
+        if(way==UpdateWay.DebCommand)bottom.Children.Add(new SelectableTextBlock{Text=UpdateCheck.DebCommand,FontFamily=Ui.Mono,FontSize=12,TextWrapping=TextWrapping.Wrap});
+        var result=Ui.Note("");
+        var body=new DockPanel();DockPanel.SetDock(heading,Dock.Top);DockPanel.SetDock(bottom,Dock.Bottom);body.Children.AddRange([heading,bottom,Ui.CardOf(L.T("変更点","Changes"),notes)]);
+        var open=Ui.Button(L.T("ダウンロードのページを開く","Open the download page"),async ()=>{try{UpdateCheck.Open(release.Url);Close();}catch(Exception ex){await Ask.Message(this,ex.Message);}},way==UpdateWay.Page);
+        var skip=Ui.Button(L.T("このバージョンは通知しない","Skip this version"),()=>{Skip=true;Close();});
+        var close=Ui.Button(L.T("閉じる","Close"),Close);
+        Button? main=null;
+        if(way==UpdateWay.Script) {
+            string label=L.T("インストール","Install");
+            main=Ui.Button(label,async ()=>{
+                if(busy)return;
+                busy=true;main!.IsEnabled=open.IsEnabled=skip.IsEnabled=false;
+                download=new CancellationTokenSource();
+                // The button shows how far the download is, then that it is putting it in.
+                var progress=new Progress<double>(p=>{installing=p>=1;main.Content=installing?L.T("入れています…","Installing…"):$"{p:P0}";});
+                try {
+                    await UpdateCheck.RunInstallScriptAsync(release,programFolder,progress,download.Token);
+                    Updated=true;busy=installing=false;Close();
+                } catch(OperationCanceledException) {
+                } catch(Exception ex) {
+                    await Ask.Message(this,ex.Message);
+                } finally {
+                    download.Dispose();download=null;busy=installing=false;
+                    if(!Updated){main.Content=label;main.IsEnabled=open.IsEnabled=skip.IsEnabled=true;}
+                }
+            },true);
+        } else if(way==UpdateWay.DebCommand) {
+            main=Ui.Button(L.T("コマンドをコピー","Copy the command"),async ()=>{
+                try{if(Clipboard is not null)await Clipboard.SetTextAsync(UpdateCheck.DebCommand);result.Text=L.T("コピーしました。","Copied.");}
+                catch(Exception ex){result.Text=ex.Message;}
+            },true);
+        }
+        (main??open).IsDefault=true;
+        Fill(body,main is null?Ui.Footer(result,open,skip,close):Ui.Footer(result,main,open,skip,close));
+        // Closed while downloading, the download stops; once install.sh runs, it is let finish.
+        Closing+=(_,e)=>{if(installing)e.Cancel=true;else download?.Cancel();};
     }
 }
 

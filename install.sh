@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the PC-E500 emulator and the command pokecom on Linux, and pokecom on macOS,
+# Installs the PC-E500 emulator and the command pokecom-e500 on Linux, and pokecom-e500 on macOS,
 # in the user's own folders; run again, it brings them up to date. ROMs and data are kept.
 # The folder and the options are those of pc-e500_tools' install.sh.
 #
@@ -53,7 +53,7 @@ install_deb() {
   say "自分のパスワードを聞かれたら打ちます（表示されません）。" "Type your password if you are asked for it (it is not shown)."
   if [ "$(id -u)" = 0 ]; then apt-get install -y "$WORK/emulator.deb"; else sudo apt-get install -y "$WORK/emulator.deb"; fi
   ROM_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/PockeComE500/rom
-  POKECOM=/usr/bin/pokecom
+  POKECOM=/usr/bin/pokecom-e500
 }
 
 install_folder() {
@@ -63,11 +63,14 @@ install_folder() {
   # Over what is there: the ROMs, the settings and the X: drive are not in the archive.
   mkdir -p "$HOME_DIR/Emulator"
   tar -xzf "$WORK/emulator.tar.gz" -C "$HOME_DIR/Emulator" --strip-components=1
-  [ -f "$HOME_DIR/Emulator/pokecom" ] || die "pokecom の入っていないファイルです。" "The file has no pokecom."
+  [ -f "$HOME_DIR/Emulator/pokecom-e500" ] || die "pokecom-e500 の入っていないファイルです。" "The file has no pokecom-e500."
   if [ "$SYSTEM" = darwin ]; then xattr -dr com.apple.quarantine "$HOME_DIR/Emulator" 2>/dev/null || true; fi
   ROM_DIR=$HOME_DIR/Emulator/rom
-  POKECOM=$BIN_DIR/pokecom
-  write_command pokecom pokecom
+  POKECOM=$BIN_DIR/pokecom-e500
+  write_command pokecom-e500 pokecom-e500
+  # The command was pokecom up to 0.2.1: its program and the file this script wrote for it go.
+  rm -f "$HOME_DIR/Emulator/pokecom"
+  if grep -q 'pc-e500_emulator_pockecom' "$BIN_DIR/pokecom" 2>/dev/null; then rm -f "$BIN_DIR/pokecom"; fi
   if [ "$SYSTEM" = linux ]; then write_command pc-e500 PC-E500; write_entry; missing_libraries; fi
   add_path
 }
@@ -157,11 +160,11 @@ main() {
   if [ -n "$ROM" ]; then cp "$ROM" "$ROM_DIR/"; fi
 
   say "" ""
-  version=$("$POKECOM" version) || die "pokecom が動きません。上のメッセージを見てください。" "pokecom does not run. See the message above."
-  printf 'pokecom %s\n' "$version"
+  version=$("$POKECOM" version) || die "pokecom-e500 が動きません。上のメッセージを見てください。" "pokecom-e500 does not run. See the message above."
+  printf 'pokecom-e500 %s\n' "$version"
   if ls "$ROM_DIR/"*.[Rr][Oo][Mm] >/dev/null 2>&1; then "$POKECOM" roms
   else say "自分の ROM を $ROM_DIR に置いてください。" "Put your ROM into $ROM_DIR."; fi
-  if [ "$SYSTEM" = linux ]; then names="pc-e500、pokecom"; namesen="pc-e500 and pokecom"; else names=pokecom; namesen=pokecom; fi
+  if [ "$SYSTEM" = linux ]; then names="pc-e500、pokecom-e500"; namesen="pc-e500 and pokecom-e500"; else names=pokecom-e500; namesen=pokecom-e500; fi
   if [ -n "$REOPEN" ]; then say "新しい端末（ターミナル）を開くと、$names が使えます。" "Open a new terminal to use $namesen."
   else say "入りました。$names が使えます。" "Done: $namesen can be used."; fi
 }

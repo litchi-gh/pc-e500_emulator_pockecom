@@ -8,8 +8,8 @@
     <AssemblyName>PC-E500</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>0.2.1</Version>
-    <Product>PC-E500 Emulator (PokeCom)</Product>
+    <Version>0.3.0</Version>
+    <Product>PC-E500 Emulator (PokeComE500)</Product>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../shared/*.cs" LinkBase="shared" />

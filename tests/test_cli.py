@@ -1,14 +1,14 @@
-"""コマンドライン（pokecom）と MCP サーバーのテスト。src/cli をビルドしたものを使う。"""
+"""コマンドライン（pokecom-e500）と MCP サーバーのテスト。src/cli をビルドしたものを使う。"""
 import base64, json, os, pathlib, shutil, subprocess, tempfile, unittest, wave
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-EXE = pathlib.Path(os.environ.get('POKECOM_CLI') or ROOT / 'src/cli/bin/Release/net10.0' / ('pokecom.exe' if os.name == 'nt' else 'pokecom'))
+EXE = pathlib.Path(os.environ.get('POKECOM_CLI') or ROOT / 'src/cli/bin/Release/net10.0' / ('pokecom-e500.exe' if os.name == 'nt' else 'pokecom-e500'))
 ROMS = sorted(p for p in (ROOT / 'app/rom').iterdir() if p.suffix.lower() in ('.rom', '.bin') and p.stat().st_size in (256 * 1024, 256 * 1024 + 16, 384 * 1024))
 ROM = next((p for p in ROMS if p.name == 'PC-E500(7.2).ROM'), ROMS[0] if ROMS else None)
 PNG = b'\x89PNG\r\n\x1a\n'
 
 
 def cli(*args, text=None, rom=ROM):
-    """Runs pokecom; returns (exit code, output, errors)."""
+    """Runs pokecom-e500; returns (exit code, output, errors)."""
     extra = ['--rom', str(rom)] if rom and args and args[0] not in ('help', 'version') else []
     r = subprocess.run([str(EXE), *args, *extra, '--lang', 'en'], input=text, capture_output=True, encoding='utf-8', timeout=120)
     return r.returncode, r.stdout, r.stderr
@@ -38,7 +38,7 @@ class WhereTheRomIs(Folder):
     def test_first_folder_then_newest_version(self):
         """The first folder with a ROM wins, and in it the newest PC-E500, by number."""
         folders = [self.dir / 'now' / 'rom', self.dir / 'data' / 'PockeComE500' / 'rom']
-        env = {k: v for k, v in os.environ.items() if k != 'POKECOM_ROM'}
+        env = {k: v for k, v in os.environ.items() if k != 'POKECOM_E500_ROM'}
         env['LOCALAPPDATA'] = env['XDG_DATA_HOME'] = str(self.dir / 'data')
 
         def chosen():
@@ -57,6 +57,40 @@ class WhereTheRomIs(Folder):
             if f.name != 'PC-E500.ROM':
                 f.unlink()
         self.assertIn('PC-E500.ROM', chosen())
+
+
+class BinCall(Folder):
+    # MV A,5Ah / MV [BF810h],A / RC / RETF, at BF800h.
+    CODE = bytes([0x08, 0x5A, 0xA8, 0x10, 0xF8, 0x0B, 0x9F, 0x07])
+
+    def write(self, name, run=None):
+        data = saved_bin(0xBF800, self.CODE)
+        if run is not None:
+            data = data[:11] + run.to_bytes(3, 'little') + data[14:]
+        pathlib.Path(self.path(name)).write_bytes(data)
+        return self.path(name)
+
+    def test_load_says_where_and_run_calls(self):
+        """load says where to CALL a BIN; run CALLs it at the run address in the header, or at --call, and else only loads it."""
+        with_run, without = self.write('run.bin', 0xBF800), self.write('norun.bin')
+        got, out, err = cli('load', with_run)
+        self.assertEqual(got, 0, out + err)
+        self.assertIn('CALL &HBF800 (the run address in the file)', out)
+        got, out, err = cli('load', without)
+        self.assertIn('the address to CALL looks like BF800h', out)
+        self.assertIn('BF810: 5A', self.script(f'run "{with_run}"\nmemory BF810 1\n'))
+        out = self.script(f'run "{without}"\nmemory BF810 1\n')
+        self.assertNotIn('BF810: 5A', out)
+        self.assertIn('To run it, give call', out)
+        self.assertIn('BF810: 5A', self.script(f'run "{without}" --call BF800\nmemory BF810 1\n'))
+
+    def test_pc_g800_rom_is_named(self):
+        """A ROM of the PC-G800 series is told apart from a wrong size."""
+        for size in (131136, 262208, 294976, 360448, 360512):
+            pathlib.Path(self.path('g.rom')).write_bytes(bytes(size))
+            got, out, err = cli('info', rom=self.path('g.rom'))
+            self.assertNotEqual(got, 0)
+            self.assertIn('PC-G800 series', out + err)
 
 
 class Manual(unittest.TestCase):
@@ -408,7 +442,7 @@ class McpServer(Folder):
 
     def test_handshake_and_errors(self):
         r = self.c.ask('initialize', protocolVersion='2025-03-26', capabilities={}, clientInfo={'name': 't', 'version': '1'})['result']
-        self.assertEqual((r['protocolVersion'], r['serverInfo']['name']), ('2025-03-26', 'pokecom'))
+        self.assertEqual((r['protocolVersion'], r['serverInfo']['name']), ('2025-03-26', 'pokecom-e500'))
         self.assertEqual(self.c.ask('initialize', protocolVersion='1999-01-01')['result']['protocolVersion'], '2025-06-18')
         # A notification is not answered: the next line is the ping's.
         self.c.send('{"jsonrpc":"2.0","method":"notifications/initialized"}')

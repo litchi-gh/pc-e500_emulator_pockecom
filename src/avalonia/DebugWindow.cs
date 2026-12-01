@@ -308,8 +308,14 @@ internal sealed class BinWindow : AppWindow
                     if(string.IsNullOrWhiteSpace(file.Text))throw new InvalidOperationException(L.T("書き出すファイルを指定してください。","Choose the file to save to."));
                     AtomicFile.Write(file.Text,BinaryTransfer.Save(core,at,count,header.IsChecked==true));Done=at;
                 } else {
-                    if(loaded is null)Inspect();
-                    if(loaded is null)throw new FileNotFoundException(L.T("読み込むファイルを指定してください。","Choose the file to load."));
+                    if(loaded is null) {
+                        // A path typed in is looked at only now: a SAVE M header found here changes
+                        // where it goes, so that is shown, not written. 手で入力したファイルで番地が変わったら、書かずに表示する。
+                        bool wasHeader=header.IsChecked==true;string? wasAt=address.Text;
+                        Inspect();
+                        if(loaded is null)throw new FileNotFoundException(L.T("読み込むファイルを指定してください。","Choose the file to load."));
+                        if((header.IsChecked==true)!=wasHeader || address.Text!=wasAt)return;
+                    }
                     Done=BinaryTransfer.Load(core,loaded,at,header.IsChecked==true).Address;
                 }
                 Close();

@@ -49,7 +49,7 @@
 <header>
   <h1>PC-E500 シリーズ エミュレータ 取扱説明書</h1>
   <p>対応機種：PC-E500・PC-E550・PC-1480U・PC-1490U・PC-1490UII（256KB ROM）、PC-E650・PC-U6000（384KB ROM）</p>
-  <p>Windows用デスクトップエミュレータ「PokeCom」の使い方 &nbsp;·&nbsp; <a href="index_en.html" style="color:#c8d0da">English</a></p>
+  <p>Windows用デスクトップエミュレータ「PokeComE500」の使い方 &nbsp;·&nbsp; <a href="index_en.html" style="color:#c8d0da">English</a></p>
 </header>
 
 <div class="wrap">
@@ -210,13 +210,15 @@
 <figure><img src="images/window-body.png" alt="本体だけの表示"><figcaption>② 本体だけの表示</figcaption></figure>
 <figure><img src="images/window-screen.png" alt="画面だけの表示"><figcaption>③ 画面だけの表示</figcaption></figure>
 <h3 id="update">新しいバージョンのお知らせと更新</h3>
-<p>起動したとき、1日に1回まで、GitHub に新しいバージョンが出ていないかを問い合わせます。新しいバージョンがあると、ツールバーの右端に <b>新しいバージョン v0.2.1</b> のようなボタンが出ます（右クリックのメニューの先頭にも出ます）。押すと変更点が表示され、<b>ダウンロードのページを開く</b> でリリースのページを開けます。エミュレータが自分でダウンロードや置き換えをすることはありません。</p>
+<p>起動したとき、1日に1回まで、GitHub に新しいバージョンが出ていないかを問い合わせます。新しいバージョンがあると、ツールバーの右端に <b>新しいバージョン v0.3.1</b> のようなボタンが出ます（右クリックのメニューの先頭にも出ます）。押すと変更点が表示され、<b>ダウンロードのページを開く</b> でリリースのページを開けます。自動でダウンロードすることはありません。</p>
+<p>インストーラーで入れた場合は、<b>インストール</b> のボタンも出ます。押すとエミュレータが新しい <code>…-setup.exe</code> をダウンロードし、リリースのものと同じかを SHA-256 で確かめてから起動します。エミュレータは状態を保存して終わるので、あとはインストーラーを進めます。ブラウザでダウンロードしたときと同じように、Windows の確認が出ることがあります。</p>
+<p>zip で使っている場合は、手で更新します。</p>
 <ol>
 <li>エミュレータを終了します。</li>
-<li>リリースのページから、インストーラーで入れた場合は <code>…-setup.exe</code> を、zip で使っている場合は zip をダウンロードします。</li>
-<li>インストーラーは実行します。zip は中身を今の <code>PC-E500.exe</code> があるフォルダに上書きで展開します。</li>
+<li>リリースのページから zip をダウンロードします。</li>
+<li>zip の中身を、今の <code>PC-E500.exe</code> があるフォルダに上書きで展開します。</li>
 </ol>
-<p>どちらでも、ROM・RAM・設定・状態はそのまま残ります（インストーラーはデータフォルダに触れず、zip には <code>rom</code>・<code>ram</code>・<code>drive-x</code>・<code>state</code> の中身が入っていません）。お知らせのウィンドウにも、使っている形に合わせた手順が出ます。</p>
+<p>どちらでも、ROM・RAM・設定・状態はそのまま残ります（インストーラーはデータフォルダに触れず、zip には <code>rom</code>・<code>ram</code>・<code>drive-x</code>・<code>state</code> の中身が入っていません）。お知らせのウィンドウにも、使っている形に合わせた案内が出ます。</p>
 <p>右クリックのメニューの <b>新しいバージョンを確認...</b> で、いつでも確認できます。<b>このバージョンは通知しない</b> を押したバージョンは、自動の確認では知らせません。自動の確認は「設定」で止められます。</p>
 <figure><img src="images/update.png" alt="新しいバージョンのお知らせ"><figcaption>新しいバージョンのお知らせ</figcaption></figure>
 </section>
@@ -295,12 +297,12 @@ FILES "X:"               ' 一覧</pre>
 <figure><img src="images/disk-trace.png" alt="CE-140Fウィンドウ"><figcaption>「CE-140F」ウィンドウ。通信履歴が0.5秒ごとに更新されます</figcaption></figure>
 <div class="box warn"><code>INIT</code> は保存フォルダ内のディスク対象ファイルを削除します。CE-140F専用のフォルダを指定してください。</div>
 <h3 id="load-file">プログラムを読み込む（プログラム読込）</h3>
-<p>ツールバーの <b>プログラム読込</b> でファイルを選ぶか、ファイルをウィンドウにドラッグ＆ドロップします。ファイルを選ぶウィンドウの下の <b>読み込んだら実行する（BAS は RUN）</b> に印を付けると、BAS は <code>LOAD "X:名前",R</code> で読み込み、そのまま実行します。印は覚えておき、ドラッグ＆ドロップのときもそれに従います。読み込みは1つずつで、前の読み込みのキー入力（機械語エリアの確保や <code>LOAD</code>）が終わるまで、次は読み込めません。一時停止中も読み込めません。</p>
+<p>ツールバーの <b>プログラム読込</b> でファイルを選ぶか、ファイルをウィンドウにドラッグ＆ドロップします。ファイルを選ぶウィンドウの下の <b>読み込んだら実行する（BAS は RUN、BIN は CALL）</b> に印を付けると、BAS は <code>LOAD "X:名前",R</code> で読み込み、そのまま実行します。BIN は <code>CALL</code> する番地が分かれば <code>CALL</code> します（下の表）。印は覚えておき、ドラッグ＆ドロップのときもそれに従います。読み込みは1つずつで、前の読み込みのキー入力（機械語エリアの確保や <code>LOAD</code>）が終わるまで、次は読み込めません。一時停止中も読み込めません。</p>
 <table>
 <tr><th>ファイル</th><th>読み込み方</th></tr>
 <tr><td>BAS（本体で保存した形）</td><td>RAM に直接書き込みます。<code>LOAD</code> は打たず、CE-140F の接続も、BASIC のモードもいりません（プログラムの実行中は読み込めません）。前のプログラムは置き換わり、変数はそのまま残ります。「読み込んだら実行する」なら、BASIC の RUN か PRO の表示のときに <code>RUN</code> を自動で入力します。パスワード付きのファイルはテキストと同じ方法で読み込みます</td></tr>
 <tr><td>BAS（テキスト）</td><td>CE-140F のフォルダに置いてから、<code>LOAD "X:名前"</code> を自動で入力します。CE-140F を接続し、BASIC の RUN か PRO の表示にしておいてください（プログラムの実行中は読み込めません）。名前は 8.3 形式に直します（<code>my prog.bas</code> は <code>MYPROG.BAS</code>）。同じ名前の違うファイルがあれば、上書きするかを聞きます</td></tr>
-<tr><td>BIN（<code>SAVE M</code> のヘッダー付き）</td><td>ヘッダーに書かれたアドレスへ、そのままメモリに書き込みます。範囲は今ある内蔵RAMかRAMカードにすべて入っている必要があります（RAMのない番地は読み込みません）。範囲が機械語エリアの外の空き（BASIC の空き）だけなら、先に機械語エリアを確保するかを聞きます（「はい」で確保してから書き込み、「いいえ」で確保せずに書き込み、「キャンセル」で何もしません）。BASIC のプログラム・変数・スタック・作業域・システムなど使用中の所にかかるときは、そのままでは書かず、機械語エリアとして先に確保できるときだけ、確保してから読み込むかを聞きます。確保は BASIC の RUN か PRO の表示でできます。読み込めなかった BIN や、ヘッダーのない BIN は、デバッグの「BIN書込み」（<a href="#debug-bin">10章</a>）でアドレスを指定してください</td></tr>
+<tr><td>BIN（<code>SAVE M</code> のヘッダー付き）</td><td>ヘッダーに書かれたアドレスへ、そのままメモリに書き込みます。範囲は今ある内蔵RAMかRAMカードにすべて入っている必要があります（RAMのない番地は読み込みません）。範囲が機械語エリアの外の空き（BASIC の空き）だけなら、先に機械語エリアを確保するかを聞きます（「はい」で確保してから書き込み、「いいえ」で確保せずに書き込み、「キャンセル」で何もしません）。BASIC のプログラム・変数・スタック・作業域・システムなど使用中の所にかかるときは、そのままでは書かず、機械語エリアとして先に確保できるときだけ、確保してから読み込むかを聞きます。確保は BASIC の RUN か PRO の表示でできます。読み込めなかった BIN や、ヘッダーのない BIN は、デバッグの「BIN書込み」（<a href="#debug-bin">10章</a>）でアドレスを指定してください。<br><code>CALL</code> する番地も探します。ヘッダーの実行アドレス（<code>SAVE M "X:名前",開始,終了,実行</code> の4つ目の値）、BASIC のプログラムにあるその範囲への <code>CALL &amp;H…</code>（1つのとき）、中身からの推定の順です。「読み込んだら実行する」なら、ヘッダーか BASIC で分かった番地は、BASIC の RUN か PRO の表示で <code>CALL &amp;H…</code> を打って実行します。推定の番地は実行してよいかを先に聞きます。印がないときは、<code>CALL</code> する番地（推定なら確かさと、ほかの候補）を知らせるだけです</td></tr>
 </table>
 <div class="box warn"><b>実機とやり取りするときは、通常の形（<code>,A</code> なし）で。</b>CE-140F のエミュレータ（ハード）でテキスト（ASCII）を LOAD すると、ハードのエミュレータの不具合で、読み込みの最後に「Undefined line」などのエラーになります（最後の行まで改行があれば、全行は届いています）。通常の形・機械語（<code>SAVE M</code>）は実機で保存したものと同じファイルになり、問題なくやり取りできます。テキストのファイルはエミュレータで <code>LOAD</code> してから <code>SAVE "X:..."</code> で保存し直すと通常の形になります。</div>
 <h3 id="printer">CE-126P（プリンタ）</h3>
@@ -420,6 +422,7 @@ PRINT=LPRINT             ' PRINT の出力をプリンタへ（PRINT=PRINT で�
 <tr><th>タイトルバーやボタンが消えた</th><td>「本体だけ」「画面だけ」の表示です。右クリックのメニューの <b>ウィンドウの表示</b> → <b>通常</b> で戻ります（<a href="#menu">4章</a>）</td></tr>
 <tr><th>インストーラーを開くと「Windows によって PC が保護されました」と出る</th><td>インストーラーに署名をしていないためです。<b>詳細情報</b> → <b>実行</b> で進めます</td></tr>
 <tr><th>「ROMを開く」で拒否される</th><td>大きさが 256KB / 384KB（またはヘッダー付きで +16バイト）か、S3B だけを開いていないかを確認してください（<a href="#romdump-header">13章</a>）</td></tr>
+<tr><th>「PC-G800 シリーズ（…）の ROM のようです」と出る</th><td>PC-G850 などの ROM です。このエミュレータは PC-E500 シリーズ用です</td></tr>
 <tr><th>エミュレータで保存したテキスト（<code>,A</code>）を、実機で CE-140F のエミュレータ（ハード）から LOAD すると、最後に Undefined line や I/O error になる</th><td>ハードのエミュレータの不具合で、どんなテキストのファイルでも読み込みの最後にエラーになります。エミュレータで <code>LOAD</code> してから、<code>,A</code> を付けずに <code>SAVE</code> し直したファイルを渡してください（<a href="#disk-x">7章</a>）</td></tr>
 </table>
 </section>
@@ -510,7 +513,7 @@ PRINT=LPRINT             ' PRINT の出力をプリンタへ（PRINT=PRINT で�
 <p>SC62015 CPU、256KB / 384KB ROM、内蔵RAMとRAMカード、HD61102 液晶2個（240×32ドット）、キー行列、タイマー割込み、ON/BRK・OFF、実行速度切替、状態の保存・復元、BEEP、フォルダ型 CE-140F、プリンタ CE-126P を実装しています。</p>
 <p><b>未対応:</b> CE-126P 以外のプリンタ、カセット、RS-232C、時計など。液晶のBUSY時間は省略しています。機械語プログラムや周辺機器を使うプログラムは、実機と動作が異なる場合があります。</p>
 <p>移植元は <a href="https://github.com/matsumo/PockEmul">matsumo/PockEmul</a>（CPU部分 Copyright (C) Matsumo 1998,1999）で、GPL に基づき提供します。詳細は <code>app\LICENSE</code> と <code>app\THIRD_PARTY_NOTICES.md</code> を参照してください。ROMイメージは本ソフトウェアに含まれません。お手持ちの実機から吸い出してください（<a href="#romdump">13章</a>）。</p>
-<p>Ubuntu 版と Mac での使い方、コマンドライン（<code>pokecom</code>）、AI のツールから使う MCP サーバー、ビルドとテストは、<a href="https://github.com/litchi-gh/pc-e500_emulator_pockecom/blob/main/docs/README.md">マニュアル（GitHub）</a>にあります。</p>
+<p>Ubuntu 版と Mac での使い方、コマンドライン（<code>pokecom-e500</code>）、AI のツールから使う MCP サーバー、ビルドとテストは、<a href="https://github.com/litchi-gh/pc-e500_emulator_pockecom/blob/main/docs/README.md">マニュアル（GitHub）</a>にあります。</p>
 <p>PC-E500・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。</p>
 </section>
 
