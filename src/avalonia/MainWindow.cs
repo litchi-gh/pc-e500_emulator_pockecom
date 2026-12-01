@@ -216,12 +216,10 @@ internal sealed class MainWindow : Window
     Task LoadFile()=>Try(async ()=>{
         if(core is null)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
         if(await Ui.OpenFile(this,settings.DiskFolder,Ui.Type(L.T("BASIC・機械語","BASIC and machine code"),"*.bas","*.bin","*.txt")) is not string path)return;
-        // The system's own file window has no room for the check box of the Windows program, so a program that can run is asked about after.
-        bool run=false;
-        if(!Path.GetExtension(path).Equals(".bin",StringComparison.OrdinalIgnoreCase)) {
-            run=await Ask.YesNo(this,L.T($"{Path.GetFileName(path)} を読み込んだあと、実行しますか？",$"Run {Path.GetFileName(path)} after loading it?"),L.T("プログラム読込","Load program"));
-            if(run!=settings.LoadRun){settings=settings with{LoadRun=run};SaveSettings();}
-        }
+        // The system's own file window has no room for the check box of the Windows program, so it is asked about after
+        // (a BAS is RUN, a BIN is CALLed where ProgramLoader finds it, as in the Windows program).
+        bool run=await Ask.YesNo(this,L.T($"{Path.GetFileName(path)} を読み込んだあと、実行しますか？",$"Run {Path.GetFileName(path)} after loading it?"),L.T("プログラム読込","Load program"));
+        if(run!=settings.LoadRun){settings=settings with{LoadRun=run};SaveSettings();}
         await Load(path,run);
     });
     Task Load(string path,bool run)=>Try(async ()=>Notify(await loader.Load(path,run)));
