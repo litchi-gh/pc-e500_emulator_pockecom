@@ -66,7 +66,7 @@ pokecom-e500 roms
 
 | Command | What it does | When all is well |
 |---|---|---|
-| `pokecom-e500 version` | Shows the version | `0.2.1` or the like |
+| `pokecom-e500 version` | Shows the version | `0.3.0` or the like |
 | `pokecom-e500 roms` | Lists the ROMs found | Yours is there |
 
 ### Updating
