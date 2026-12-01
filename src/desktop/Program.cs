@@ -396,8 +396,10 @@ internal sealed class MainForm : Form
     /// <summary>新しい版のお知らせを開く。</summary>
     void OpenUpdate() {
         if(available is null)return;
-        using var dialog=new UpdateDialog(available,AppFolders.IsInstalled(programRoot));dialog.ShowDialog(this);
+        using var dialog=new UpdateDialog(available,UpdateCheck.Way(available,programRoot));dialog.ShowDialog(this);
         if(dialog.Skip)SkipUpdate();
+        // The new installer is up: this copy saves its state and gets out of its way.
+        if(dialog.Started)BeginInvoke(Close);
     }
     /// <summary>今知らせている版を、次から通知しないことにする（お知らせも消す）。</summary>
     void SkipUpdate() {

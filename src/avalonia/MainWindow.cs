@@ -315,7 +315,13 @@ internal sealed class MainWindow : Window
     }
     async Task OpenUpdate() {
         if(available is null)return;
-        var w=new UpdateWindow(available);await w.ShowDialog(this);
+        var w=new UpdateWindow(available,UpdateCheck.Way(available,programRoot),programRoot);await w.ShowDialog(this);
+        if(w.Updated) {
+            // The new program is in place: this one saves its state, then starts it.
+            string program=Path.Combine(programRoot,"PC-E500");
+            Closed+=(_,_)=>{try{Process.Start(new ProcessStartInfo(program){UseShellExecute=false});}catch(Exception){}};
+            Close();return;
+        }
         if(!w.Skip)return;
         settings=settings with{SkippedUpdate=available.Tag};SaveSettings();available=null;updateNotice!.IsVisible=false;
     }
