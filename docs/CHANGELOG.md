@@ -1,8 +1,8 @@
 # 変更履歴
 
-リリースはタグ `v0.0.1`〜`v0.2.1` です。
+リリースはタグ `v0.0.1`〜`v0.3.0` です。
 
-## 未リリース
+## 0.3.0（2026-12-02）
 
 ### 追加
 
@@ -21,7 +21,7 @@
 
 ### 変更
 
-- 名前を PokeCom から PokeComE500 に変えました。ウィンドウのタイトル（例：`PC-E500 Emulator v0.2.1 | PokeComE500`）、README、Windows のインストーラーでの名前が変わります。データを置くフォルダは変わりません。
+- 名前を PokeCom から PokeComE500 に変えました。ウィンドウのタイトル（例：`PC-E500 Emulator v0.3.0 | PokeComE500`）、README、Windows のインストーラーでの名前が変わります。データを置くフォルダは変わりません。
 - コマンドラインと MCP サーバーの名前を `pokecom` から `pokecom-e500` に変えました。機種ごとに名前を分けるためで、`pokecom` の名前は残していません。環境変数 `POKECOM_ROM` も `POKECOM_E500_ROM` に、配るファイルも `pokecom-e500-<バージョン>-…` になります。スクリプトと、AI のツールの MCP の登録は、新しい名前に直してください（Claude Code なら `claude mcp remove pokecom` のあと、[18章](manual/18_MCP.md)のとおり登録し直します）。Ubuntu と Mac で `install.sh` を使って入れ直すと、前の `pokecom` は消えます。
 
 ### 修正

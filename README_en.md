@@ -142,6 +142,15 @@ What follows is for Windows.
 2. Put the ROM dumped from your machine (with [ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md), for one) in the data folder's `rom`. "Open the data folder" in the right-click menu opens it.
 3. Start it, press **PF1** (F1 on the PC) to initialise memory, then **BASIC** (F7).
 
+## What is new in 0.3.0 (since 0.2.1)
+
+- **CALL address of a BIN**: loading a BIN with Load program now finds the address to CALL: the run address in the file's header, a `CALL &H…` in the BASIC program in RAM, or a guess from the BIN's contents. With "Run after loading" ticked it runs the BIN with `CALL` (asking first when the address is a guess). For 93 of 95 BINs that were once handed round, the guess was the address in their manuals.
+- **Name**: PokeCom is now PokeComE500. The command line and the MCP server are `pokecom-e500`, and the environment variable is `POKECOM_E500_ROM`. Change your scripts and your AI tool's MCP entry to the new names.
+- **Command line**: `load` also tells the address to `CALL` a BIN at, and `run` runs a BIN with `CALL` when the address is known.
+- **Updates**: from the next version on, the new-version notice can update the emulator for you (the installer copy, and on Ubuntu the `install.sh` copy).
+- **Sound**: games that time their notes with `WAIT` no longer sound rough.
+- **Your data**: the window version can no longer be started twice on the same data, and a RAM card's contents, or a file on the CE-140F, could be lost or broken. Fixed.
+
 ## What is new in 0.2.1 (since 0.2.0)
 
 - **LCD**: a program that shows grey by blinking dots fast now looks grey, as on the real machine. Each dot is drawn by the share of time it was on.
