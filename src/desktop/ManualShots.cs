@@ -80,7 +80,8 @@ internal static class ManualShots
             // The new-version notice, for a release one past this one.
             var next=new Version(UpdateCheck.Current.Major,UpdateCheck.Current.Minor,UpdateCheck.Current.Build+1);
             var sample=new Release(next,"v"+next,"PC-E500 Emulator "+next,UpdateCheck.Releases,L.T("## 変更点\r\n- （リリースの本文がここに表示されます）","## Changes\r\n- (the release notes show here)"));
-            using(var update=new UpdateDialog(sample)){update.StartPosition=FormStartPosition.CenterScreen;update.Show(form);Shot(update,"update");update.Close();}
+            // As most see it: the installed copy, with Install.
+            using(var update=new UpdateDialog(sample,UpdateWay.Installer)){update.StartPosition=FormStartPosition.CenterScreen;update.Show(form);Shot(update,"update");update.Close();}
 
             // Settings with a card in the slot, and the create-card prompt.
             // Shown with relative app/ram and app/drive-x paths rather than this
