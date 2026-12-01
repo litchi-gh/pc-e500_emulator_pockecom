@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Measures EntryFinder (the CALL address of a BIN) on the BINs in tests/entry-bins.
+       tests/entry-bins の BIN で、CALL する番地の推定（EntryFinder）を測る。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>PokeCom</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/shared/*.cs" LinkBase="shared" />
+  </ItemGroup>
+</Project>
