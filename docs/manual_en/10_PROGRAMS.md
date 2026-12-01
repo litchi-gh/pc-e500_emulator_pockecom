@@ -2,7 +2,7 @@
 
 ## Loading a file (Load program, drag and drop)
 
-Load program on the toolbar, or a file dropped on the window, loads a PC file into the machine. With "Run after loading (RUN for a BAS)" ticked at the bottom of the file window, a BAS is loaded with `LOAD "X:name",R` and runs at once. The tick is remembered, and a dropped file follows it too. Files load one at a time: the next cannot load until the keys the last one types (a machine-code area reservation, a `LOAD`) are done. Nothing loads while the machine is paused.
+Load program on the toolbar, or a file dropped on the window, loads a PC file into the machine. With "Run after loading (RUN for a BAS, CALL for a BIN)" ticked at the bottom of the file window, a BAS is loaded with `LOAD "X:name",R` and runs at once, and a BIN is `CALL`ed when where to `CALL` it is known (below). The tick is remembered, and a dropped file follows it too. Files load one at a time: the next cannot load until the keys the last one types (a machine-code area reservation, a `LOAD`) are done. Nothing loads while the machine is paused.
 
 - **BAS (as the machine saves it)**: written straight into RAM. No `LOAD` is typed, and neither the CE-140F nor a BASIC mode is needed (not while a program runs). It replaces the program in memory and leaves the variables, as `LOAD` does. With "Run after loading", `RUN` is typed when BASIC's RUN or PRO prompt is up. A file with a password loads as a text one does, below.
 - **BAS (text)**: the file is put in the CE-140F folder and `LOAD "X:name"` is typed. Connect the CE-140F and be at BASIC's RUN or PRO prompt (not while a program runs). The name is cut down to the 8.3 form the CE-140F takes (`my prog.bas` becomes `MYPROG.BAS`); if the folder has another file of that name, you are asked before it is overwritten.
@@ -10,6 +10,8 @@ Load program on the toolbar, or a file dropped on the window, loads a PC file in
   - When the range lies only in free space outside the machine-code area (BASIC's free space), BASIC can overwrite it, so you are asked whether to reserve the machine-code area from its start up to `BFBFF` first. Yes reserves and writes once that is done, No writes without reserving, Cancel does nothing.
   - When the range touches space in use (BASIC's program, variables, stacks, work areas, the system and so on), it is not written as it is. Only when that range can be reserved as the machine-code area first are you asked whether to reserve it and then load (No does nothing).
   - Reserving works at BASIC's RUN or PRO prompt, when there is enough free space. For a BIN that could not be loaded, or one without the header, use Load BIN in the debugger and give the address.
+  - Where to `CALL` it is looked for too: the run address in the header (the fourth value of `SAVE M "X:name",start,end,run`), the one `CALL &H…` into it in the BASIC program, or else a guess from its contents. The guess follows the code from each place and takes an entry whose code gets back to BASIC by `RETF` and reads no register before setting it.
+  - With "Run after loading" ticked, an address from the header or the BASIC program is run by typing `CALL &H…` at BASIC's RUN or PRO prompt; a guessed one is asked about first. Unticked, where to `CALL` it is only said (with the confidence and the other candidates for a guess).
 
 BASIC text loads with CR+LF at the line ends or with LF alone (made on Linux or a Mac).
 
@@ -31,7 +33,7 @@ On Ubuntu the question whether to run it comes after the file is chosen; a dropp
 | Machine code (`SAVE M` / `LOAD M`) | Fine | Fine |
 | Text (`SAVE "X:...",A`) | Every line arrives, but a hardware CE-140F emulator ends the LOAD with an error (below) | Fine |
 
-**A text LOAD through a hardware CE-140F emulator ends with an error.** At the end of a text file, the hardware emulator (ffxx68's, and those built on it) sends its end-of-file value (FFh) as a character before the closing 1Ah. The ROM takes it for one more line, so whatever the file's form, the LOAD ends with an error.
+**A text LOAD through a hardware CE-140F emulator ends with an error.** At the end of a text file, the hardware emulator (ffxx68's) sends its end-of-file value (FFh) as a character before the closing 1Ah. The ROM takes it for one more line, so whatever the file's form, the LOAD ends with an error.
 
 - With a line end (CR+LF) on every line, all lines arrive and only "Undefined line" shows at the end; the program runs as it is.
 - With no line end on the last line, that line is mangled or lost (e.g. "Line buffer overflow"); with a 1Ah at the end, "I/O error".

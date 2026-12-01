@@ -1,4 +1,4 @@
-# PC-E500 シリーズ エミュレータ（PokeCom）
+# PC-E500 シリーズ エミュレータ（PokeComE500）
 
 [English](README_en.md)
 
@@ -95,10 +95,10 @@ CPU のレジスタ、内部 RAM、メモリを見ながら、その場で書き
 
 ### コマンドラインと AI からの操作（MCP）
 
-`pokecom` は、ウィンドウなしでエミュレータを動かすコマンドです。BASIC を実行して液晶や印字を受け取れるので、プログラムの自動テストにも使えます。`pokecom mcp` は MCP サーバーで、Claude Code・VS Code・Cursor などの AI のツールが、BASIC のプログラムを書いて実際に動かせます。
+`pokecom-e500` は、ウィンドウなしでエミュレータを動かすコマンドです。BASIC を実行して液晶や印字を受け取れるので、プログラムの自動テストにも使えます。`pokecom-e500 mcp` は MCP サーバーで、Claude Code・VS Code・Cursor などの AI のツールが、BASIC のプログラムを書いて実際に動かせます。
 
 ```console
-$ pokecom exec "PRINT 12*34"
+$ pokecom-e500 exec "PRINT 12*34"
 PRINT 12*34
                                      408
 >
@@ -118,7 +118,7 @@ PRINT 12*34
 - 保存：電源を切っても内容は残ります。いつでも状態を保存・復元できます。
 - 速度：0.5〜4倍で動かせます。BEEP の音も鳴ります。
 - 表示言語：日本語と英語を選べます。
-- 更新：画面のあるエミュレータは、新しいバージョンが出るとツールバーで知らせます。更新は手で行います（[Windows](docs/manual/01_WINDOWS.md#更新する)・[Ubuntu](docs/manual/02_LINUX.md#更新とアンインストール)・[Mac](docs/manual/03_MACOS.md#更新する)）。
+- 更新：画面のあるエミュレータは、新しいバージョンが出るとツールバーで知らせます。インストーラーや 1 行のコマンドで入れたものは、そのお知らせから更新できます。zip 版、`.deb`、コマンドラインは手で更新します（[Windows](docs/manual/01_WINDOWS.md#更新する)・[Ubuntu](docs/manual/02_LINUX.md#更新とアンインストール)・[Mac](docs/manual/03_MACOS.md#更新する)）。
 
 ## はじめかた（Windows）
 
@@ -130,7 +130,7 @@ Ubuntu：
 wget -qO- https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
 ```
 
-Mac（コマンドラインの `pokecom`）：
+Mac（コマンドラインの `pokecom-e500`）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom/main/install.sh | sh
@@ -142,6 +142,15 @@ curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom
 2. 実機から吸い出した ROM（[ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper) などで）を、データフォルダの `rom` に置きます。右クリックのメニューの「データフォルダを開く」で開けます。
 3. 起動して **PF1**（PC の F1）でメモリを初期化し、**BASIC**（F7）を押せば使えます。
 
+## 0.3.0 の主な変更（0.2.1 から）
+
+- BIN の CALL 番地：「プログラム読込」で BIN を読み込むと、CALL する番地を探します。探す順は、ファイルのヘッダーの実行アドレス、RAM の BASIC にある `CALL &H…`、BIN の中身からの推定です。「読み込んだら実行する」に印があれば、そのまま `CALL` して実行します（推定の番地は聞いてから）。配布されていた BIN 95 本のうち 93 本で、説明書にある番地を推定できました。
+- 名前：PokeCom から PokeComE500 に変えました。コマンドラインと MCP サーバーは `pokecom-e500`、環境変数は `POKECOM_E500_ROM` です。スクリプトと AI のツールの MCP の登録は、新しい名前に直してください。
+- コマンドライン：`load` が BIN を `CALL` する番地も知らせます。`run` は番地が分かれば BIN を `CALL` して実行します。
+- 更新：次のバージョンからは、新しいバージョンのお知らせから、そのまま更新できます（インストーラー版と、Ubuntu の `install.sh` 版）。
+- 音：`WAIT` 命令で音の長さを作るゲームなどの音が、ざらついて聞こえていたのを直しました。
+- データを守る直し：ウィンドウ版を 2 つ起動できないようにし、RAM カードの中身が失われることがあったのと、CE-140F のファイルが壊れたり消えたりすることがあったのを直しました。
+
 ## 0.2.1 の主な変更（0.2.0 から）
 
 - 液晶：ドットを速く点滅させて灰色を出すプログラムが、実機のように灰色に見えるようになりました。ドットごとに点いていた時間の割合で描きます。
@@ -152,8 +161,8 @@ curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom
 ## 0.2.0 の主な変更（0.1.0 から）
 
 - Ubuntu 版：Windows 版と同じ操作のウィンドウで、Ubuntu 24.04 以降で動きます。端末に1行貼り付けて入れられます（tar.gz と `.deb` もあります）。
-- コマンドライン `pokecom`：BASIC の1行やプログラムの実行、キー入力、液晶の読み取り、メモリの読み書きなど37の操作を、端末やスクリプトから使えます。Windows・Ubuntu・Mac（Apple シリコンと Intel）で動きます。
-- MCP サーバー：`pokecom mcp` で、AI のツールからエミュレータを操作できます。
+- コマンドライン `pokecom-e500`：BASIC の1行やプログラムの実行、キー入力、液晶の読み取り、メモリの読み書きなど37の操作を、端末やスクリプトから使えます。Windows・Ubuntu・Mac（Apple シリコンと Intel）で動きます。
+- MCP サーバー：`pokecom-e500 mcp` で、AI のツールからエミュレータを操作できます。
 - PC-E500S：384KB の ROM のうち PC-E500S のものを見分け、内蔵 RAM を PC-E500 と同じ 32KB にします。
 - CE-140F：エラーが実機と同じ BASIC のエラーになりました。行末が LF だけのテキストも `LOAD` できます。
 - 液晶の BATT：ROM が点けた BATT の表示シンボルが出るようにしました。

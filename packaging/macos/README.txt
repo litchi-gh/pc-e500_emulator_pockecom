@@ -1,4 +1,4 @@
-pokecom for macOS @VERSION@ - SHARP PC-E500 series emulator, command line and MCP server
+pokecom-e500 for macOS @VERSION@ - SHARP PC-E500 series emulator, command line and MCP server
 https://github.com/litchi-gh/pc-e500_emulator_pockecom
 
 動作環境 / Requirements: macOS 15 以降（14 でも動く見込み）、Apple シリコンか Intel
@@ -11,7 +11,7 @@ the block macOS puts on it (these are not notarized by Apple; not needed with cu
 
   xattr -dr com.apple.quarantine .
 
-  ./pokecom help
+  ./pokecom-e500 help
 
 ROMイメージは含まれていません。お手持ちの実機から吸い出した ROM を rom/ フォルダに
 置くか、--rom で指定してください。

@@ -1,11 +1,11 @@
-PC-E500 Series Emulator for Linux (PokeCom) @VERSION@
+PC-E500 Series Emulator for Linux (PokeComE500) @VERSION@
 対応機種 / Models: PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490U, PC-1490UII, PC-E650, PC-U6000
 https://github.com/litchi-gh/pc-e500_emulator_pockecom
 
 動作環境 / Requirements: Ubuntu 24.04 以降 (x86-64) / Ubuntu 24.04 or later (x86-64)
 
   ./PC-E500        エミュレータ / the emulator
-  ./pokecom help   コマンドラインと MCP サーバー / command line and MCP server
+  ./pokecom-e500 help   コマンドラインと MCP サーバー / command line and MCP server
 
 ROMイメージは含まれていません。お手持ちの実機から吸い出した ROM を
 rom/ フォルダに置いてから起動してください。

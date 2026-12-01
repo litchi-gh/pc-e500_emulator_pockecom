@@ -6,13 +6,14 @@
 |---|---|
 | It asks for a ROM, or says none was found | No ROM is included. Put one in the `rom` folder ([chapter 4](04_ROM.md)), or choose it with "Open ROM" |
 | You have nothing to dump the ROM with | [ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) does it by sound ([chapter 4](04_ROM.md#romdump-by-sound)) |
+| "This looks like a ROM of the PC-G800 series" | It is a ROM of a PC-G850 or the like. This emulator is for the PC-E500 series |
 | The ROM does not open | Its size must be 256 KB (or 256 KB + 16) or 384 KB. Dumped with `SAVEM` from a PC-E500S, PC-E650 or PC-U6000, the two files must be [merged](04_ROM.md#with-savem-toolsmerge_savem_rompy) first |
 | `S1(MAIN): NEW CARD` | Normal at the first start. PF1 (F1) initialises the memory ([chapter 5](05_FIRST_STEPS.md)) |
 | `pc-e500` does not start on Ubuntu | Start it from a terminal and read the message. If libraries are missing, install again with `--deb` ([chapter 2](02_LINUX.md#installing)), or try `sudo apt install libx11-6 libice6 libsm6 libfontconfig1 libasound2t64` |
 | Japanese shows as boxes on Ubuntu | `sudo apt install fonts-noto-cjk` |
 | A Mac says the developer cannot be verified | It was downloaded with a browser. Install it with the line of [chapter 3](03_MACOS.md#installing), or run `xattr -dr com.apple.quarantine ~/pockecom/Emulator` |
 | Installing stops with "The latest release has no file that ends in ..." | The newest [release](https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases) has no file for that system |
-| `pokecom` or `pc-e500` is not found after installing | Open a new terminal: the PATH is read when one opens |
+| `pokecom-e500` or `pc-e500` is not found after installing | Open a new terminal: the PATH is read when one opens |
 
 ## In use
 
@@ -55,6 +56,7 @@
 | Only four lines come out | The LCD has four. What is `LPRINT`ed is all shown |
 | The program loaded before is gone | The machine starts afresh each time. `--state` goes on ([chapter 16](16_CLI.md#go-on-from-before---state)) |
 | `"` does not get through PowerShell on Windows | Put the program in a file, or give it on standard input with `-`; a `script` file works too |
+| `pokecom` is not found, or an AI tool no longer connects | That was the name up to 0.2.1. It is `pokecom-e500` now, and the environment variable `POKECOM_E500_ROM`. Change scripts and the MCP entry to the new names (in Claude Code, `claude mcp remove pokecom`, then add it again as in [chapter 18](18_MCP.md)) |
 | An AI tool does not connect | See [chapter 18](18_MCP.md#when-it-does-not-connect) |
 
 ---

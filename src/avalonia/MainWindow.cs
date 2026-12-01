@@ -111,7 +111,11 @@ internal sealed class MainWindow : Window
         KeyDown+=OnPcKeyDown;KeyUp+=(_,e)=>{downKeys.Remove(e.Key);input.Unhold(new(e.Key));};TextInput+=OnPcText;
         Deactivated+=(_,_)=>{input.UnholdAll();downKeys.Clear();};
         Closing+=OnClosing;
-        Closed+=(_,_)=>{timer.Stop();foreach(var w in windows.Values.ToArray())w.Close();audio.Dispose();printOut.Dispose();core?.Dispose();};
+        Closed+=(_,_)=>{
+            timer.Stop();foreach(var w in windows.Values.ToArray())w.Close();audio.Dispose();printOut.Dispose();core?.Dispose();
+            // The new one starts once this one has saved and let go of the machine's files.
+            if(startAfterClose is string program)try{var start=new ProcessStartInfo(program){UseShellExecute=false};start.Environment[AppFolders.Restarted]="1";Process.Start(start);}catch(Exception){}
+        };
         paper.LineAdded+=line=>printOut.Line(line,core?.Font??[]);
         if(!testing && settings.PrintTo is not null)printOut.Select(settings.PrintTo);
         // The machine runs between frames too, for the keys and the sound.
@@ -129,7 +133,7 @@ internal sealed class MainWindow : Window
             if(testing)_=RunScript(shot,script);
         };
     }
-    static string TitleOf(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeCom";
+    static string TitleOf(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeComE500";
 
     // --- Commands ----------------------------------------------------------------
     sealed record Command(string Text,string Icon,Action Action,Func<bool>? Checked=null,bool Pause=false);
@@ -216,12 +220,10 @@ internal sealed class MainWindow : Window
     Task LoadFile()=>Try(async ()=>{
         if(core is null)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
         if(await Ui.OpenFile(this,settings.DiskFolder,Ui.Type(L.T("BASIC・機械語","BASIC and machine code"),"*.bas","*.bin","*.txt")) is not string path)return;
-        // The system's own file window has no room for the check box of the Windows program, so a program that can run is asked about after.
-        bool run=false;
-        if(!Path.GetExtension(path).Equals(".bin",StringComparison.OrdinalIgnoreCase)) {
-            run=await Ask.YesNo(this,L.T($"{Path.GetFileName(path)} を読み込んだあと、実行しますか？",$"Run {Path.GetFileName(path)} after loading it?"),L.T("プログラム読込","Load program"));
-            if(run!=settings.LoadRun){settings=settings with{LoadRun=run};SaveSettings();}
-        }
+        // The system's own file window has no room for the check box of the Windows program, so it is asked about after
+        // (a BAS is RUN, a BIN is CALLed where ProgramLoader finds it, as in the Windows program).
+        bool run=await Ask.YesNo(this,L.T($"{Path.GetFileName(path)} を読み込んだあと、実行しますか？",$"Run {Path.GetFileName(path)} after loading it?"),L.T("プログラム読込","Load program"));
+        if(run!=settings.LoadRun){settings=settings with{LoadRun=run};SaveSettings();}
         await Load(path,run);
     });
     Task Load(string path,bool run)=>Try(async ()=>Notify(await loader.Load(path,run)));
@@ -286,8 +288,10 @@ internal sealed class MainWindow : Window
         var before=settings;settings=next;
         if(restart && !testing) {
             SaveSettings();
-            // The new one starts once this one has saved and let go of the machine's files.
-            Closed+=(_,_)=>{if(Environment.ProcessPath is string self)Process.Start(new ProcessStartInfo(self){UseShellExecute=false});};
+            // One flag, not a handler per request: a close called off (the state could
+            // not be saved) must not leave starts behind for a later close.
+            // 再起動は旗1つで持つ（閉じるのを取り消したあと、あとで閉じたときに起動しないように）。
+            startAfterClose=Environment.ProcessPath;
             Close();return;
         }
         if(memory && core is not null)try{SwitchRom(core.RomPath,!testing);}catch{settings=before;throw;}
@@ -317,13 +321,20 @@ internal sealed class MainWindow : Window
     }
     async Task OpenUpdate() {
         if(available is null)return;
-        var w=new UpdateWindow(available);await w.ShowDialog(this);
+        var w=new UpdateWindow(available,UpdateCheck.Way(available,programRoot),programRoot);await w.ShowDialog(this);
+        if(w.Updated) {
+            // The new program is in place: this one saves its state, then starts it.
+            startAfterClose=Path.Combine(programRoot,"PC-E500");
+            Close();return;
+        }
         if(!w.Skip)return;
         settings=settings with{SkippedUpdate=available.Tag};SaveSettings();available=null;updateNotice!.IsVisible=false;
     }
 
     // --- The machine ---------------------------------------------------------------
-    string AutoSavePath(Core of)=>Path.Combine(root,"state",$"{of.Hash}.i{of.InternalKB}-c{of.CardKB}.e500state");
+    string AutoSavePath(Core of)=>Path.Combine(root,"state",of.AutoSaveName);
+    /// <summary>閉じ終わったら起動するプログラム（言語・テーマの変更や更新のあと。なければ null）。</summary>
+    string? startAfterClose;
     string MemoryDirectory(Core of)=>Path.Combine(root,"state","memory",of.RomHash);
     /// <summary>起動時に開く ROM：最後に開いたもの、なければ rom フォルダから外観に合うもの。</summary>
     string? StartRom() {
@@ -344,9 +355,12 @@ internal sealed class MainWindow : Window
     }
     void SavePersistent(){if(core is not null && !testing)writer.WriteNow(PersistentItems());}
     void SwitchRom(string path,bool restore) {
+        // Saved before the new machine reads the card image, or it would hold the card
+        // as at the last autosave and write that back over newer contents.
+        // 新しいコアがカードを読む前に今のコアを保存する（後だと古いカードで上書きしていた）。
+        if(core is not null){ReleaseKeys();SavePersistent();}
         Core next=new(path,settings.InternalKB,settings.CardPath.Length>0?settings.CardPath:null);
         try {
-            if(core is not null){ReleaseKeys();SavePersistent();}
             if(restore)next.MemoryFiles(MemoryDirectory(next),true);
         } catch {next.Dispose();throw;}
         core?.Dispose();core=next;surface.Core=core;audio.Flush();
@@ -359,10 +373,11 @@ internal sealed class MainWindow : Window
         if(!testing)try{Mount(core,settings);}catch(Exception ex){mount=ex;}
         if(restore) {
             string snapshot=AutoSavePath(core);
+            if(!File.Exists(snapshot) && core.HasCard)snapshot=Path.Combine(root,"state",core.LegacyAutoSaveName);
             string?[] banks=[core.InternalFile(MemoryDirectory(core)),core.CardPath];
             var newest=banks.Where(File.Exists).Select(f=>File.GetLastWriteTimeUtc(f!)).DefaultIfEmpty(DateTime.MinValue).Max();
             if(File.Exists(snapshot) && File.GetLastWriteTimeUtc(snapshot)>=newest)
-                try{core.Load(snapshot);}catch(Exception ex){_=Ask.Message(this,L.T("状態を復元できなかったため、保存RAMから起動します。\n","Could not restore the snapshot, starting from the saved RAM.\n")+ex.Message);}
+                try{core.Load(snapshot,sameCard:true);}catch(Exception ex){_=Ask.Message(this,L.T("状態を復元できなかったため、保存RAMから起動します。\n","Could not restore the snapshot, starting from the saved RAM.\n")+ex.Message);}
         }
         core.Run(1024000);
         Native.e500_audio(core.Handle,soundBuffer,soundBuffer.Length);previous=clock.Elapsed.TotalSeconds;
@@ -441,6 +456,9 @@ internal sealed class MainWindow : Window
         } catch(Exception ex) {
             e.Cancel=true;
             if(await Ask.YesNo(this,L.T("状態を保存できませんでした。終了しますか？\n","Could not save the state. Quit anyway?\n")+ex.Message,"PC-E500")){closing=true;Close();}
+            // Staying: no new copy is to start when the window closes later.
+            // 閉じないなら、あとで閉じたときに起動し直す予定も取り消す。
+            else startAfterClose=null;
         }
     }
 

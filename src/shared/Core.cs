@@ -75,6 +75,29 @@ internal sealed class Core : IDisposable
     internal string? CardPath {get;}
     internal string? CardName=>CardPath is null?null:Path.GetFileName(CardPath);
     internal bool HasCard=>CardPath is not null;
+    // The autosave belongs to one card, not to its size: resumed with another card
+    // of the same size, the ROM's pointers into the card (S1:, a RAM disk) would
+    // point into the other card's contents and the next write would damage it.
+    // 自動保存はカードの容量ではなくカードそのものに属する（同じ容量の別のカードで再開すると、
+    // ROM が持つカード内の番地が別のカードの中身を指し、次の書き込みでそのカードを壊す）。
+    /// <summary>自動保存のファイル名（ROM・内蔵 RAM の容量・カードごと）。</summary>
+    internal string AutoSaveName {
+        get {
+            string card=$"c{CardKB}";
+            if(CardPath is not null) {
+                string key=OperatingSystem.IsWindows()?CardPath.ToUpperInvariant():CardPath;
+                card+="-"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..8].ToLowerInvariant();
+            }
+            return $"{Hash}.i{InternalKB}-{card}.e500state";
+        }
+    }
+    // Before the card's own name, one file served every card of a size. It is still
+    // tried when there is none of the new name (once after an update, or a folder
+    // moved elsewhere), and Load(sameCard) refuses it when its card differs.
+    // カードごとの名前の前は、容量ごとの名前だった。新しい名前がなければ試す（更新の直後やフォルダを
+    // 移したとき）。カードの中身が違えば Load(sameCard) が断る。
+    /// <summary>以前の自動保存のファイル名（カードの区別のないもの）。</summary>
+    internal string LegacyAutoSaveName=>$"{Hash}.i{InternalKB}-c{CardKB}.e500state";
     /// <summary>ROM の容量（KB）。256 は PC-E500・E550・1480U・1490U・1490UII、384 は PC-E500S・PC-E650・PC-U6000。</summary>
     internal int RomKB {get;}
     /// <summary>ROM の機種コード（版の下の桁）。PC-E500S は 3、PC-U6000 は 4、PC-E650 は 5。</summary>
@@ -112,6 +135,12 @@ internal sealed class Core : IDisposable
         // ROM を読み、SAVEM ヘッダー付きなら本体 ROM（C0000-FFFFF）だけを取り出す。
         // A file larger than any ROM is refused before it is read: picked by mistake it may be gigabytes.
         // どの ROM より大きいファイルは読む前に断る（間違えて選んだ大きなファイルを読み込まないため）。
+        // A ROM of the PC-G800 family (PC-G850, G815, E200 ...) is pages of 16KB, as a rule
+        // with 64 bytes of RAM in front (8 to 22 pages); a PC-G850 one may come without them
+        // (18, 19 or 22 pages). No PC-E500 ROM is of those sizes.
+        // PC-G800 系（G850・G815・E200 など）の ROM は 16KB の頁の並び（ふつうは先頭に 64 バイトの RAM の初期値）。E500 の ROM にこの大きさはない。
+        if(new FileInfo(path).Length is var size && (size%0x4000==64 && size>64 || size is 18*0x4000 or 19*0x4000 or 22*0x4000))
+            throw new InvalidDataException(L.T("これは PC-G800 シリーズ（PC-G850・PC-G815・PC-E200 など）の ROM のようです。このエミュレータは PC-E500 シリーズ用です。","This looks like a ROM of the PC-G800 series (PC-G850, PC-G815, PC-E200 ...). This emulator is for the PC-E500 series."));
         if(new FileInfo(path).Length>384*1024+BinaryTransfer.HeaderLength)throw new InvalidDataException(WrongRomSize);
         var rom=File.ReadAllBytes(path);
         // A dump straight from the machine (SAVEM "d:S3A.ROM",&HC0000,&HFFFFF)
@@ -131,6 +160,12 @@ internal sealed class Core : IDisposable
         if(!string.IsNullOrWhiteSpace(cardPath)) {
             CardPath=Path.GetFullPath(cardPath);
             if(!File.Exists(CardPath))throw new FileNotFoundException(L.T("RAMカードのイメージファイルが見つかりません。\n","The RAM card image file was not found.\n")+CardPath);
+            // The card image is written back every few seconds: the ROM itself, the
+            // internal RAM file or a state file picked as a card (they have card sizes:
+            // 32KB, 256KB) would be overwritten with the card's contents.
+            // カードのイメージは数秒ごとに書き戻されるので、ROM・内蔵 RAM のファイル・状態ファイルはカードにしない
+            // （32KB や 256KB でカードの大きさに合ってしまい、カードの中身で上書きされる）。
+            CheckCardFile(CardPath,path);
             // Its size is checked before it is read, as the ROM's is.
             long bytes=new FileInfo(CardPath).Length;
             if(bytes%1024!=0 || bytes>256*1024 || !RamSizes.Sizes.Contains((int)(bytes/1024)))
@@ -207,7 +242,15 @@ internal sealed class Core : IDisposable
     /// <summary>自動電源 OFF の残り時間を初めの値に戻す（戻したら true）。</summary>
     internal bool HoldPower() {
         var imem=InternalMemory();
-        int at=((imem[0xe6]|imem[0xe7]<<8|imem[0xe8]<<16)&0xfffff)+6;
+        int iocs=(imem[0xe6]|imem[0xe7]<<8|imem[0xe8]<<16)&0xfffff;
+        // Only while E6h-E8h still holds the IOCS work area the ROM's table at BFCDEh
+        // names (entry 19; BF9B4h on every ROM): a machine-code program may use those
+        // bytes for itself, and then they point anywhere, into its data or a program.
+        // E6h〜E8h が BFCDEh の表の IOCS 作業域（19番目）と同じときだけ書く（機械語のプログラムが
+        // ここを自分の作業に使うと、どこを指すか分からない）。
+        var entry=Dump(0xbfcde+19*3,3);
+        if(iocs!=(entry[0]|entry[1]<<8|entry[2]<<16))return false;
+        int at=iocs+6;
         if(at+1>0xfffff)return false;
         var start=Dump(0xbfcbc,2);var left=Dump(at,2);
         int init=start[0]|start[1]<<8,count=left[0]|left[1]<<8;
@@ -271,8 +314,9 @@ internal sealed class Core : IDisposable
     }
     /// <summary>状態を読み込む。RAM カードはファイルの中身のまま使い、スナップショットからは戻さない。</summary>
     /// <param name="path">状態保存ファイル</param>
+    /// <param name="sameCard">スナップショットの中のカードが今のカードと同じ中身のときだけ読む（自動保存の復元）</param>
     /// <exception cref="InvalidDataException">ファイルが不正、ROM が違う、カードの容量が違う、または知らない形式</exception>
-    internal void Load(string path)
+    internal void Load(string path,bool sameCard=false)
     {
         if(new FileInfo(path).Length>2000000) throw new InvalidDataException(L.T("保存ファイルのサイズが不正です。","The state file has an invalid size."));
         // ファイルの形式・ROM・中身のハッシュを確かめる。
@@ -294,8 +338,20 @@ internal sealed class Core : IDisposable
             throw new InvalidDataException(L.T($"保存時のRAMカード({(snapshotCard==0?"未装着":snapshotCard+"KB")})と現在のRAMカード({(CardKB==0?"未装着":CardKB+"KB")})が異なります。同じ容量のカードを装着してから読み込んでください。",$"The RAM card at save time ({(snapshotCard==0?"none":snapshotCard+"KB")}) differs from the current one ({(CardKB==0?"none":CardKB+"KB")}). Attach a card of the same capacity before loading."));
         // カードの中身は読み込みの前に取っておき、読み込んだあと書き戻す。
         byte[]? card=CardKB>0?CardImage():null;
+        // An autosave resumes only with the card it was taken with: the card file put
+        // back from a copy, or another card at this path, would have the ROM's pointers
+        // into the card point into other contents. Then the saved RAM starts instead.
+        // 自動保存は、取ったときと同じ中身のカードでだけ再開する（コピーから戻したカードなどでは、
+        // ROM が持つカード内の番地が別の中身を指す）。そのときは保存 RAM から起動する。
+        if(sameCard && card is not null && !CanSnapshot)throw new InvalidOperationException(CannotSave);
+        byte[]? before=sameCard && card is not null?Snapshot():null;
         if(Native.e500_load(Handle,state.Data,state.Data.Length)==0)
             throw new InvalidDataException(L.T("保存ファイルが不正、またはROMが異なります。","The state file is invalid or belongs to another ROM."));
+        if(sameCard && card is not null && !CardImage().AsSpan().SequenceEqual(card)) {
+            if(before is not null)Native.e500_load(Handle,before,before.Length);
+            Native.e500_memory(Handle,1,card,card.Length,1);Refresh();
+            throw new InvalidDataException(L.T("自動保存の状態は、今の RAM カードとは中身の違うカードのものです。","The autosave belongs to a RAM card with other contents than the one attached."));
+        }
         if(card is not null)Native.e500_memory(Handle,1,card,card.Length,1);
         Refresh();
     }
@@ -368,11 +424,23 @@ internal sealed class Core : IDisposable
     }
     // A fresh card is all 0xFF, which is what the ROM sees in a card that was
     // never initialised, so the first PF1 formats it.
+    /// <summary>カードのイメージにしてはいけないファイル（ROM・内蔵 RAM・状態のファイル）なら断る。</summary>
+    /// <param name="card">カードのイメージの絶対パス</param>
+    /// <param name="rom">使う ROM のパス（分からなければ null）</param>
+    /// <exception cref="InvalidDataException">カードにできないファイル</exception>
+    static void CheckCardFile(string card,string? rom) {
+        string name=Path.GetFileName(card);
+        if(rom is not null && string.Equals(card,Path.GetFullPath(rom),OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)
+            || System.Text.RegularExpressions.Regex.IsMatch(name,@"^internal-\d+KB\.ram$",System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            || Path.GetExtension(name).ToLowerInvariant() is ".rom" or ".e500state")
+            throw new InvalidDataException(L.T("このファイルは RAM カードのイメージにできません（ROM・内蔵 RAM・状態のファイルは、カードの中身で上書きされてしまいます）。\n","This file cannot be a RAM card image (a ROM, internal RAM or state file would be overwritten with the card's contents).\n")+card);
+    }
     /// <summary>新しい RAM カードのイメージ（すべて FFh）を作る。</summary>
     /// <param name="path">作るファイル</param>
     /// <param name="kb">容量（8〜256KB）</param>
     internal static void CreateCardImage(string path,int kb) {
         if(!RamSizes.Sizes.Contains(kb))throw new ArgumentOutOfRangeException(nameof(kb));
+        CheckCardFile(Path.GetFullPath(path),null);
         var data=new byte[kb*1024];Array.Fill(data,(byte)0xff);
         AtomicFile.Write(path,data);
     }

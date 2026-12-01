@@ -125,15 +125,30 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore,Func<bool> blocked,Actio
     /// <summary>押したままの本体のキーをすべて離す（ウィンドウからフォーカスが離れたとき）。</summary>
     internal void UnholdAll(){foreach(var by in Holding.Keys.ToArray())Unhold(by);}
     /// <summary>本体のキーをすべて離し、待ち行列を空にする。</summary>
-    internal void Clear() {Holding.Clear();getCore()?.Release();Held.Clear();Queue.Clear();Wait=0;}
-    /// <summary>待ち行列を進めながら、CPU を cycles サイクル実行する。</summary>
+    internal void Clear() {Holding.Clear();getCore()?.Release();Held.Clear();Queue.Clear();Wait=0;overrun=0;}
+    // An instruction is never cut short: one WAIT can run 65,535 cycles past the
+    // point a run was told to stop at, and a block move as far. Uncounted, each
+    // frame of a program that times its sound with WAIT ran that much extra, so the
+    // machine went ahead of real time - KAMIHIKOU in flight ran 6% fast and made
+    // 50,800 samples a second for the 48,000 played, and the sound queue cut the
+    // surplus tens of samples at a time, a rattle on every tone. A recording made
+    // outside real time never had it. The overrun comes off the next run, so over
+    // any stretch the machine runs the cycles it was given and no more.
+    // 命令は途中で止まらない（WAIT は1つで最大 65,535 サイクル）。行き過ぎた分を次の実行から引き、
+    // 本体が実時間より先に進まないようにする（進むと音が再生より多く作られ、余りが捨てられてざらつく）。
+    long overrun;
+    /// <summary>待ち行列を進めながら、CPU を cycles サイクル実行する（前の実行で行き過ぎた分を引く）。</summary>
     internal void Run(int cycles) {
         if(getCore() is not {} core)return;
-        while(cycles>0) {
+        long left=cycles-overrun;
+        while(left>0) {
             Next();
-            int batch=Wait>0?Math.Min(cycles,Wait):cycles;
-            core.Run(batch);cycles-=batch;if(Wait>0)Wait-=batch;
+            int batch=(int)(Wait>0?Math.Min(left,Wait):left);
+            ulong before=core.Cycles;core.Run(batch);
+            long ran=(long)(core.Cycles-before);
+            left-=ran;if(Wait>0)Wait=(int)Math.Max(0,Wait-ran);
         }
+        overrun=-left;
     }
     /// <summary>1文字を本体のキー操作に変えて待ち行列に入れる。</summary>
     /// <param name="character">文字</param>

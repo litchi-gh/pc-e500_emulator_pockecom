@@ -229,13 +229,13 @@ internal static class DemoVideo
             var center=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};
             if(scene.Id=="title") {
                 using var accent=new SolidBrush(Accent);
-                g.DrawString("PokeCom",TitleFont,accent,new RectangleF(0,250,W,140),center);
+                g.DrawString("PokeComE500",TitleFont,accent,new RectangleF(0,250,W,140),center);
                 using var text=new SolidBrush(Color.FromArgb(40,40,48));
                 g.DrawString("PC-E500 エミュレータ",TitleSub,text,new RectangleF(0,390,W,70),center);
                 g.DrawString(version.Length>0?$"v{version} の紹介":"新しいバージョンの紹介",TitleSub,text,new RectangleF(0,460,W,70),center);
             } else {
                 using var accent=new SolidBrush(Accent);
-                g.DrawString(version.Length>0?$"PokeCom v{version} をぜひ使ってみてね":"PokeCom をぜひ使ってみてね",TitleFont,accent,new RectangleF(0,280,W,140),center);
+                g.DrawString(version.Length>0?$"PokeComE500 v{version} をぜひ使ってみてね":"PokeComE500 をぜひ使ってみてね",TitleFont,accent,new RectangleF(0,280,W,140),center);
                 using var text=new SolidBrush(Color.FromArgb(60,60,70));
                 g.DrawString("github.com/litchi-gh/pc-e500_emulator_pockecom",TitleSub,text,new RectangleF(0,430,W,70),center);
                 g.DrawString("VOICEVOX:ずんだもん",CreditFont,text,new RectangleF(0,520,W,50),center);
