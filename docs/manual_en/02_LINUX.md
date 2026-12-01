@@ -115,7 +115,11 @@ The case-only and screen-only views, moving by dragging, sizing by the edges and
 
 ## Updating and uninstalling
 
-When a new version is out, a "New version" button appears on the toolbar (GitHub is asked once a day at most; Settings can stop it). Updating is done by hand. ROMs, RAM, settings and the files of X: stay.
+When a new version is out, a "New version" button appears on the toolbar (GitHub is asked once a day at most; Settings can stop it). ROMs, RAM, settings and the files of X: stay through an update.
+
+Put in with the line of [Installing](#installing), it updates from "Install" in the notice that button opens: the new version is downloaded, checked to be the release's own (SHA-256) and put over this folder by that release's `install.sh`, and the emulator starts again.
+
+Put in with `--deb`, the notice shows the update command, with "Copy the command". To update by hand:
 
 1. Quit the emulator.
 2. Run the line of [Installing](#installing) again. It gets the newest version and puts it over the one there.

@@ -29,7 +29,7 @@ The command line, for terminals, scripts and AI tools, comes separately as `poke
 
 ![New version notice](../../app/manual/images-en/update.png)
 
-At start-up, once a day at most, the emulator asks GitHub [Releases](https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases) whether a new version is out, and announces it on the toolbar and in the right-click menu. The button shows what changed, and "Open the download page" opens the release page. It never downloads or replaces anything.
+At start-up, once a day at most, the emulator asks GitHub [Releases](https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases) whether a new version is out, and announces it on the toolbar and in the right-click menu. The button shows what changed, and "Open the download page" opens the release page. A copy put in with the installer also gets an "Install" button that updates it (see Updating below). Nothing is ever downloaded on its own.
 
 The Start menu's "PC-E500 Emulator data folder", or "Open the data folder" in the right-click menu, opens the data folder.
 
@@ -37,12 +37,12 @@ The question goes to GitHub's public API (`api.github.com`) without an account, 
 
 ## Updating
 
-Updating is done by hand. Quit the emulator first, then do as fits the way it was installed. ROMs, RAM, settings and the files of X: stay whichever way.
+Do as fits the way it was installed. ROMs, RAM, settings and the files of X: stay whichever way.
 
 | Installed with | How to update |
 |---|---|
-| The installer | Get the new `PC-E500-Emulator-<version>-win-x64-setup.exe` from [Releases](https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases) and run it. It installs over the old one |
-| The zip | Unpack the new `PC-E500-Emulator-<version>-win-x64.zip` over the folder that holds `PC-E500.exe` now. The `rom`, `ram`, `drive-x` and `state` folders stay |
+| The installer | Press "Install" in the new-version notice. The new `PC-E500-Emulator-<version>-win-x64-setup.exe` is downloaded, checked to be the release's own (SHA-256) and started; the emulator saves its state and quits, and you go through the installer. It installs over the old one. As with a download in a browser, Windows may ask first. To update by hand, quit the emulator and run the `-setup.exe` from [Releases](https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases) |
+| The zip | Quit the emulator and unpack the new `PC-E500-Emulator-<version>-win-x64.zip` over the folder that holds `PC-E500.exe` now. The `rom`, `ram`, `drive-x` and `state` folders stay |
 | The command line (`pokecom-e500`) | Unpacking the new `pokecom-e500-<version>-win-x64.zip` makes a new folder, `pokecom-e500-<version>-win-x64`. If you kept a ROM in the old folder's `rom`, move it to the new folder's `rom`. The old folder can then go |
 
 - With the command line's ROM in `%LocalAppData%\PockeComE500\rom`, nothing needs moving at an update ([chapter 16](16_CLI.md#where-the-rom-is-looked-for)).

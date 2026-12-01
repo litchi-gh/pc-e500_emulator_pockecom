@@ -118,7 +118,7 @@ PRINT 12*34
 - **Saving**: the contents survive power-off. Save and restore the whole state at any time.
 - **Speed**: 0.5x to 4x, with BEEP sound.
 - **Language**: Japanese or English.
-- **Updates**: the emulator with a window announces a newer release on the toolbar. You update by hand ([Windows](docs/manual_en/01_WINDOWS.md#updating), [Ubuntu](docs/manual_en/02_LINUX.md#updating-and-uninstalling), [Mac](docs/manual_en/03_MACOS.md#updating)).
+- **Updates**: the emulator with a window announces a newer release on the toolbar; a copy put in with the installer or the one-line command updates from that notice. The zip, the `.deb` and the command line are updated by hand ([Windows](docs/manual_en/01_WINDOWS.md#updating), [Ubuntu](docs/manual_en/02_LINUX.md#updating-and-uninstalling), [Mac](docs/manual_en/03_MACOS.md#updating)).
 
 ## Getting started (Windows)
 

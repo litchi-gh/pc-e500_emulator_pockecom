@@ -210,13 +210,15 @@ Type <code>1+2</code> and press <kbd>Enter</kbd>. The result is displayed.
 <figure><img src="images-en/window-body.png" alt="Case only"><figcaption>2. Case only</figcaption></figure>
 <figure><img src="images-en/window-screen.png" alt="Screen only"><figcaption>3. Screen only</figcaption></figure>
 <h3 id="update">New versions and updating</h3>
-<p>At start-up, once a day at most, the emulator asks GitHub whether a new version is out. If one is, a button such as <b>New version v0.2.1</b> appears at the right end of the toolbar (and at the top of the right-click menu). It shows what changed, and <b>Open the download page</b> opens the release page. The emulator never downloads or replaces anything itself.</p>
+<p>At start-up, once a day at most, the emulator asks GitHub whether a new version is out. If one is, a button such as <b>New version v0.2.1</b> appears at the right end of the toolbar (and at the top of the right-click menu). It shows what changed, and <b>Open the download page</b> opens the release page. Nothing is ever downloaded on its own.</p>
+<p>If you installed it, an <b>Install</b> button is there too. It downloads the new <code>…-setup.exe</code>, checks that it is the release's own (SHA-256) and starts it; the emulator saves its state and quits, and you go through the installer. As with a download in a browser, Windows may ask first.</p>
+<p>The zip is updated by hand.</p>
 <ol>
 <li>Quit the emulator.</li>
-<li>From the release page, download the <code>…-setup.exe</code> if you installed it, or the zip if you use the zip.</li>
-<li>Run the installer, or unpack the zip over the folder that holds <code>PC-E500.exe</code> now.</li>
+<li>Download the zip from the release page.</li>
+<li>Unpack it over the folder that holds <code>PC-E500.exe</code> now.</li>
 </ol>
-<p>Either way, ROMs, RAM, settings and state stay as they are (the installer does not touch the data folder, and the zip holds nothing in <code>rom</code>, <code>ram</code>, <code>drive-x</code> or <code>state</code>). The notice shows the steps for the kind you use.</p>
+<p>Either way, ROMs, RAM, settings and state stay as they are (the installer does not touch the data folder, and the zip holds nothing in <code>rom</code>, <code>ram</code>, <code>drive-x</code> or <code>state</code>). The notice tells what to do for the kind you use.</p>
 <p><b>Check for a new version...</b> in the right-click menu checks at any time. After <b>Skip this version</b>, the automatic check no longer announces that version. The automatic check can be turned off in Settings.</p>
 <figure><img src="images-en/update.png" alt="New version"><figcaption>A new version announced</figcaption></figure>
 </section>
