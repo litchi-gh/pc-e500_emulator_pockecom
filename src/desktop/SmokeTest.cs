@@ -70,7 +70,7 @@ internal static class SmokeTest
                     if(form.TestRoot!=Path.TrimEndingDirectorySeparator(dataRoot))throw new Exception($"Data in {form.TestRoot}, not {dataRoot} (installed: {AppFolders.Installed})");
                     try{Directory.Delete(scratch,true);}catch(IOException){}
                 }
-                // New versions are announced, never fetched: GitHub's answer read offline.
+                // New versions: GitHub's answer read offline, and the checks on what an update downloads.
                 {
                     string Answer(string tag,string url="https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases/tag/TAG",bool pre=false)=>
                         $$"""{"tag_name":"{{tag}}","name":"PC-E500 Emulator","html_url":"{{url.Replace("TAG",tag)}}","prerelease":{{(pre?"true":"false")}},"draft":false,"body":"## Changes\n- one"}""";
@@ -88,9 +88,52 @@ internal static class SmokeTest
                     form.TestShowUpdate(newer);Application.DoEvents();
                     var notice=form.TestUpdateNotice;
                     if(!notice.Visible || !notice.InMenu || !notice.Text.Contains("v99.1.2",StringComparison.Ordinal))throw new Exception($"Update not announced: {notice}");
-                    using(var installed=new UpdateDialog(newer,true)){installed.StartPosition=FormStartPosition.CenterScreen;installed.Show(form);Application.DoEvents();
-                        if(!installed.Controls.Cast<Control>().SelectMany(c=>c.Controls.Cast<Control>()).Any(c=>c.Text.Contains("setup.exe",StringComparison.Ordinal)))throw new Exception("The installed copy is told to unpack the zip");
+                    static IEnumerable<Control> Inside(Control c)=>c.Controls.Cast<Control>().SelectMany(x=>Inside(x).Prepend(x));
+                    using(var installed=new UpdateDialog(newer,UpdateWay.Installer)){installed.StartPosition=FormStartPosition.CenterScreen;installed.Show(form);Application.DoEvents();
+                        if(!Inside(installed).Any(c=>c is Label && c.Text.Contains("setup.exe",StringComparison.Ordinal)))throw new Exception("The installed copy is told to unpack the zip");
+                        if(!Inside(installed).Any(c=>c is Button && c.Text==L.T("インストール","Install")))throw new Exception("The installed copy has no Install button");
+                        using var bitmap=new Bitmap(installed.Width,installed.Height);installed.DrawToBitmap(bitmap,new Rectangle(0,0,installed.Width,installed.Height));bitmap.Save(Path.Combine(output,"update-install.png"));
                         installed.Close();}
+                    using(var zip=new UpdateDialog(newer)){zip.Show(form);Application.DoEvents();
+                        if(Inside(zip).Any(c=>c is Button && c.Text==L.T("インストール","Install")))throw new Exception("The zip copy offers to install");
+                        zip.Close();}
+                    // Release files: only this repository's downloads, with GitHub's SHA-256.
+                    {
+                        string hash=new('a',64);
+                        string Asset(string name,string url,string digest)=>$$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":5,"digest":"{{digest}}"}""";
+                        string withFiles=Answer("v99.1.2").TrimEnd('}')+",\"assets\":["+string.Join(",",
+                            Asset("PC-E500-Emulator-99.1.2-win-x64-setup.exe",UpdateCheck.Releases+"/download/v99.1.2/PC-E500-Emulator-99.1.2-win-x64-setup.exe","sha256:"+hash.ToUpperInvariant()),
+                            Asset("PC-E500-Emulator-99.1.2-linux-x64.tar.gz",UpdateCheck.Releases+"/download/v99.1.2/PC-E500-Emulator-99.1.2-linux-x64.tar.gz",""),
+                            Asset("evil-win-x64-setup.exe","https://example.com/evil-win-x64-setup.exe","sha256:"+hash),
+                            Asset("dots-win-x64-setup.exe",UpdateCheck.Releases+"/download/../../../../other/repo/releases/download/x/dots-win-x64-setup.exe","sha256:"+hash))+"]}";
+                        var r=UpdateCheck.Parse(withFiles)!;
+                        if(r.Files is not {Count:2} || r.File(UpdateCheck.WindowsSetup) is not {Sha256:var setupSha,Size:5} || setupSha!=hash || r.File(UpdateCheck.LinuxArchive)?.Sha256 is not null)
+                            throw new Exception("Release files were not read, or a file off this repository was kept: "+string.Join(", ",r.Files?.Select(f=>f.Url)??[]));
+                        // A tag that is not a plain version is not taken: it also names the install.sh fetched.
+                        if(UpdateCheck.Parse(Answer("v1.2.3/../../main"))is not null)throw new Exception("A tag with a path in it was taken");
+                        string sums=$"{hash} *PC-E500-Emulator-99.1.2-win-x64.zip\n{new string('b',64)} *PC-E500-Emulator-99.1.2-linux-x64.tar.gz\n";
+                        if(UpdateCheck.HashIn("PC-E500-Emulator-99.1.2-linux-x64.tar.gz",sums)!=new string('b',64) || UpdateCheck.HashIn("other.zip",sums) is not null)throw new Exception("The SHA-256 list was not read");
+                        // A download is kept only when its size and SHA-256 match.
+                        string folder=Path.Combine(Path.GetTempPath(),$"pce500-update-test-{Environment.ProcessId}");Directory.CreateDirectory(folder);
+                        try {
+                            byte[] content="hello"u8.ToArray();string good=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content)).ToLowerInvariant();
+                            string target=Path.Combine(folder,"x.bin");
+                            Task.Run(()=>UpdateCheck.SaveVerified(new MemoryStream(content),content.Length,good,target,null,CancellationToken.None)).GetAwaiter().GetResult();
+                            if(!File.Exists(target) || !File.ReadAllBytes(target).SequenceEqual(content))throw new Exception("A matching download was not kept");
+                            foreach(var (size,sha) in new[]{(5L,new string('0',64)),(6L,good)}) {
+                                string bad=Path.Combine(folder,"bad.bin");
+                                try{Task.Run(()=>UpdateCheck.SaveVerified(new MemoryStream(content),size,sha,bad,null,CancellationToken.None)).GetAwaiter().GetResult();throw new Exception("A download that does not match was kept");}
+                                catch(InvalidDataException){}
+                                if(File.Exists(bad) || File.Exists(bad+".part"))throw new Exception("A download that does not match was left on disk");
+                            }
+                            // Installer only for the installed copy that is this program; a source build never updates itself.
+                            string program=Path.Combine(folder,"program");Directory.CreateDirectory(program);
+                            if(UpdateCheck.Way(r,program,program)!=UpdateWay.Page)throw new Exception("The zip copy would be updated in place");
+                            File.WriteAllText(Path.Combine(program,AppFolders.Marker),"");
+                            if(UpdateCheck.Way(r,program,program)!=UpdateWay.Installer || UpdateCheck.Way(r,program,folder)!=UpdateWay.Page || UpdateCheck.Way(newer,program,program)!=UpdateWay.Page)
+                                throw new Exception("The way to update is wrong");
+                        } finally {try{Directory.Delete(folder,true);}catch(IOException){}}
+                    }
                     using(var dialog=new UpdateDialog(newer)){dialog.StartPosition=FormStartPosition.CenterScreen;dialog.Show(form);Application.DoEvents();
                         using var bitmap=new Bitmap(dialog.Width,dialog.Height);dialog.DrawToBitmap(bitmap,new Rectangle(0,0,dialog.Width,dialog.Height));bitmap.Save(Path.Combine(output,"update.png"));dialog.Close();}
                     // Skipped, it stays quiet on the next automatic check.
