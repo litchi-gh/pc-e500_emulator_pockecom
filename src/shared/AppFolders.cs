@@ -45,6 +45,39 @@ internal static class AppFolders
     /// <param name="localAppData">%LocalAppData%（テストでは別の場所を渡す）</param>
     internal static string Data(string programFolder,string? localAppData=null)=>IsInstalled(programFolder)
         ?Path.Combine(localAppData??Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Name):programFolder;
+    // One running copy per data folder: two would each write their own RAM, card and
+    // autosave over the other's every few seconds, and the one closed last would
+    // leave its older RAM (a program typed in the other one lost). The lock is a
+    // file held open without sharing (on Linux and macOS .NET locks it as well) and
+    // goes with the process. A copy started again (a new language, an update) waits
+    // a little for the old one to let go.
+    // データのフォルダごとに1つだけ動かす（2つが互いの RAM・カード・自動保存を上書きし合い、後に閉じた方の
+    // 古い RAM が残る）。ロックは共有なしで開いたファイル。起動し直したものは、前のものが手放すのを少し待つ。
+    /// <summary>起動し直したもの（言語の変更、更新のあと）に付ける環境変数。前のものが閉じ終わるのを長く待つ。</summary>
+    internal const string Restarted="POCKECOM_E500_RESTARTED";
+    /// <summary>データのフォルダを使う権利を取る（ほかのものが持っていれば null）。プロセスが終わるまで持っておく。</summary>
+    /// <param name="data">データのフォルダ</param>
+    /// <returns>手放すときに Dispose するもの。ほかのものが動いていれば null</returns>
+    internal static IDisposable? Hold(string data) {
+        // A copy started again waits for the old one to close; one started by hand
+        // says so soon. 起動し直したものは長く待ち、手で起動したものはすぐ知らせる。
+        var wait=TimeSpan.FromSeconds(Environment.GetEnvironmentVariable(Restarted) is null?2:20);
+        string folder=Path.Combine(data,"state"),path=Path.Combine(folder,"running.lock");
+        var until=DateTime.UtcNow+wait;
+        while(true) {
+            try {Directory.CreateDirectory(folder);return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+            // A folder this user cannot write (a copy unzipped where it is read-only, a
+            // lock file left by sudo) starts without the lock, as it did before there was one.
+            // 書けないフォルダ（読み取り専用の場所、sudo で作られたロック）は、ロックなしで以前どおり起動する。
+            catch(UnauthorizedAccessException) {return new Unlocked();}
+            catch(IOException) when(DateTime.UtcNow<until) {Thread.Sleep(200);}
+            catch(IOException) {return null;}
+        }
+    }
+    /// <summary>ロックを取れないフォルダで、何も持たずに起動するときの代わり。</summary>
+    sealed class Unlocked : IDisposable {public void Dispose(){}}
+    /// <summary>もう動いているときの知らせ。</summary>
+    internal static string AlreadyRunning=>L.T("PC-E500 Emulator はもう動いています（同じデータのフォルダで2つ動かすと、RAM のファイルを上書きし合います）。","PC-E500 Emulator is already running (two on the same data folder would write over each other's RAM files).");
     // An installed copy starts with an empty data folder: the folders are made
     // at once, so that the rom folder is there to put a ROM in.
     /// <summary>データのフォルダと、その中の rom・ram・drive-x・state を作る（なければ）。</summary>

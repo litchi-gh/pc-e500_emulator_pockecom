@@ -22,8 +22,8 @@
 
 "Open the data folder" in the right-click menu opens it.
 
-The `pokecom` command line neither reads nor writes the RAM and settings there (only ROMs are looked for, in `rom` of the user's data folder). [`--state`](16_CLI.md#go-on-from-before---state) goes on from before. State files are the same on every system.
+The `pokecom-e500` command line neither reads nor writes the RAM and settings there (only ROMs are looked for, in `rom` of the user's data folder). [`--state`](16_CLI.md#go-on-from-before---state) goes on from before. State files are the same on every system.
 
 ---
 
-[← 14. Debugger and the machine-code area](14_DEBUGGER.md) ｜ [Contents](../README_en.md) ｜ [16. The command line (pokecom) →](16_CLI.md)
+[← 14. Debugger and the machine-code area](14_DEBUGGER.md) ｜ [Contents](../README_en.md) ｜ [16. The command line (pokecom-e500) →](16_CLI.md)

@@ -1,9 +1,9 @@
-# 16. The command line (pokecom)
+# 16. The command line (pokecom-e500)
 
-`pokecom` runs the emulator with no window: run a line of BASIC, run a program and take its results, press keys and read the LCD, from a terminal, a script or an automatic test. It is the same on Windows, Linux and the Mac.
+`pokecom-e500` runs the emulator with no window: run a line of BASIC, run a program and take its results, press keys and read the LCD, from a terminal, a script or an automatic test. It is the same on Windows, Linux and the Mac.
 
 ```console
-$ pokecom exec "PRINT 12*34"
+$ pokecom-e500 exec "PRINT 12*34"
 PRINT 12*34
                                      408
 >
@@ -16,19 +16,19 @@ PRINT 12*34
 
 ## What you need
 
-| System | Where `pokecom` is |
+| System | Where `pokecom-e500` is |
 |---|---|
-| Windows | `pokecom.exe` in the folder `pokecom-<version>-win-x64.zip` unpacks to |
-| Ubuntu | `pokecom`, once installed with the line of [chapter 2](02_LINUX.md#installing) |
-| Mac | `pokecom`, once installed with the line of [chapter 3](03_MACOS.md#installing) |
+| Windows | `pokecom-e500.exe` in the folder `pokecom-e500-<version>-win-x64.zip` unpacks to |
+| Ubuntu | `pokecom-e500`, once installed with the line of [chapter 2](02_LINUX.md#installing) |
+| Mac | `pokecom-e500`, once installed with the line of [chapter 3](03_MACOS.md#installing) |
 
 ### Where the ROM is looked for
 
 In this order; the first found is used.
 
 1. The file given with `--rom`
-2. The file in the `POKECOM_ROM` environment variable
-3. A `rom` folder: in the current folder, the folder of `pokecom`, or the user's data folder, in that order. The first folder with a ROM is used: the newest of the files named `PC-E500(version).ROM` there, or else the first by name. A file of 256 KB (or 256 KB + 16, with its header) or 384 KB is taken for a ROM
+2. The file in the `POKECOM_E500_ROM` environment variable
+3. A `rom` folder: in the current folder, the folder of `pokecom-e500`, or the user's data folder, in that order. The first folder with a ROM is used: the newest of the files named `PC-E500(version).ROM` there, or else the first by name. A file of 256 KB (or 256 KB + 16, with its header) or 384 KB is taken for a ROM
 
 | System | The user's data folder |
 |---|---|
@@ -36,21 +36,21 @@ In this order; the first found is used.
 | Ubuntu | `~/.local/share/PockeComE500/rom` |
 | Mac | `~/Library/Application Support/PockeComE500/rom` |
 
-`pokecom roms` lists the ROMs found.
+`pokecom-e500 roms` lists the ROMs found.
 
 ## Basics
 
 ```
-pokecom <command> [arguments] [options]
+pokecom-e500 <command> [arguments] [options]
 ```
 
-`pokecom help` lists the commands and `pokecom help <command>` tells more. All of them are in [chapter 17](17_CLI_REFERENCE.md).
+`pokecom-e500 help` lists the commands and `pokecom-e500 help <command>` tells more. All of them are in [chapter 17](17_CLI_REFERENCE.md).
 
 ### Run a line of BASIC: exec
 
 ```console
-$ pokecom exec "PRINT SQR 2"
-$ pokecom exec 'SAVE "X:TEST.BAS"' --disk ./mydisk
+$ pokecom-e500 exec "PRINT SQR 2"
+$ pokecom-e500 exec 'SAVE "X:TEST.BAS"' --disk ./mydisk
 ```
 
 When it ends, the LCD's characters (40 × 4) are shown.
@@ -65,7 +65,7 @@ $ cat sq.bas
 40 NEXT I
 50 PRINT "OK"
 
-$ pokecom run sq.bas --input 3
+$ pokecom-e500 run sq.bas --input 3
 RUN
 N=3
 OK
@@ -87,8 +87,8 @@ Printed:
 Each call makes a new machine. With `--state` it starts from the state in that file, if it is there, and writes the state at the end back to it.
 
 ```console
-$ pokecom exec "A=5" --state work.e500state
-$ pokecom exec "PRINT A" --state work.e500state
+$ pokecom-e500 exec "A=5" --state work.e500state
+$ pokecom-e500 exec "PRINT A" --state work.e500state
 PRINT A
                                        5
 >
@@ -110,7 +110,7 @@ type "4\n"
 wait 2
 printed
 
-$ pokecom script demo.txt
+$ pokecom-e500 script demo.txt
 ```
 
 - Words are separated by spaces. A word with spaces goes in `"..."`, and a `"` inside it is written `""`.
@@ -121,9 +121,9 @@ $ pokecom script demo.txt
 ### Keep the screen, the sound and the paper
 
 ```console
-$ pokecom exec "PRINT 1" --png lcd.png
-$ pokecom record beep.wav --line "BEEP 3"
-$ pokecom script work.txt
+$ pokecom-e500 exec "PRINT 1" --png lcd.png
+$ pokecom-e500 record beep.wav --line "BEEP 3"
+$ pokecom-e500 script work.txt
 ```
 
 These keep the LCD at the end as a PNG, the sound as a WAV, and the paper as text and a PNG (for the paper, `work.txt` holds `printed --to out.txt --png out.png`).
@@ -136,7 +136,7 @@ These options go with any command.
 |---|---|
 | `--rom <file>` | The ROM |
 | `--ram <KB>` | Internal RAM (8, 16, 32, 64, 128, 256; 32 by default, and at least 64 with an E650/U6000 ROM) |
-| `--card <file>` | A RAM card image (`pokecom card-create card.ram 64` makes one) |
+| `--card <file>` | A RAM card image (`pokecom-e500 card-create card.ram 64` makes one) |
 | `--disk <folder>` | The CE-140F's (X:) folder; without it, a temporary one that goes at the end |
 | `--disk-read-only` | Write-protect X: |
 | `--no-printer` | Without the CE-126P |
@@ -162,7 +162,7 @@ A RAM card's image is written back when its contents change.
 BASIC errors are told by the ROM's own table of messages.
 
 ```console
-$ pokecom exec "PRIMT 5"; echo $?
+$ pokecom-e500 exec "PRIMT 5"; echo $?
 PRIMT 5
 Syntax error
 BASIC error: Syntax error
@@ -174,7 +174,7 @@ Results and the screen go to standard output; why something failed goes to stand
 ### JSON
 
 ```console
-$ pokecom run sq.bas --input 3 --json --lang en
+$ pokecom-e500 run sq.bas --input 3 --json --lang en
 {"code":0,"text":"Printed:\n 1  1\n 2  4\n 3  9","screen":["RUN","N=3","OK",">"],"symbols":["RUN","CAPS","DEG"]}
 ```
 
@@ -192,7 +192,7 @@ $ pokecom run sq.bas --input 3 --json --lang en
 ```sh
 #!/bin/sh
 # Compares what was printed with what it should be
-pokecom run sq.bas --input 3 --json | python3 -c '
+pokecom-e500 run sq.bas --input 3 --json | python3 -c '
 import json, sys
 r = json.load(sys.stdin)
 assert r["code"] == 0, r["text"]
@@ -211,7 +211,7 @@ registers
 ```
 
 ```console
-$ pokecom script ml.txt
+$ pokecom-e500 script ml.txt
 ```
 
 `load-bin` writes to the address in the `SAVE M` header, or to the address given.
@@ -236,10 +236,10 @@ Key names are letters and digits, `ENTER` `SPACE` `BS` `DEL` `INS` `LEFT` `RIGHT
 ```sh
 for rom in roms/*.ROM; do
   echo "$rom"
-  pokecom run test.bas --rom "$rom" || exit 1
+  pokecom-e500 run test.bas --rom "$rom" || exit 1
 done
 ```
 
 ---
 
-[← 15. Saving and restoring](15_SAVE.md) ｜ [Contents](../README_en.md) ｜ [17. pokecom command reference →](17_CLI_REFERENCE.md)
+[← 15. Saving and restoring](15_SAVE.md) ｜ [Contents](../README_en.md) ｜ [17. pokecom-e500 command reference →](17_CLI_REFERENCE.md)

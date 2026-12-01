@@ -65,7 +65,7 @@ internal static class CompareVideo
                     Draw(plain,62,L.T("フレーム補完なし","Without frame interpolation"),Color.FromArgb(230,230,235));
                     Draw(smooth,600,L.T("フレーム補完あり","With frame interpolation"),Color.FromArgb(120,190,255));
                     using var sub=new SolidBrush(Color.FromArgb(150,150,160));
-                    g.DrawString("PC-E500 Emulator PokeCom",small,sub,new RectangleF(0,H-36,W-24,30),right);
+                    g.DrawString("PC-E500 Emulator PokeComE500",small,sub,new RectangleF(0,H-36,W-24,30),right);
                 }
                 var data=frame.LockBits(new Rectangle(0,0,W,H),ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
                 System.Runtime.InteropServices.Marshal.Copy(data.Scan0,bytes,0,bytes.Length);frame.UnlockBits(data);

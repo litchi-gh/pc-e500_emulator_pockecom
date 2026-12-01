@@ -18,6 +18,10 @@
 /tests/__pycache__/
 /tools/__pycache__/
 /tests/output/
+# BINs for the CALL-address bench: other people's programs and ROM bytes, kept on this PC only
+/tests/entry-bins/
+/tests/entry_bench/bin/
+/tests/entry_bench/obj/
 /tests/test-core.*
 /src/desktop/bin/
 /src/desktop/obj/
