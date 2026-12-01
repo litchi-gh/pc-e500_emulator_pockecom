@@ -82,8 +82,10 @@ internal static class BasicImage
     internal static List<int> CallAddresses(Core core) {
         var found=new List<int>();
         int at=Le3(core.InternalMemory().AsSpan(0xcb));
-        if(Chain(core)?.Find(b=>b.At==at && b.Text) is not {Text:true} text)return found;
-        byte[] p=core.Dump(text.At+ProgramAt,Math.Max(0,text.Used-ProgramAt));
+        // A text block too short to hold a program (RAM not as the ROM leaves it) has no CALL.
+        // プログラムが入らないほど短い区画（RAM が ROM の残す形でない）には CALL はない。
+        if(Chain(core)?.Find(b=>b.At==at && b.Text) is not {Text:true} text || text.Used<=ProgramAt)return found;
+        byte[] p=core.Dump(text.At+ProgramAt,text.Used-ProgramAt);
         for(int i=0;i+4<p.Length;i++) {
             if(p[i]!=0xfe || p[i+1]!=0x31 || p[i+2]!=(byte)'&' || p[i+3]!=(byte)'H')continue;
             int j=i+4,v=0,digits=0;

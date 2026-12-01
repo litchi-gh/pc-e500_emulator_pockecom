@@ -26,6 +26,8 @@ internal static class Program
             if(args.Length>4 && args[0]=="--compare-video") {Theme.Init("Light");CompareVideo.Run(args[1],args[2],args[3],args[4],args.Length>5?double.Parse(args[5],System.Globalization.CultureInfo.InvariantCulture):30,args.Length>6?Convert.ToInt32(args[6],16):0xBB000);return;}
             if(args.Length>0 && args[0]=="--open-folder") {AppFolders.Open(args.Length>1?args[1]:"");return;}
             Theme.Init(MainForm.SavedTheme());
+            using var hold=AppFolders.Hold(AppFolders.Data(AppFolders.Program()));
+            if(hold is null){MessageBox.Show(AppFolders.AlreadyRunning,"PC-E500",MessageBoxButtons.OK,MessageBoxIcon.Information);return;}
             Application.Run(new MainForm(args.FirstOrDefault()));
         } catch(Exception ex) {MessageBox.Show(ex.ToString(),"PC-E500",MessageBoxButtons.OK,MessageBoxIcon.Error);Environment.ExitCode=1;}
     }
@@ -216,10 +218,13 @@ internal sealed class MainForm : Form
                 // 印刷を待っている行は、ウィンドウがあるうちに出す（閉じてからでは失われた）。
                 printOut.Flush(15000);}
             catch(Exception ex) {
-                if(MessageBox.Show(L.T("状態を保存できませんでした。終了しますか？\n","Could not save the state. Quit anyway?\n")+ex.Message,"PC-E500",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.No)e.Cancel=true;
+                if(MessageBox.Show(L.T("状態を保存できませんでした。終了しますか？\n","Could not save the state. Quit anyway?\n")+ex.Message,"PC-E500",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.No){e.Cancel=true;restartAfterClose=false;}
             }
         };
-        FormClosed+=(_,_)=>{foreach(var window in windows.Values.ToArray())window.Close();pacer?.Dispose();timer.Dispose();audio?.Dispose();printOut.Dispose();core?.Dispose();};
+        FormClosed+=(_,_)=>{
+            foreach(var window in windows.Values.ToArray())window.Close();pacer?.Dispose();timer.Dispose();audio?.Dispose();printOut.Dispose();core?.Dispose();
+            if(restartAfterClose)StartAgain();
+        };
         // A USB printer found on another port keeps its new path in the settings.
         printOut.Moved+=moved=>BeginInvoke(()=>{settings=settings with{PrintTo=moved};SaveSettings();});
         // Every line the CE-126P prints goes on to the chosen printer as well.
@@ -275,7 +280,16 @@ internal sealed class MainForm : Form
     /// <summary>RAM カードのイメージを置くフォルダ。</summary>
     string CardFolder()=>Path.Combine(root,"ram");
     /// <summary>自動保存のファイル（ROM・内蔵 RAM・カードの容量ごと）。</summary>
-    string AutoSavePath(Core? of=null){of??=core!;return Path.Combine(root,"state",$"{of.Hash}.i{of.InternalKB}-c{of.CardKB}.e500state");}
+    string AutoSavePath(Core? of=null){of??=core!;return Path.Combine(root,"state",of.AutoSaveName);}
+    /// <summary>閉じ終わったら起動し直す（言語やテーマを変えたとき）。</summary>
+    bool restartAfterClose;
+    /// <summary>同じ引数で、このプログラムをもう一度起動する。</summary>
+    static void StartAgain() {
+        var start=new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath??Application.ExecutablePath){UseShellExecute=false};
+        start.Environment[AppFolders.Restarted]="1";
+        foreach(var a in Environment.GetCommandLineArgs().Skip(1))start.ArgumentList.Add(a);
+        System.Diagnostics.Process.Start(start);
+    }
     /// <summary>内蔵 RAM を保存するフォルダ（ROM ごと）。</summary>
     string MemoryDirectory(Core? of=null)=>Path.Combine(root,"state","memory",(of??core!).RomHash);
     /// <summary>内蔵 RAM・カード・状態のファイルを書く役（自動保存は裏のスレッドで書く）。</summary>
@@ -803,6 +817,12 @@ internal sealed class MainForm : Form
     /// <param name="path">ROM ファイル</param>
     /// <param name="restore">保存してある RAM と状態を復元するか</param>
     void SwitchRom(string path,bool restore) {
+        // The running machine is saved before the new one reads the card image:
+        // read first, it took the card as it was at the last autosave, and its next
+        // autosave wrote that over what the program had put on the card since.
+        // 新しいコアがカードのファイルを読む前に、今のコアを保存する（先に読むと最後の自動保存の時点の
+        // カードを持ち、次の自動保存がそれ以降にカードへ書いた内容を古いもので上書きしていた）。
+        if(core is not null) {ReleaseKeys();SavePersistent();}
         var next=new Core(path,settings.InternalKB,settings.CardPath);
         // The saved RAM goes into the new machine before it takes over. A file that
         // cannot be read (held by a sync client, the wrong size) then leaves the
@@ -811,7 +831,6 @@ internal sealed class MainForm : Form
         // 保存した RAM は、差し替える前に新しいコアへ読む。読めなければ、それまでのコア（なければなし）のまま
         // （空のコアにすると、次の自動保存が利用者の RAM ファイルを上書きしてしまう）。
         try {
-            if(core is not null) {ReleaseKeys();SavePersistent();}
             if(restore && !testing)next.MemoryFiles(MemoryDirectory(next),true);
         }
         catch {next.Dispose();throw;}
@@ -838,13 +857,14 @@ internal sealed class MainForm : Form
             if(restore && !testing) {
                 // 自動保存の状態は、RAM のファイル以上に新しいときだけ復元する。
                 string snapshot=AutoSavePath();
+                if(!File.Exists(snapshot)&&core.HasCard)snapshot=Path.Combine(root,"state",core.LegacyAutoSaveName);
                 if(!File.Exists(snapshot)&&settings.InternalKB==32&&core.CardKB==0)snapshot=Path.Combine(root,"state",core.Hash+".e500state");
                 // The card image is always loaded as it is on disk; the snapshot only
                 // resumes the CPU and internal RAM when it is at least as new as they are.
                 string?[] banks=[core.InternalFile(MemoryDirectory()),core.CardPath];
                 DateTime newest=banks.Where(File.Exists).Select(f=>File.GetLastWriteTimeUtc(f!)).DefaultIfEmpty(DateTime.MinValue).Max();
                 if(File.Exists(snapshot)&&File.GetLastWriteTimeUtc(snapshot)>=newest) {
-                    try {core.Load(snapshot);}
+                    try {core.Load(snapshot,sameCard:true);}
                     catch(Exception ex) {MessageBox.Show(L.T("状態を復元できなかったため、保存RAMから起動します。\n","Could not restore the snapshot, starting from the saved RAM.\n")+ex.Message,"PC-E500");}
                 }
             }
@@ -929,7 +949,11 @@ internal sealed class MainForm : Form
         // effect by starting over; the close path saves the machine first, and the
         // new start opens with the new memory layout too.
         // Tests never write the user's settings file, whichever way the apply goes.
-        if(language&&!testing){SaveSettings();Application.Restart();return;}
+        // Not Application.Restart: it starts the new copy even when closing is called
+        // off (the state could not be saved and the user stays), and two copies then
+        // write over each other's RAM files. 閉じ終わったときだけ起動し直す（Application.Restart は
+        // 閉じるのを取り消しても起動するので、2つが同じ RAM ファイルを書き合う）。
+        if(language&&!testing){SaveSettings();restartAfterClose=true;Close();return;}
         // The settings are kept only once a new layout is running: a switch that
         // fails leaves the old machine, and the old settings with it.
         // 設定は、新しい RAM の構成で動き出してから保存する（切り替えに失敗したら、設定も元のまま）。

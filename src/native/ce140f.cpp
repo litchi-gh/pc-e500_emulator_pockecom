@@ -30,6 +30,13 @@ struct DiskError:std::runtime_error {
 };
 // 扱うファイルの上限（1MB）。
 static constexpr size_t MaxFile=1024*1024;
+// The most of a text line sent in one answer to INPUT# (with the status byte in front),
+// the rest with the next; and the most of a line LOAD sends (the rest is passed over).
+// The ROM's line buffer holds 255 characters; 1100 at once it took (and refused the
+// line), 1300 overran it.
+// INPUT# の1回の応答で返す行の長さ（残りは次の応答）と、LOAD が返す行の長さ（残りは読み飛ばす）。
+// ROM の行バッファは 255 文字。1100 文字は受け取って断り、1300 文字であふれた。
+static constexpr size_t MaxLine=256,MaxLoadLine=512;
 // What differs between Windows and the others (Linux, macOS), in one place: links, the read-only
 // mark, and putting a finished file in the place of the old one.
 // Windows とほか（Linux・macOS）で違う所：リンクか、読み取り専用の印、書き終えたファイルの置き換え。
@@ -208,10 +215,19 @@ fs::path Ce140f::safePath(const std::string& n) const {
 }
 std::string Ce140f::fileName(const Bytes& b,size_t at) const {
     if(at+12>b.size())throw DiskError(IoError,"Truncated filename");
-    std::string s;for(size_t i=at;i<at+12;i++)if(b[i] && b[i]!=' ')s+=char(toupper(b[i]));
+    // The ROM pads the name and the extension with spaces ("A B     .BAS"). Only that
+    // padding goes: a space inside a name is refused, for with it taken out
+    // "A B.BAS" was AB.BAS, and SAVE or KILL went to another file.
+    // 名前と拡張子の後ろの詰め物の空白だけを取る。名前の途中の空白は断る（取ると "A B.BAS" が
+    // AB.BAS になり、SAVE や KILL が別のファイルに当たっていた）。
+    std::string raw;for(size_t i=at;i<at+12;i++)if(b[i])raw+=char(toupper(b[i]));
+    auto dot=raw.find('.');
+    std::string base=raw.substr(0,dot),ext=dot==std::string::npos?"":raw.substr(dot+1);
+    auto trim=[](std::string& t){while(!t.empty() && t.back()==' ')t.pop_back();};
+    trim(base);trim(ext);
+    if(base.find(' ')!=std::string::npos || ext.find(' ')!=std::string::npos)throw DiskError(BadName,"Space in a file name");
     // "PROG    .   " is PROG, with no extension.
-    if(!s.empty() && s.back()=='.')s.pop_back();
-    return s;
+    return ext.empty()?base:base+"."+ext;
 }
 Bytes Ce140f::read(const std::string& name) const {
     auto p=safePath(name);if(!fs::is_regular_file(p))throw DiskError(NotFound,"File not found");if(fs::file_size(p)>MaxFile)throw DiskError(IoError,"File too large to read");
@@ -246,7 +262,12 @@ Bytes Ce140f::command(const Bytes& packet) {
             for(auto &other:files)if(other.mode && other.name==name)flush(other);
             // APPEND to a file not there yet starts it, as on a disk.
             if(mode==1 || (mode==3 && fs::exists(safePath(name))))f.bytes=read(name);
-            if(mode!=1){requireWrite(name);if(mode==2 || !fs::exists(safePath(name)))write(name,{});f.position=f.bytes.size();}
+            // OUTPUT does not empty the file now: a SAVE ,A or PRINT# stopped with BRK
+            // left the old file at 0 bytes. The new contents replace it when written
+            // (1Ah at the end of a text SAVE, CLOSE), through a temporary file.
+            // OUTPUT で開いた時点では空にしない（BRK で止めると元のファイルが 0 バイトになっていた）。
+            // 新しい中身は書くとき（テキストの SAVE の終わり、CLOSE）に一時ファイル経由で置き換える。
+            if(mode!=1){requireWrite(name);if(mode==3 && !fs::exists(safePath(name)))write(name,{});if(mode==2)f.dirty=true;f.position=f.bytes.size();}
             if(n==-1)transfer=std::move(f);else files[n]=std::move(f);return {0};
         }
         case 0x04: need(2);  // CLOSE：ファイルを閉じる（FFh ならすべて）
@@ -326,6 +347,13 @@ Bytes Ce140f::command(const Bytes& packet) {
                 if(v==0x1a){transfer.position=transfer.bytes.size();break;}
                 bool alone=v==10 && (transfer.position<2 || transfer.bytes[transfer.position-2]!=13);
                 if(v==10 && !alone)continue;
+                // A line too long for any BASIC line is cut at MaxLoadLine and the rest
+                // of it passed over: the ROM still says Line buffer overflow. Sent whole,
+                // a line of 1300 characters overran the ROM and damaged its RAM (and the
+                // ROM does not take a line in parts).
+                // BASIC の行になりえない長い行は MaxLoadLine で切り、残りは読み飛ばす（ROM は Line buffer overflow を出す）。
+                // まとめて返すと 1300 文字の行で ROM の RAM が壊れていた（ROM は行を分けて受け取れない）。
+                if(out.size()>MaxLoadLine && v!=13 && !alone)continue;
                 out.push_back(alone?13:v);if(out.back()==13){ended=true;break;}
             }
             if(!ended && out.size()>1){out.push_back(13);ended=true;}
@@ -361,7 +389,10 @@ Bytes Ce140f::command(const Bytes& packet) {
         case 0x13:case 0x14:case 0x20: {  // INPUT#・LINE INPUT#（1行）、20h は残りすべて
             auto &f=openFile();if(f.mode!=1)throw DiskError(WrongMode,"File not readable");Bytes out{0};
             // A line ends at LF, or at a CR with no LF after it (a file with CR line ends).
+            // A very long line comes in parts of MaxLine, as LOAD's do (whole, it overran the ROM).
+            // とても長い行は MaxLine ずつ返す（まとめると ROM があふれた）。
             while(f.position<f.bytes.size()){
+                if(cmd!=0x20 && out.size()>MaxLine)break;
                 auto v=f.bytes[f.position++];out.push_back(v);
                 if(cmd!=0x20 && (v==10 || (v==13 && (f.position>=f.bytes.size() || f.bytes[f.position]!=10))))break;
             }

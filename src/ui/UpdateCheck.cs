@@ -136,8 +136,12 @@ internal static class UpdateCheck
         try {System.IO.File.WriteAllText(probe,"");System.IO.File.Delete(probe);return true;}
         catch(Exception e) when(e is IOException or UnauthorizedAccessException) {return false;}
     }
-    /// <summary>ダウンロードを置くフォルダ（一時フォルダの中）。</summary>
-    internal static string DownloadFolder=>Path.Combine(Path.GetTempPath(),"PockeComE500-update");
+    // A new folder for each download, made for this user only (0700 on Linux and macOS):
+    // /tmp is shared, and a folder of a fixed name there could be made by someone else
+    // first, who could then swap the files before they are run.
+    // ダウンロードごとに、自分だけが使える新しいフォルダを作る（/tmp は共有なので、決まった名前は使わない）。
+    /// <summary>ダウンロードを置く新しいフォルダを作る（一時フォルダの中、利用者だけが使える）。</summary>
+    internal static string NewDownloadFolder()=>Directory.CreateTempSubdirectory("PockeComE500-update-").FullName;
     /// <summary>SHA-256 の一覧（`ハッシュ *名前` の行）から、ファイルのハッシュを探す。</summary>
     /// <param name="name">ファイルの名前</param>
     /// <param name="sums">一覧の中身</param>
@@ -151,21 +155,21 @@ internal static class UpdateCheck
     /// <summary>リリースのファイルを落とし、大きさと SHA-256 を確かめて置く。</summary>
     /// <param name="release">新しい版</param>
     /// <param name="file">落とすファイル</param>
+    /// <param name="folder">置くフォルダ（NewDownloadFolder で作ったもの）</param>
     /// <param name="progress">進み（0〜1）</param>
     /// <param name="cancel">やめるとき</param>
     /// <returns>置いたファイルのパス</returns>
     /// <exception cref="InvalidDataException">確かめる SHA-256 がない、または合わない</exception>
-    internal static async Task<string> DownloadAsync(Release release,ReleaseFile file,IProgress<double>? progress,CancellationToken cancel) {
+    internal static async Task<string> DownloadAsync(Release release,ReleaseFile file,string folder,IProgress<double>? progress,CancellationToken cancel) {
         using var http=Client(TimeSpan.FromMinutes(30));
         string? expected=file.Sha256;
         if(expected is null && release.File(Sums) is {} sums)expected=HashIn(file.Name,await http.GetStringAsync(sums.Url,cancel));
         if(expected is null)throw new InvalidDataException(L.T($"{file.Name} を確かめる SHA-256 がリリースにありません。ダウンロードのページから入れてください。",$"The release gives no SHA-256 to check {file.Name} with. Get it from the download page."));
-        Directory.CreateDirectory(DownloadFolder);
         using var response=await http.GetAsync(file.Url,HttpCompletionOption.ResponseHeadersRead,cancel);
         response.EnsureSuccessStatusCode();
         await using var stream=await response.Content.ReadAsStreamAsync(cancel);
         // The name is the release's own, kept to its last part.
-        return await SaveVerified(stream,file.Size,expected,Path.Combine(DownloadFolder,Path.GetFileName(file.Name)),progress,cancel);
+        return await SaveVerified(stream,file.Size,expected,Path.Combine(folder,Path.GetFileName(file.Name)),progress,cancel);
     }
     /// <summary>流れてくる中身をファイルに書き、大きさと SHA-256 が合ったときだけ残す。</summary>
     /// <param name="source">中身</param>
@@ -210,7 +214,15 @@ internal static class UpdateCheck
     /// <param name="cancel">やめるとき</param>
     internal static async Task StartInstallerAsync(Release release,IProgress<double>? progress,CancellationToken cancel) {
         var file=release.File(WindowsSetup)??throw new InvalidOperationException(L.T("このリリースにはインストーラーがありません。","This release has no installer."));
-        string path=await DownloadAsync(release,file,progress,cancel);
+        // The installers of earlier updates (this user's temp folder on Windows) go first;
+        // this one stays, as it runs after the emulator has closed.
+        // 前の更新のインストーラー（Windows は利用者ごとの一時フォルダ）は消す。今回のものは、閉じたあとに動くので残す。
+        if(OperatingSystem.IsWindows())
+            foreach(var old in Directory.EnumerateDirectories(Path.GetTempPath(),"PockeComE500-update-*"))
+                try{Directory.Delete(old,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        string folder=NewDownloadFolder(),path;
+        try {path=await DownloadAsync(release,file,folder,progress,cancel);}
+        catch {try{Directory.Delete(folder,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}throw;}
         MarkFromInternet(path,file.Url);
         Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
     }
@@ -223,20 +235,24 @@ internal static class UpdateCheck
     /// <exception cref="InvalidOperationException">install.sh が失敗した</exception>
     internal static async Task<string> RunInstallScriptAsync(Release release,string programFolder,IProgress<double>? progress,CancellationToken cancel) {
         var file=release.File(LinuxArchive)??throw new InvalidOperationException(L.T("このリリースには Linux 用のファイルがありません。","This release has no Linux file."));
-        string archive=await DownloadAsync(release,file,progress,cancel);
-        // The script of the same release, as the one-line install fetches it (that one from main).
-        string script=Path.Combine(DownloadFolder,"install.sh");
-        using(var http=Client(TimeSpan.FromSeconds(60)))await System.IO.File.WriteAllTextAsync(script,await http.GetStringAsync($"https://raw.githubusercontent.com/{Repository}/{release.Tag}/install.sh",cancel),cancel);
-        var start=new ProcessStartInfo("/bin/sh"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false};
-        foreach(var a in (string[])[script,"--emulator",archive])start.ArgumentList.Add(a);
-        start.Environment["POCKECOM_HOME"]=Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(programFolder));
-        start.Environment["E500_LANG"]=L.En?"en":"ja";
-        using var process=Process.Start(start)??throw new InvalidOperationException("/bin/sh");
-        var output=new StringBuilder();
-        var reads=new[]{process.StandardOutput,process.StandardError}.Select(async r=>{string? line;while((line=await r.ReadLineAsync())!=null)lock(output)output.AppendLine(line);}).ToArray();
-        await process.WaitForExitAsync();await Task.WhenAll(reads);
-        if(process.ExitCode!=0)throw new InvalidOperationException(L.T("更新できませんでした（install.sh が失敗しました）。\n","The update failed (install.sh failed).\n")+output.ToString().Trim());
-        try{System.IO.File.Delete(archive);System.IO.File.Delete(script);}catch(IOException){}
-        return output.ToString().Trim();
+        string folder=NewDownloadFolder();
+        try {
+            string archive=await DownloadAsync(release,file,folder,progress,cancel);
+            // The script of the same release, as the one-line install fetches it (that one from main).
+            string script=Path.Combine(folder,"install.sh");
+            using(var http=Client(TimeSpan.FromSeconds(60)))await System.IO.File.WriteAllTextAsync(script,await http.GetStringAsync($"https://raw.githubusercontent.com/{Repository}/{release.Tag}/install.sh",cancel),cancel);
+            var start=new ProcessStartInfo("/bin/sh"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false};
+            foreach(var a in (string[])[script,"--emulator",archive])start.ArgumentList.Add(a);
+            start.Environment["POCKECOM_HOME"]=Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(programFolder));
+            start.Environment["E500_LANG"]=L.En?"en":"ja";
+            using var process=Process.Start(start)??throw new InvalidOperationException("/bin/sh");
+            var output=new StringBuilder();
+            var reads=new[]{process.StandardOutput,process.StandardError}.Select(async r=>{string? line;while((line=await r.ReadLineAsync())!=null)lock(output)output.AppendLine(line);}).ToArray();
+            await process.WaitForExitAsync();await Task.WhenAll(reads);
+            if(process.ExitCode!=0)throw new InvalidOperationException(L.T("更新できませんでした（install.sh が失敗しました）。\n","The update failed (install.sh failed).\n")+output.ToString().Trim());
+            return output.ToString().Trim();
+        } finally {
+            try{Directory.Delete(folder,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        }
     }
 }

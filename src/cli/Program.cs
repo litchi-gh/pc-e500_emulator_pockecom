@@ -83,6 +83,7 @@ internal static class Program
     }
     // A command a line, on one machine from the first to the last.
     static int Script(Ops ops,string file,bool json) {
+        if(file=="-")Ops.StandardInputTaken=true;
         using var reader=file=="-"?new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false)):new StreamReader(file,new UTF8Encoding(false));
         int n=0;
         while(reader.ReadLine() is string line) {

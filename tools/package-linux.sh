@@ -18,6 +18,8 @@ for f in PC-E500 pokecom-e500 libe500core.so libSkiaSharp.so libHarfBuzzSharp.so
 cp src/avalonia/pc-e500.png LICENSE docs/THIRD_PARTY_NOTICES.md third_party/dotnet/DOTNET-*.txt third_party/avalonia/*.txt "$OUT/"
 sed "s/@VERSION@/$VERSION/" packaging/linux/README.txt > "$OUT/README.txt"
 cp -r app/manual/*.html app/manual/images app/manual/images-en "$OUT/manual/"
+# The note the picture run leaves (a failed one holds this PC's paths) is not shipped, as in package.ps1.
+find "$OUT/manual" -name manual-shots.txt -exec rm -f {} +
 mkdir "$OUT/rom" "$OUT/ram" "$OUT/drive-x"
 find "$OUT" -type d -exec chmod 755 {} +
 find "$OUT" -type f -exec chmod 644 {} +
