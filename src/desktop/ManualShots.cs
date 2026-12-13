@@ -106,6 +106,12 @@ internal static class ManualShots
             // The CE-126P's paper: a line, the program listed, a number.
             form.TestText("LPRINT \"PC-E500 + CE-126P\"");form.TestText("LLIST");form.TestText("LPRINT 1/3");Settle();
             var printer=(PrinterDialog)form.TestWindow("printer");printer.Render();Shot(printer,"printer");printer.Close();
+            // The 15-pin serial port: a PC plugged in, and what PRINT #1 sent to it.
+            // 15 ピンのシリアル：PC をつなぎ、PRINT #1 で送ったもの。
+            form.TestSio(true);
+            form.TestText("OPEN \"COM:\":PRINT #1,\"HELLO, PC\":PRINT #1,\"SERIAL 1200 BPS\":CLOSE");form.TestRunCycles(768000);Settle();
+            var serial=(SioDialog)form.TestWindow("sio");serial.TestRefresh();Shot(serial,"serial");serial.Close();
+            form.TestSio(false);form.TestSioReceived.Clear();
 
             var debugger=form.TestDebugger();
             Application.DoEvents();debugger.Render();

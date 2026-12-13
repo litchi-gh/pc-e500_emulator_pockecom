@@ -173,6 +173,7 @@ internal sealed class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L.T("新しいバージョンを確認...","Check for a new version..."),Icons.Download,()=>_=CheckForUpdate(true)));
         menu.Items.Add(Item(L.T("機械語エリア...","Machine-code area..."),Icons.Code,()=>Try(ShowMachineCode)));
+        menu.Items.Add(Item(L.T("15ピン通信（シリアル）...","15-pin serial..."),Icons.Serial,()=>Try(ShowSio)));
         menu.Items.Add(Item(L.T("データフォルダを開く","Open the data folder"),Icons.Folder,()=>Try(()=>Ui.Launch(root))));
         menu.Items.Add(Sub(L.T("速度","Speed"),Icons.Speed,Speeds.Select((s,i)=>Item(s,null,()=>SetSpeed(i),speedIndex==i))));
         menu.Items.Add(Sub(L.T("ウィンドウの表示","Window"),Icons.View,((WindowView[])[WindowView.Normal,WindowView.Body,WindowView.Screen]).Select(v=>Item(v switch{WindowView.Normal=>L.T("通常","Normal"),WindowView.Body=>L.T("本体だけ","Case only"),_=>L.T("画面だけ","Screen only")},null,()=>SetView(v),view==v))));
@@ -265,6 +266,13 @@ internal sealed class MainWindow : Window
     void ShowDisk()=>ShowWindow("disk",()=>new DiskWindow(()=>core,()=>settings.DiskFolder));
     void ShowText()=>ShowWindow("text",()=>new TextWindow(()=>core?.ScreenText()??"",input.Paste));
     void ShowDebugger()=>ShowWindow("debug",()=>new DebugWindow(()=>core));
+    // The 15-pin serial port's PC end (SioWindow): plugged in by the user, not kept in the settings.
+    // What the machine sends is kept here until cleared.
+    // 15 ピンのシリアルの PC の側（SioWindow）。設定には残さない。本体が送ったものはここにためる。
+    bool sioWanted;
+    readonly List<byte> sioReceived=new();
+    void SetSio(bool on){if(core is null)return;core.SioConnected=on;sioWanted=on;statusKey=default;ShowStatus();}
+    void ShowSio()=>ShowWindow("sio",()=>new SioWindow(()=>core,()=>core?.SioConnected??false,SetSio,()=>sioReceived));
     void ShowPrinter()=>ShowWindow("printer",()=>new PrinterWindow(paper,()=>core?.Font??[],settings.PrinterConnected,printOut,
         to=>{printOut.Select(to);settings=settings with{PrintTo=to};SaveSettings();},
         on=>{settings=settings with{PrinterConnected=on};if(core is not null)core.PrinterConnected=on;Draw();SaveSettings();}));
@@ -365,6 +373,8 @@ internal sealed class MainWindow : Window
         } catch {next.Dispose();throw;}
         core?.Dispose();core=next;surface.Core=core;audio.Flush();
         core.PrinterConnected=settings.PrinterConnected;core.Paper=paper;
+        // The PC stays plugged into the new machine. PC はつないだまま。
+        if(sioWanted)core.SioConnected=true;
         if(settings.InternalKB!=core.InternalKB){settings=settings with{InternalKB=core.InternalKB};SaveSettings();}
         if(windows.TryGetValue("settings",out var open) && open is SettingsWindow s)s.SetRom(core.StandardRamKB,settings.InternalKB);
         paused=fault=false;ShowPause();statusKey=default;
@@ -395,6 +405,7 @@ internal sealed class MainWindow : Window
             double rate=Rates[speedIndex];if(rate==1)rate=audio.Pace();
             input.Run((int)(elapsed*KeyInput<HoldBy>.CpuHz*rate));
             loader.Finish();
+            if(sioWanted)sioReceived.AddRange(core.SioReceive());
             audio.Submit(soundBuffer,Native.e500_audio(core.Handle,soundBuffer,soundBuffer.Length));
             bool off=(Native.e500_status(core.Handle)&1)!=0;
             // A round that finds the last write still going is owed, and tried again on the next tick.
@@ -413,14 +424,14 @@ internal sealed class MainWindow : Window
         if(core is not null){core.Refresh();settling=surface.UpdateLcd();}
         ShowStatus();
     }
-    readonly record struct StatusKey(Core? Core,int Status,int Speed,int MachineCode,bool Paused,int Disk,bool Printer,string? Audio,bool Muted,Exception? Saving,string? Notice,int InternalKB,string? Card,string? Pad);
+    readonly record struct StatusKey(Core? Core,int Status,int Speed,int MachineCode,bool Paused,int Disk,bool Printer,string? Audio,bool Muted,Exception? Saving,string? Notice,int InternalKB,string? Card,string? Pad,bool Sio);
     StatusKey statusKey;
     static string Bytes(int n)=>n%1024==0?$"{n/1024}KB":$"{n}B";
     void ShowStatus() {
         if(notice is not null && clock.Elapsed.TotalSeconds>=noticeUntil)notice=null;
         var ml=core is null?null:MachineCodeArea.Read(core);
         string? pad=!padConfig.Enabled?null:padDevice is not null?L.T("コントローラー 接続中","Pad connected"):L.T("コントローラー 未接続","Pad not connected");
-        var key=new StatusKey(core,core is null?0:Native.e500_status(core.Handle),speedIndex,ml?.Start??-1,paused,core is null?0:Native.e500_disk_status(core.Handle),core?.PrinterConnected==true,audio.Error,settings.Muted,writer.Failure,notice,core?.InternalKB??0,core?.CardPath,pad);
+        var key=new StatusKey(core,core is null?0:Native.e500_status(core.Handle),speedIndex,ml?.Start??-1,paused,core is null?0:Native.e500_disk_status(core.Handle),core?.PrinterConnected==true,audio.Error,settings.Muted,writer.Failure,notice,core?.InternalKB??0,core?.CardPath,pad,sioWanted);
         if(key==statusKey)return;
         statusKey=key;
         bool off=(key.Status&1)!=0;
@@ -434,13 +445,15 @@ internal sealed class MainWindow : Window
         int d=key.Disk;
         string disk=(d&1)==0?L.T("未接続","off"):(d&8)!=0?L.T("エラー","error"):(d&4)!=0?L.T("通信中","busy"):(d&2)!=0?L.T("読取専用","read-only"):L.T("接続","on");
         string on=L.T("接続","on"),none=L.T("未接続","off");
-        status.ShortOrder=pad is null?[3,4,6,5,2,1,0]:[3,4,6,7,5,2,1,0];
+        status.ShortOrder=pad is null?[3,4,5,7,6,2,1,0]:[3,4,5,7,8,6,2,1,0];
         var fields=new List<StatusStrip.Part> {
             new(Icons.Chip,$"ROM Ver.{core.RomVersion} ({family})",Tip:$"{core.RomKB}KB ({family})\n{core.RomPath}",Short:$"Ver.{core.RomVersion}"),
             new(Icons.Memory,$"RAM {core.InternalKB}KB{card}",Click:ShowSettings,Tip:L.T($"内蔵RAM {core.InternalKB}KB / ",$"Internal RAM {core.InternalKB}KB / ")+(core.HasCard?L.T($"RAMカード {core.CardKB}KB ({core.CardName})",$"RAM card {core.CardKB}KB ({core.CardName})"):L.T("RAMカードなし","no RAM card"))+L.T("\n押すと「設定」を開きます","\nClick to open Settings"),Short:$"{core.InternalKB}KB{card}"),
             new(Icons.Code,ml is not {Size:>0} m?L.T("機械語 なし","ML none"):L.T($"機械語 {Bytes(m.Size)}",$"ML {Bytes(m.Size)}"),Click:()=>Try(ShowMachineCode),Tip:L.T("押すと大きさを変えられます","Click to change its size"),Short:ml is not {Size:>0} s0?L.T("なし","none"):Bytes(s0.Size)),
             new(Icons.Drive,$"CE-140F {disk}",Click:ShowDisk,Tip:L.T("押すと「CE-140F」を開きます","Click to open the CE-140F window"),Warn:(d&1)!=0 && (d&8)!=0,Short:disk),
             new(Icons.Print,$"CE-126P {(core.PrinterConnected?on:none)}",Click:ShowPrinter,Tip:L.T("押すと「CE-126P」を開きます","Click to open the CE-126P window"),Short:core.PrinterConnected?on:none),
+            new(Icons.Serial,L.T("シリアル ","Serial ")+(key.Sio?on:none),Click:()=>Try(ShowSio),
+                Tip:(key.Sio?L.T("15 ピンに PC をつないでいます","A PC is on the 15 pins"):L.T("15 ピンには何もつないでいません","Nothing is on the 15 pins"))+L.T("\n押すと「15ピン通信」を開きます","\nClick to open the 15-pin serial window"),Short:key.Sio?on:none),
             new(settings.Muted || audio.Error is not null?Icons.Mute:Icons.Volume,audio.Error??(settings.Muted?L.T("消音","Muted"):L.T("音声ON","Sound on")),Click:()=>{settings=settings with{Muted=!settings.Muted};audio.Muted=settings.Muted;SaveSettings();},
                 Tip:settings.Muted?L.T("押すと音を出します","Click to unmute"):L.T("押すと消音します","Click to mute"),Warn:audio.Error is not null,Short:audio.Error is null && !settings.Muted?"ON":null)};
         if(pad is not null)fields.Add(new(Icons.Game,pad,Click:ShowPad,Tip:(padDevice is not null?padDevice.Name+L.T($"\nプリセット: {padConfig.Current.Name}",$"\nPreset: {padConfig.Current.Name}"):L.T("コントローラーが見つかりません","No controller found"))+L.T("\n押すと「コントローラー」を開きます","\nClick to open the Controller window"),Short:padDevice is not null?L.T("接続中","on"):none));
@@ -657,11 +670,12 @@ internal sealed class MainWindow : Window
                 case "load":Console.WriteLine(await loader.Load(rest,false));break;
                 case "run":Console.WriteLine(await loader.Load(rest,true));break;
                 case "reserve":Console.WriteLine(loader.Reserve(int.Parse(rest,NumberStyles.HexNumber)));break;
+                case "sio":SetSio(rest=="on");break;
                 case "reset":AllReset();break;
                 case "pause":TogglePause();break;
                 case "save":core?.Save(rest);break;
                 case "restore":core?.Load(rest);break;
-                case "open":switch(rest){case "settings":ShowSettings();break;case "display":ShowDisplay();break;case "disk":ShowDisk();break;case "printer":ShowPrinter();break;case "text":ShowText();break;case "pad":ShowPad();break;case "debug":ShowDebugger();break;case "code":ShowMachineCode();break;
+                case "open":switch(rest){case "settings":ShowSettings();break;case "display":ShowDisplay();break;case "disk":ShowDisk();break;case "printer":ShowPrinter();break;case "text":ShowText();break;case "pad":ShowPad();break;case "debug":ShowDebugger();break;case "code":ShowMachineCode();break;case "sio":ShowSio();break;
                     case "update":windows["update"]=new UpdateWindow(new Release(new Version(9,9),"v9.9","Test",UpdateCheck.Releases,"- A\n- B"));windows["update"].Show(this);break;}break;
                 case "shot": {
                     // "shot file [window]": the main window, or one opened, as drawn.

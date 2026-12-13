@@ -27,6 +27,12 @@ internal static class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_can_load(IntPtr m);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_printer_status(IntPtr m);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_printer_read(IntPtr m,[Out]byte[] output,int length);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void e500_serial_connect(IntPtr m,int on,int cts,int cd,int loopback);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_serial_inject(IntPtr m,byte[] data,int length,int status);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_serial_read(IntPtr m,[Out]byte[] output,int length);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_serial_status(IntPtr m);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_serial_pending(IntPtr m);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void e500_serial_clear(IntPtr m);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_printer_columns();
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void e500_destroy(IntPtr m);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int e500_run(IntPtr m, int cycles);
@@ -378,6 +384,30 @@ internal sealed class Core : IDisposable
         get=>(Native.e500_printer_status(Handle)&1)!=0;
         set=>Native.e500_printer_connect(Handle,value?1:0);
     }
+    // The PC end of the 15-pin serial port (COM:, the CPU's UART; src/native/serial.h): plugged in, it
+    // holds CS and CD up, takes what the machine sends, and sends bytes while the machine's RR is up.
+    // 15 ピンのシリアル（COM:、CPU の UART）の PC の側：つなぐと CS と CD を上げ、本体の送るものを受け、本体の RR が上がっている間に送る。
+    /// <summary>15 ピンのシリアルに PC をつないでいるか。</summary>
+    internal bool SioConnected {
+        get=>(Native.e500_serial_status(Handle)&1)!=0;
+        set{if(SioConnected!=value)Native.e500_serial_connect(Handle,value?1:0,1,1,0);}
+    }
+    /// <summary>シリアルで本体へ送るバイトを待ち行列に入れる（入れた数。つないでいなければ 0）。</summary>
+    internal int SioSend(byte[] data)=>data.Length==0?0:Native.e500_serial_inject(Handle,data,data.Length,0);
+    /// <summary>本体がシリアルで送ったバイトを取り出す。</summary>
+    internal byte[] SioReceive() {
+        var all=new List<byte>();var buffer=new byte[4096];int n;
+        while((n=Native.e500_serial_read(Handle,buffer,buffer.Length))>0)all.AddRange(buffer.AsSpan(0,n));
+        return all.ToArray();
+    }
+    /// <summary>まだ本体へ送っていないバイトの数。</summary>
+    internal int SioPending=>Native.e500_serial_pending(Handle);
+    /// <summary>本体がバイトを送っている、または本体へ送っている途中か。</summary>
+    internal bool SioBusy=>(Native.e500_serial_status(Handle)&6)!=0;
+    /// <summary>本体の出している線：ビット 4 RS、5 RR、6 ER（OPEN 中は ER が上がる）。</summary>
+    internal int SioLines=>Native.e500_serial_status(Handle)&0x70;
+    /// <summary>まだ本体へ送っていないバイトを捨てる。</summary>
+    internal void SioClear()=>Native.e500_serial_clear(Handle);
     // The native rule, the same one Save and Load meet: no save with the CE-140F
     // mid-transfer or a file open, or after a CPU fault; no load over a CE-140F
     // transfer or open file. The CE-126P goes into the snapshot, mid-line or not.

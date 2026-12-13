@@ -295,6 +295,30 @@ internal sealed class Ops : IDisposable
             return new(text.Length>0?text:L.T("（印字はありません）","(nothing printed)"),false);
         }),
         new("paper_cut","Cuts the CE-126P's paper: what was printed is gone.",[],_=>{Machine.Paper.Clear();return new(L.T("紙を切りました。","Cut."),false);}),
+        // ---- the 15-pin serial port (COM:) ----
+        new("sio_send","Plugs a PC into the 15-pin serial port (COM:) and gives it bytes to send: the machine takes them with LOAD \"COM:\" or INPUT #1 after OPEN \"COM:\". Text has its newlines made the machine's end of line (BFD3Bh) and its end-of-file code (BFD3Ch) added, and codes from 80h wrapped in SO/SI with 7 bits and shift, unless raw. The bytes go while the machine's RR is up, at its speed setting.",[
+            F("file",Kind.Text,"A file to send",place:1),F("text",Kind.Text,"Text to send instead of a file"),F("raw",Kind.Flag,"Send the bytes as they are (no end of line or end-of-file changes)"),
+            Seconds("Emulated seconds to run afterwards (0)")],v=>{
+                string? text=v.Text("text"),file=v.Text("file");
+                if((text is null)==(file is null))throw new ArgumentException(L.T("file か text のどちらか1つを指定してください。","Give either file or text."));
+                var s=Machine;s.ConnectSio();
+                byte[] data=v.Flag("raw")==true?(text is not null?Encoding.Latin1.GetBytes(text):ReadFile(file!))
+                    :SioText.ForMachine(s.Core,text ?? Encoding.UTF8.GetString(ReadFile(file!)));
+                int n=s.Core.SioSend(data);
+                s.Run(v.Number("seconds",0,36000));
+                return new(L.T($"シリアルに {n} バイトを入れました（まだ送っていないもの {s.Core.SioPending} バイト。本体の設定: {SioText.Settings(s.Core)}）。",
+                    $"Queued {n} bytes on the serial port ({s.Core.SioPending} not yet sent; the machine's setting: {SioText.Settings(s.Core)})."),false);
+            }),
+        new("sio_received","Shows what the machine sent on the 15-pin serial port since last asked (SAVE \"COM:\", PRINT #1 after OPEN \"COM:\"), and forgets it. Plugs a PC in first if none is.",[
+            F("to",Kind.Text,"Save the bytes to this file as they are"),F("hex",Kind.Flag,"Show the bytes in hex instead of as text")],v=>{
+                var s=Machine;s.ConnectSio();
+                byte[] got=[..s.SioOut];s.SioOut.Clear();
+                if(v.Text("to") is string to){Save(to,got);return new(L.T($"{got.Length} バイトを保存しました: {to}",$"Saved {got.Length} bytes to {to}"),false);}
+                if(got.Length==0)return new(L.T("（受け取ったものはありません）","(nothing received)"),false);
+                if(v.Flag("hex")==true)return new(Hex(got,0,"X4"),false);
+                var (shown,unknown)=SioText.FromMachine(got,SioText.EndOfFileCode(s.Core),SioText.XonXoff(s.Core));
+                return new(shown.TrimEnd('\n')+(unknown>0?L.T($"\n（表せない {unknown} バイトを「?」にしました。hex で見られます）",$"\n({unknown} bytes with no character became '?'; hex shows them)"):""),false);
+            }),
         // ---- the CE-140F ----
         new("drive_files","Lists the files on the CE-140F (X:).",[],_=>{
             var files=new DirectoryInfo(Machine.DriveFolder).GetFiles().OrderBy(f=>f.Name,StringComparer.OrdinalIgnoreCase).Select(f=>$"{f.Length,9}  {f.Name}").ToList();

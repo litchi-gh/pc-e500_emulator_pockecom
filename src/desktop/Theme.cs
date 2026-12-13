@@ -84,7 +84,7 @@ internal static class Theme
     {
         internal const char OpenFolder='\uE838',Import='\uE8B5',Pause='\uE769',Play='\uE768',Save='\uE74E',Load='\uE8DA',
             Settings='\uE713',Display='\uE7F4',Drive='\uEDA2',Print='\uE749',Text='\uE8D2',Reset='\uE72C',Bug='\uEBE8',
-            Help='\uE897',Speed='\uEC4A',Chip='\uE950',Memory='\uE964',Volume='\uE767',Mute='\uE74F',Info='\uE946',Code='\uE943',Warning='\uE7BA',Download='\uE896',Check='\uE73E',Folder='\uE8B7',Window='\uE737',Minimize='\uE921',Close='\uE8BB',ChevronRight='\uE76C',Game='\uE7FC',ChevronDown='\uE70D';
+            Help='\uE897',Speed='\uEC4A',Chip='\uE950',Memory='\uE964',Volume='\uE767',Mute='\uE74F',Info='\uE946',Code='\uE943',Warning='\uE7BA',Download='\uE896',Check='\uE73E',Folder='\uE8B7',Window='\uE737',Minimize='\uE921',Close='\uE8BB',ChevronRight='\uE76C',Game='\uE7FC',ChevronDown='\uE70D',Serial='\uE703';
     }
     // A menu item's picture: the glyph drawn into a bitmap of the menu's image size.
     /// <summary>アイコンの文字を描いた絵（メニューの項目用）。</summary>
