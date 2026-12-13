@@ -222,7 +222,7 @@ internal sealed class MainForm : Form
             }
         };
         FormClosed+=(_,_)=>{
-            foreach(var window in windows.Values.ToArray())window.Close();pacer?.Dispose();timer.Dispose();audio?.Dispose();printOut.Dispose();core?.Dispose();
+            foreach(var window in windows.Values.ToArray())window.Close();CloseCom();pacer?.Dispose();timer.Dispose();audio?.Dispose();printOut.Dispose();core?.Dispose();
             if(restartAfterClose)StartAgain();
         };
         // A USB printer found on another port keeps its new path in the settings.
@@ -349,6 +349,7 @@ internal sealed class MainForm : Form
         menu.Items.Insert(0,updateItem);
         menu.Items.Add(L.T("新しいバージョンを確認...","Check for a new version..."),MenuIcon(Theme.Icons.Download),(_,_)=>_=CheckForUpdate(true));
         menu.Items.Add(L.T("機械語エリア...","Machine-code area..."),MenuIcon(Theme.Icons.Code),(_,_)=>TryAction(ShowMachineCode));
+        menu.Items.Add(L.T("15ピン通信（シリアル）...","15-pin serial..."),MenuIcon(Theme.Icons.Serial),(_,_)=>TryAction(ShowSio));
         menu.Items.Add(L.T("データフォルダを開く","Open the data folder"),MenuIcon(Theme.Icons.Folder),(_,_)=>TryAction(()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppFolders.Prepare(root)){UseShellExecute=true})));
         var speedMenu=new ToolStripMenuItem(L.T("速度","Speed"),MenuIcon(Theme.Icons.Speed));
         for(int i=0;i<Speeds.Length;i++){int index=i;speedMenu.DropDownItems.Add(Speeds[i],null,(_,_)=>SetSpeed(index));}
@@ -737,7 +738,33 @@ internal sealed class MainForm : Form
         if(core is null)return;
         input.Run(cycles);
         loader.Finish();
+        if(sioWanted) {
+            var got=core.SioReceive();sioReceived.AddRange(got);
+            // A COM port in place of the PC (SioComBridge): what the machine sent goes out, what came in goes to it.
+            // PC の代わりの COM ポート（SioComBridge）：本体が送ったものを出し、入ってきたものを本体へ渡す。
+            if(com is not null){com.Send(got);var came=com.Take();if(came.Length>0)core.SioSend(came);}
+        }
     }
+    // The 15-pin serial port's PC end (SioDialog): plugged in by the user, not kept in the settings
+    // (as in the PC-G850 emulator). What the machine sends is kept here until cleared.
+    // 15 ピンのシリアルの PC の側（SioDialog）。設定には残さない（PC-G850 エミュレータと同じ）。本体が送ったものはここにためる。
+    bool sioWanted;
+    readonly List<byte> sioReceived=new();
+    void SetSio(bool on){if(core is null)return;core.SioConnected=on;sioWanted=on;if(!on)CloseCom();statusKey=default;UpdateStatus();}
+    void ShowSio()=>ShowWindow("sio",()=>new SioDialog(()=>core,()=>core?.SioConnected??false,SetSio,()=>sioReceived,()=>com,OpenCom,CloseCom));
+    // The COM port that stands for the PC on the 15 pins (a real machine on the far end, say); it takes the
+    // machine's OPEN "COM:" form when opened.
+    // 15 ピンの PC の代わりにつなぐ COM ポート（先に実機など）。開いたときの本体の OPEN "COM:" の形に合わせる。
+    SioComBridge? com;
+    SioComBridge OpenCom(string name,int? speed) {
+        if(core is null)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
+        CloseCom();
+        if(!sioWanted)SetSio(true);
+        com=new SioComBridge(name,core,speed);
+        statusKey=default;UpdateStatus();
+        return com;
+    }
+    void CloseCom(){var c=com;com=null;c?.Dispose();statusKey=default;}
     /// <summary>LCD を読み直して絵を更新し、ステータスバーに状態を表示する。</summary>
     void UpdateDisplay() {
         if(core is null)return;
@@ -747,14 +774,14 @@ internal sealed class MainForm : Form
     // What the status line shows, compared each frame; the text, ten strings
     // and an interpolation, is built only when something in it has changed.
     /// <summary>ステータスバーに出す内容（変わったときだけ文字を作り直すため）。</summary>
-    readonly record struct StatusKey(Core Core,int Status,int Speed,int MachineCode,bool Paused,int Disk,bool Printer,string? Audio,bool Muted,Exception? Saving,string? Notice,int InternalKB,string? Card,string? Pad);
+    readonly record struct StatusKey(Core Core,int Status,int Speed,int MachineCode,bool Paused,int Disk,bool Printer,string? Audio,bool Muted,Exception? Saving,string? Notice,int InternalKB,string? Card,string? Pad,bool Sio);
     StatusKey statusKey;
     /// <summary>ステータスバーを、表示する内容が変わったときだけ書き直す（メッセージがあれば5秒間はそれを出す）。</summary>
     void UpdateStatus() {
         if(core is null)return;
         if(notice is not null && clock.Elapsed.TotalSeconds>=noticeUntil)notice=null;
         var ml=MachineCodeArea.Read(core);
-        var key=new StatusKey(core,Native.e500_status(core.Handle),speedIndex,ml?.Start??-1,paused,Native.e500_disk_status(core.Handle),core.PrinterConnected,audio?.Error,settings.Muted,writer.Failure,notice,core.InternalKB,core.CardPath,PadStatus());
+        var key=new StatusKey(core,Native.e500_status(core.Handle),speedIndex,ml?.Start??-1,paused,Native.e500_disk_status(core.Handle),core.PrinterConnected,audio?.Error,settings.Muted,writer.Failure,notice,core.InternalKB,core.CardPath,PadStatus(),sioWanted);
         if(key==statusKey)return;
         statusKey=key;
         int s=key.Status;bool off=(s&1)!=0;
@@ -772,7 +799,10 @@ internal sealed class MainForm : Form
         var pad=key.Pad is null?null:new StatusBar.Part(Theme.Icons.Game,key.Pad,Click:()=>TryAction(ShowPad),
             Tip:(padDevice is not null?padDevice.Name+L.T($"\nプリセット: {padConfig.Current.Name}",$"\nPreset: {padConfig.Current.Name}"):L.T("コントローラーが見つかりません","No controller found"))+L.T("\n押すと「コントローラー」を開きます","\nClick to open the Controller window"),
             Short:padDevice is not null?L.T("接続中","on"):L.T("未接続","off"));
-        status.ShortOrder=pad is null?[3,4,6,5,2,1,0]:[3,4,6,7,5,2,1,0];
+        var sio=new StatusBar.Part(Theme.Icons.Serial,key.Sio?(com is not null?L.T($"シリアル {com.Name}",$"Serial {com.Name}"):L.T("シリアル 接続","Serial on")):L.T("シリアル 未接続","Serial off"),Click:()=>TryAction(ShowSio),
+            Tip:(key.Sio?L.T("15 ピンに PC をつないでいます","A PC is on the 15 pins"):L.T("15 ピンには何もつないでいません","Nothing is on the 15 pins"))+L.T("\n押すと「15ピン通信」を開きます","\nClick to open the 15-pin serial window"),
+            Short:key.Sio?L.T("接続","on"):L.T("未接続","off"));
+        status.ShortOrder=pad is null?[3,4,5,7,6,2,1,0]:[3,4,5,7,8,6,2,1,0];
         status.SetParts(state,message,[
             new(Theme.Icons.Chip,$"ROM Ver.{core.RomVersion} ({(core.IsE500S?"E500S":core.IsE650Family?"E650":"E500")})",Tip:$"{core.RomKB}KB ({(core.IsE500S?"E500S":core.IsE650Family?"E650/U6000":"E500")})\n{core.RomPath}",Short:$"Ver.{core.RomVersion}"),
             new(Theme.Icons.Memory,$"RAM {core.InternalKB}KB{card}",Click:()=>TryAction(ConfigureHardware),
@@ -781,6 +811,7 @@ internal sealed class MainForm : Form
                 Tip:(ml is {Size:>0} a?L.T($"機械語エリア {a.Start:X5}〜BFBFF（{a.Size:X}h バイト）\n",$"Machine-code area {a.Start:X5}-BFBFF ({a.Size:X}h bytes)\n"):"")+L.T("押すと大きさを変えられます","Click to change its size"),Short:ml is not {Size:>0} s0?L.T("なし","none"):Bytes(s0.Size)),
             new(Theme.Icons.Drive,$"CE-140F {disk}",Click:()=>TryAction(ShowDisk),Tip:L.T("押すと「CE-140F」を開きます","Click to open the CE-140F window"),Warn:(d&1)!=0 && (d&8)!=0,Short:disk),
             new(Theme.Icons.Print,$"CE-126P {(core.PrinterConnected?L.T("接続","on"):L.T("未接続","off"))}",Click:()=>TryAction(ShowPrinter),Tip:L.T("押すと「CE-126P」を開きます","Click to open the CE-126P window"),Short:core.PrinterConnected?L.T("接続","on"):L.T("未接続","off")),
+            sio,
             new(settings.Muted||audio?.Error is not null?Theme.Icons.Mute:Theme.Icons.Volume,audio?.Error ?? (settings.Muted?L.T("消音","Muted"):L.T("音声ON","Sound on")),
                 Click:audio is null?null:ToggleMute,Tip:settings.Muted?L.T("押すと音を出します","Click to unmute"):L.T("押すと消音します","Click to mute"),Warn:audio?.Error is not null,Short:audio?.Error is null && !settings.Muted?"ON":null),
             ..(pad is null?(StatusBar.Part[])[]:[pad]),
@@ -836,6 +867,8 @@ internal sealed class MainForm : Form
         catch {next.Dispose();throw;}
         core?.Dispose();core=next;surface.Core=core;audio?.Flush();
         core.PrinterConnected=settings.PrinterConnected;core.Paper=paper;
+        // The PC stays plugged into the new machine. PC はつないだまま。
+        if(sioWanted)core.SioConnected=true;
         if(settings.InternalKB!=core.InternalKB) {
             settings=settings with{InternalKB=core.InternalKB};
             SaveSettings();
@@ -1172,7 +1205,7 @@ internal sealed class MainForm : Form
     internal void TestPhysicalKey(string id)=>surface.TriggerForTest(id);
     internal void TestAllReset()=>AllReset();
     internal Form TestWindow(string key) {
-        (key switch{"debug"=>(Action)ShowDebugger,"display"=>ShowDisplay,"hardware"=>ConfigureHardware,"disk"=>ShowDisk,"printer"=>ShowPrinter,"text"=>ShowTextTransfer,_=>throw new ArgumentException(key)})();
+        (key switch{"debug"=>(Action)ShowDebugger,"display"=>ShowDisplay,"hardware"=>ConfigureHardware,"disk"=>ShowDisk,"printer"=>ShowPrinter,"text"=>ShowTextTransfer,"sio"=>ShowSio,_=>throw new ArgumentException(key)})();
         return windows[key];
     }
     internal DebugDialog TestDebugger()=>(DebugDialog)TestWindow("debug");
@@ -1196,6 +1229,8 @@ internal sealed class MainForm : Form
         string result=PasteText(text);TestSettle();return result;
     }
     internal void TestRunCycles(int cycles)=>RunCycles(cycles);
+    internal void TestSio(bool on)=>SetSio(on);
+    internal List<byte> TestSioReceived=>sioReceived;
     internal PocketSurface TestSurface=>surface;
     internal PrinterPaper TestPaper=>paper;
     internal PrintOutput TestPrintOut=>printOut;

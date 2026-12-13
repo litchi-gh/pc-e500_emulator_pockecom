@@ -325,6 +325,13 @@ int main() {
             uart->serial.tick(frame,true,u.imem);
             BYTE out=0;check(uart->serial.receive(&out,1)==1 && out=='A' && (u.imem[0xf8]&0x18)==0x18,"UART framed transmit completes");
             BYTE incoming='B';check(uart->serial.inject(&incoming,1)==1,"UART host input accepted");
+            uart->serial.tick(frame*3,true,u.imem);
+            check(!(u.imem[0xf8]&0x20) && uart->serial.pending()==1 && !(uart->serial.status(u.imem)&4),"UART host waits while the machine's RR is down");
+            u.imem[0xf1]|=0x60; // ER and RR up, as OPEN "COM:" leaves them.
+            check((uart->serial.status(u.imem)&0x61)==0x61,"UART status reports plugged in, ER and RR");
+            uart->serial.tick(0,true,u.imem);
+            check((uart->serial.status(u.imem)&4),"UART host starts a character once RR is up");
+            u.imem[0xf1]&=uint8_t(~0x20);
             uart->serial.tick(frame-1,true,u.imem);
             check(!(u.imem[0xf8]&0x20),"UART does not deliver an incomplete frame");
             uart->serial.tick(1,true,u.imem);
@@ -332,6 +339,7 @@ int main() {
             check(u.Get_i8(0xf9,0)=='B',"UART RXD read returns received byte");
             uart->serial.tick(1,true,u.imem);
             check(!(u.imem[0xf8]&0x20),"UART RXD read clears RXR after the instruction");
+            u.imem[0xf1]|=0x20;
             u.Set_i8(0xf7,0x6e,0);incoming=0xff;
             uart->serial.inject(&incoming,1,1);
             uart->serial.tick(uart->serial.frameCycles(0x6e),true,u.imem);

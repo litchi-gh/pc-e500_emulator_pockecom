@@ -85,15 +85,22 @@ internal sealed class Session : IDisposable
         Native.e500_memory(Core.Handle,0,memory,memory.Length,0);
         var old=Core;bool sameRom=next.Rom==Setup.Rom;
         Core=Make(next);Setup=next;old.Dispose();
+        if(sioConnected)Core.SioConnected=true;
         if(sameRom && Core.InternalKB*1024==memory.Length)Native.e500_memory(Core.Handle,0,memory,memory.Length,1);
         Boot();return true;
     }
 
-    /// <summary>CPU を動かし、音を取り出す（録音中ならためる）。</summary>
+    /// <summary>CPU を動かし、音を取り出す（録音中ならためる）。シリアルをつないでいれば、本体が送ったバイトもためる。</summary>
     void Step(int cycles) {
         Core.Run(cycles);
         int n;while((n=Native.e500_audio(Core.Handle,sound,sound.Length))>0)Recording?.AddRange(sound.AsSpan(0,n));
+        if(sioConnected)SioOut.AddRange(Core.SioReceive());
     }
+    bool sioConnected;
+    /// <summary>本体が 15 ピンのシリアルで送ったバイト（sio_received が取り出すまで）。</summary>
+    internal List<byte> SioOut {get;}=new();
+    /// <summary>15 ピンのシリアルに PC をつなぐ（つないだあとは、本体が送ったバイトを SioOut にためる）。</summary>
+    internal void ConnectSio(){if(!sioConnected){Core.SioConnected=true;sioConnected=true;}}
     /// <summary>本体を seconds 秒（エミュレータの時間）動かす。</summary>
     internal void Run(double seconds) {
         for(long left=(long)(seconds*CpuHz);left>0;left-=Slice) {

@@ -363,6 +363,10 @@ API int e500_serial_inject(Machine *m,const BYTE *data,int length,int status) {
 API int e500_serial_read(Machine *m,BYTE *out,int length) {
     return m?m->serial.receive(out,length):0;
 }
+// Bit 0 plugged in, 1 sending, 2 receiving, 4-6 the machine's RS, RR, ER (serial.h).
+API int e500_serial_status(Machine *m) {return m?m->serial.status(m->cpu.imem):0;}
+API int e500_serial_pending(Machine *m) {return m?m->serial.pending():0;}
+API void e500_serial_clear(Machine *m) {if(m)m->serial.clearInput();}
 // Physical cassette host endpoint: durations are CPU cycles and levels0/1.
 // No tape bytes, headers or checksums are decoded on the emulator side.
 static void tapeInput(Machine *m) {

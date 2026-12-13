@@ -321,6 +321,31 @@ class Scripts(Folder):
         self.script('configure --disk none\ndrive-files\n', code=1)
         self.script('configure --disk none\nload --program "10 A=1"\nprogram\n')
 
+    def test_serial(self):
+        """The 15-pin serial port: PRINT #1 reaches the PC, a program from the PC goes in with LOAD "COM:"."""
+        out = self.script('sio-received\n'
+                          'exec "OPEN ""COM:"":PRINT #1,""HI"";CHR$(182);CHR$(92):CLOSE"\n'
+                          'sio-received\n'
+                          'exec "OPEN ""COM:"":PRINT #1,""HI"":CLOSE"\n'
+                          'sio-received --hex\n')
+        self.assertIn('(nothing received)', out)
+        self.assertIn('HIｶ¥', out)
+        self.assertIn('0000: 48 49 0D 1A', out)
+        # 120 lines, far more than the machine's 10-character buffer: it takes them as RR allows.
+        lines = [f'{10 * i} A$="LINE {i:03d} ABCDEFGHIJKLMNOPQRSTUVWXYZ":B={i}' for i in range(1, 121)]
+        (self.dir / 'p.bas').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        self.script(f'exec "OPEN ""COM:9600,N,8,1,A,C,&H1A,N,N"":CLOSE"\nsio-send "{self.path("p.bas")}"\n'
+                    f'exec "LOAD ""COM:""" --seconds 60\nprogram --to "{self.path("back.bas")}"\n')
+        self.assertEqual((self.dir / 'back.bas').read_text(encoding='utf-8').split(), ' '.join(lines).split())
+        # Seven bits with shift: codes from 80h go in SO and SI, both ways.
+        # Unplugged, PRINT #1 waits for CS as on the real machine (BREAK would end it).
+        self.script('exec "OPEN ""COM:"":PRINT #1,""A"":CLOSE" --seconds 2\n', code=3)
+        out = self.script('sio-received\nexec "OPEN ""COM:1200,N,7,1,A,C,&H1A,N,S"":PRINT #1,""A"";CHR$(200):CLOSE"\nsio-received --hex\n'
+                          'sio-send --text "ｱｲ"\nexec "OPEN ""COM:"" AS #1:INPUT #1,A$:CLOSE:PRINT ASC(A$);LEN(A$)"\n')
+        self.assertIn('0000: 41 0E 48 0F 0D 1A', out)
+        self.assertIn('177  2', out)
+        self.script('sio-send\n', code=1)
+
     def test_drive_errors(self):
         # The ROM makes BASIC errors of the drive's statuses; FFh passed for success, and LOAD never ended.
         drive = self.dir / 'X'

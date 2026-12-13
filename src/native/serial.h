@@ -19,6 +19,13 @@ struct SerialPort {
         reset();connected=on;cts=on&&cs;cd=on&&carrier;loopback=loop;
     }
     bool quiescent() const {return !holding&&!shifting&&!rxRead&&input.empty();}
+    /// Bit 0 plugged in, 1 the machine is sending a character, 2 a character is coming in,
+    /// 4-6 the machine's RS, RR and ER (F1h bits 4-6, the pins 4, 11 and 14).
+    int status(const uint8_t *imem) const {
+        return (connected?1:0)|((holding||shifting)?2:0)|(rxCycles?4:0)|(imem[0xf1]&0x70);
+    }
+    int pending() const {return int(input.size());}
+    void clearInput() {input.clear();rxCycles=0;}
     uint32_t frameCycles(uint8_t control) const {
         unsigned code=(control>>4)&7;
         if(!code)return 0;
@@ -66,7 +73,14 @@ struct SerialPort {
             txCycles=duration;imem[0xf8]=(imem[0xf8]|8)&uint8_t(~0x10);imem[0xfc]|=0x10;
         }
         if(!connected||input.empty()){rxCycles=0;return;}
-        if(!rxCycles)rxCycles=duration;
+        // The PC end keeps hardware flow control: it starts a character only while the machine's
+        // RR (pin 11, KO13 = F1h bit 5) is up, and finishes one it has started. The ROM raises RR
+        // at OPEN and drops it when its 10-character buffer is 6 full (pc-e500_tools analysis §7.5).
+        // PC の側はハードウェアのフロー制御を守る：本体の RR（11 番、KO13 = F1h ビット 5）が上がっている間だけ次の文字を始め、始めた文字は送り切る。
+        if(!rxCycles) {
+            if(!(imem[0xf1]&0x20))return;
+            rxCycles=duration;
+        }
         if(cycles<rxCycles){rxCycles-=cycles;return;}
         Frame f=input.front();input.pop_front();rxCycles=0;
         // A completed second frame records overrun while retaining the unread byte.

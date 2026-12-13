@@ -302,6 +302,32 @@ internal static class SmokeTest
                 said=form.TestLoadFile(runSource,true);core.Run(768000*4);
                 if(!said.Contains(",R",StringComparison.Ordinal) || !core.ScreenText().Contains("4071",StringComparison.Ordinal))
                     throw new Exception("Load and run did not run the program: "+said+" / "+core.ScreenText().Replace(Environment.NewLine," / "));
+                // The 15-pin serial port (COM:): what PRINT #1 sends reaches the PC with the end of line and
+                // the end-of-file code, the window shows it, and a program sent from the PC goes in with LOAD "COM:".
+                // 15 ピンのシリアル：PRINT #1 が行末と EOF 付きで PC に届き、窓に出る。PC から送ったプログラムを LOAD "COM:" で読める。
+                {
+                    form.TestSio(true);
+                    if(!core.SioConnected)throw new Exception("Serial: the PC did not plug in");
+                    Type("OPEN \"COM:\":PRINT #1,\"HELLO SERIAL\";CHR$(182);CHR$(92):CLOSE");form.TestRunCycles(768000);
+                    string sent=System.Text.Encoding.Latin1.GetString(form.TestSioReceived.ToArray());
+                    if(!sent.Contains("HELLO SERIAL\xb6\x5c\r\x1a",StringComparison.Ordinal))throw new Exception("Serial: PRINT #1 did not reach the PC: "+sent.Replace("\r","\\r"));
+                    using(var sio=(SioDialog)form.TestWindow("sio")) {
+                        sio.TestRefresh();
+                        if(!sio.TestReceived.Contains("HELLO SERIALｶ¥",StringComparison.Ordinal))throw new Exception("Serial: the window does not show what came: "+sio.TestReceived);
+                        sio.Close();
+                    }
+                    if(core.SioSend(SioText.ForMachine(core,"10 PRINT 2468*2\n20 END\n"))==0)throw new Exception("Serial: nothing queued for the machine");
+                    Type("LOAD \"COM:\"");form.TestRunCycles(768000*2);
+                    if(core.SioPending!=0)throw new Exception($"Serial: LOAD \"COM:\" left {core.SioPending} bytes untaken");
+                    Type("RUN");core.Run(768000);
+                    if(!core.ScreenText().Contains("4936",StringComparison.Ordinal))throw new Exception("Serial: the program sent with LOAD \"COM:\" did not run: "+core.ScreenText().Replace(Environment.NewLine," / "));
+                    if(form.TestMenu.Items.OfType<ToolStripMenuItem>().All(i=>i.Text!=L.T("15ピン通信（シリアル）...","15-pin serial...")))throw new Exception("Serial: the menu lacks the 15-pin serial window");
+                    form.TestSio(false);form.TestSioReceived.Clear();
+                    if(core.SioConnected)throw new Exception("Serial: the PC did not unplug");
+                    // Back to the program the steps below expect (4071).
+                    // 下のテストが前提にするプログラム（4071）に戻す。
+                    form.TestLoadFile(runSource,true);core.Run(768000*4);
+                }
                 // A program the machine saved goes straight into RAM: with the CE-140F
                 // taken away and the machine at its menu, nothing typed, it is the
                 // program RUN finds. The one in memory before (8642) is replaced.

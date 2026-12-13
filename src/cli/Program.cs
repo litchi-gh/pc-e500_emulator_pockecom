@@ -207,6 +207,8 @@ internal static class Program
         ["record"]=("音を WAV に録音","record the sound to a WAV"),
         ["printed"]=("CE-126P の紙を表示（--to・--png で保存）","show the printer paper"),
         ["paper_cut"]=("CE-126P の紙を切る","cut the paper"),
+        ["sio_send"]=("15 ピンのシリアルで本体へ送る（LOAD \"COM:\"、INPUT #）","send to the machine on the 15-pin serial port"),
+        ["sio_received"]=("15 ピンのシリアルで本体が送ったもの（SAVE \"COM:\"、PRINT #）","what the machine sent on the 15-pin serial port"),
         ["drive_files"]=("CE-140F（X:）のファイル一覧","files on the drive X:"),
         ["drive_put"]=("X: へファイルを置く","copy a file to X:"),
         ["drive_get"]=("X: からファイルを取り出す","copy a file from X:"),
