@@ -14,7 +14,9 @@ for project in src/avalonia/*.csproj src/cli/*.csproj; do
 done
 OUT=$WORK/$NAME
 mkdir -p "$OUT/manual" dist
-for f in PC-E500 pokecom-e500 libe500core.so libSkiaSharp.so libHarfBuzzSharp.so; do cp "$WORK/out/$f" "$OUT/"; done
+# libSystem.IO.Ports.Native.so opens the COM port the 15-pin serial window bridges to.
+# libSystem.IO.Ports.Native.so は、15ピン通信の窓がつなぐ COM ポートを開くのに使う。
+for f in PC-E500 pokecom-e500 libe500core.so libSkiaSharp.so libHarfBuzzSharp.so libSystem.IO.Ports.Native.so; do cp "$WORK/out/$f" "$OUT/"; done
 cp src/avalonia/pc-e500.png LICENSE docs/THIRD_PARTY_NOTICES.md third_party/dotnet/DOTNET-*.txt third_party/avalonia/*.txt "$OUT/"
 sed "s/@VERSION@/$VERSION/" packaging/linux/README.txt > "$OUT/README.txt"
 cp -r app/manual/*.html app/manual/images app/manual/images-en "$OUT/manual/"

@@ -21,7 +21,7 @@ internal static class AppFolders
     internal static bool Installed=>IsInstalled(AppContext.BaseDirectory);
     /// <summary>フォルダに目印のファイルがあるか。</summary>
     internal static bool IsInstalled(string programFolder)=>File.Exists(Path.Combine(programFolder,Marker));
-    // A development build runs from src/desktop/bin, so it walks up to the
+    // A development build runs from src/avalonia/bin, so it walks up to the
     // folder that holds rom/ - or the app/ folder that does.
     /// <summary>プログラムのフォルダ（manual がある）。インストール版は exe のフォルダ、それ以外は rom フォルダを持つフォルダか app フォルダ。</summary>
     internal static string Program() {
@@ -33,7 +33,7 @@ internal static class AppFolders
         // （zip 版が上へ探すと、関係のない上のフォルダの rom をデータの場所にしてしまった）。
         if(Installed || Directory.Exists(Path.Combine(here,"rom")) || Directory.Exists(Path.Combine(here,"manual")))return here;
         char s=Path.DirectorySeparatorChar;
-        if(!((string[])["desktop","avalonia"]).Any(p=>here.Contains($"{s}src{s}{p}{s}bin{s}",StringComparison.OrdinalIgnoreCase)))return here;
+        if(!here.Contains($"{s}src{s}avalonia{s}bin{s}",StringComparison.OrdinalIgnoreCase))return here;
         for(var d=new DirectoryInfo(here);d is not null;d=d.Parent) {
             if(Directory.Exists(Path.Combine(d.FullName,"rom")))return d.FullName;
             if(Directory.Exists(Path.Combine(d.FullName,"app","rom")))return Path.Combine(d.FullName,"app");

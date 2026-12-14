@@ -1,4 +1,4 @@
-The program for Linux (src/avalonia) is built with these libraries, each under
+The program for Windows and Linux (src/avalonia) is built with these libraries, each under
 the MIT license below:
 
   Avalonia 12.2.0              Copyright 2013-2026 (c) The AvaloniaUI Project

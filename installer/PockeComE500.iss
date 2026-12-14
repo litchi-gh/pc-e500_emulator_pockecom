@@ -41,7 +41,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\LICENSE
-SetupIconFile=..\src\desktop\app.ico
+SetupIconFile=..\src\avalonia\app.ico
 UninstallDisplayIcon={app}\PC-E500.exe
 UninstallDisplayName={#AppName}
 OutputDir=..\dist
@@ -72,6 +72,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; package.ps1 が集めたフォルダ（zip と同じ中身）をそのまま入れる。
 Source: "{#AppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "PockeComE500.installed"; DestDir: "{app}"; Flags: ignoreversion
+[InstallDelete]
+; The WinForms program's own licence (up to 0.3.0); the Avalonia one does not ship that runtime.
+; 0.3.0 までの WinForms 版のライセンス（Avalonia 版はそのランタイムを含まない）。
+Type: files; Name: "{app}\WINDOWSDESKTOP-LICENSE.txt"
 
 [Icons]
 Name: "{autoprograms}\PC-E500 Emulator"; Filename: "{app}\PC-E500.exe"

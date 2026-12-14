@@ -27,6 +27,13 @@ internal sealed class HexPane : Control
     internal event Action? Moved;
     internal int Address=>address;
     internal int Caret=>cursor;
+    /// <summary>テスト用：打った上の桁（待っていなければ -1）、スクロールバーの位置とその最大、1行の高さ。</summary>
+    internal int Pending=>pending;
+    internal int TestScrollValue=>(int)scroll.Value;
+    internal int TestScrollMax=>(int)scroll.Maximum;
+    internal double LineHeight=>lineHeight;
+    /// <summary>テスト用：表示の row 行目の文字（描いているもの）。</summary>
+    internal string TestRowText(int row)=>Row(row).Text;
     internal int Columns {get=>columns;set{if(value==columns)return;columns=value;Goto(cursor>=0?cursor:address);InvalidateMeasure();InvalidateVisual();}}
     int LineChars=>HexStart+columns/Group*GroupChars-4;
     static int ByteColumn(int i)=>HexStart+i/Group*GroupChars+i%Group*3;
@@ -122,31 +129,38 @@ internal sealed class HexPane : Control
     public override void Render(DrawingContext g) {
         g.FillRectangle(Paint.Solid(Ui.Input),new Rect(Bounds.Size));shownAddress=address;
         if(shown is null || data.Length==0){g.DrawText(Form(L.T("ROMが読み込まれていません。","No ROM is loaded."),Colors.Gray),new Point(4,2));return;}
-        Color rom=Ui.Dark?Color.FromRgb(130,170,255):Color.FromRgb(0,0,140),empty=Ui.Dark?Color.FromRgb(110,110,110):Color.FromRgb(160,160,160);
         double X(int column)=>4+column*charWidth;
         for(int row=0;row*columns<data.Length;row++) {
-            double y=2+row*lineHeight;int first=row*columns;
-            // The whole line in one text, coloured by runs: a call per byte would be some 1300 a page.
-            var line=new StringBuilder($"{address+first:X5}  ");var runs=new List<(int At,int Length,Color Color)>{(0,HexStart,Ui.SubText)};
-            for(int c=0;c<columns && first+c<data.Length;c++) {
-                int a=address+first+c,i=first+c;
-                if(c>0 && c%Group==0){runs.Add((line.Length,4,Ui.SubText));line.Append("  - ");}
-                if(a==cursor) {
-                    double hx=X(ByteColumn(c));
-                    g.FillRectangle(Paint.Solid(Ui.Dark?(IsFocused?Color.FromRgb(38,79,120):Color.FromRgb(60,60,60)):(IsFocused?Color.FromRgb(200,222,255):Color.FromRgb(225,225,225))),new Rect(hx,y,charWidth*2,lineHeight));
-                    if(IsFocused){double ux=hx+nibble*charWidth;g.DrawLine(Paint.Pen(Ui.Dark?Color.FromRgb(120,180,255):Color.FromRgb(0,90,200),2),new Point(ux,y+lineHeight-1),new Point(ux+charWidth,y+lineHeight-1));}
-                }
-                runs.Add((line.Length,2,kinds[i] switch{MemoryKind.Ram=>Ui.Text,MemoryKind.Rom=>rom,_=>empty}));
-                line.Append(a==cursor && pending>=0?$"{pending:X}{data[i]&15:X}":data[i].ToString("X2"));
-                if(c%Group==Group-1) {
-                    int sum=0;for(int k=0;k<Group;k++)sum+=data[i-k];
-                    runs.Add((line.Length,3,Ui.SubText));line.Append(" : ");runs.Add((line.Length,2,Ui.NoteText));line.Append((sum&0xff).ToString("X2"));
-                } else line.Append(' ');
+            double y=2+row*lineHeight;int c=cursor-address-row*columns;
+            if(c>=0 && c<columns && row*columns+c<data.Length) {
+                double hx=X(ByteColumn(c));
+                g.FillRectangle(Paint.Solid(Ui.Dark?(IsFocused?Color.FromRgb(38,79,120):Color.FromRgb(60,60,60)):(IsFocused?Color.FromRgb(200,222,255):Color.FromRgb(225,225,225))),new Rect(hx,y,charWidth*2,lineHeight));
+                if(IsFocused){double ux=hx+nibble*charWidth;g.DrawLine(Paint.Pen(Ui.Dark?Color.FromRgb(120,180,255):Color.FromRgb(0,90,200),2),new Point(ux,y+lineHeight-1),new Point(ux+charWidth,y+lineHeight-1));}
             }
-            var text=Form(line.ToString(),Ui.Text);
+            var (line,runs)=Row(row);
+            var text=Form(line,Ui.Text);
             foreach(var (at,length,color) in runs)text.SetForegroundBrush(Paint.Solid(color),at,Math.Min(length,line.Length-at));
             g.DrawText(text,new Point(4,y));
         }
+    }
+    // The whole line in one text, coloured by runs: a call per byte would be some 1300 a page.
+    // 1行を1つの文字にして、色は区間ごとに付ける（1バイトずつ描くと1ページで1300回ほどになる）。
+    /// <summary>表示の row 行目の文字と、その色の区間（番地、8バイトずつの16進とチェックサム）。</summary>
+    (string Text,List<(int At,int Length,Color Color)> Runs) Row(int row) {
+        Color rom=Ui.Dark?Color.FromRgb(130,170,255):Color.FromRgb(0,0,140),empty=Ui.Dark?Color.FromRgb(110,110,110):Color.FromRgb(160,160,160);
+        int first=row*columns;
+        var line=new StringBuilder($"{address+first:X5}  ");var runs=new List<(int At,int Length,Color Color)>{(0,HexStart,Ui.SubText)};
+        for(int c=0;c<columns && first+c<data.Length;c++) {
+            int a=address+first+c,i=first+c;
+            if(c>0 && c%Group==0){runs.Add((line.Length,4,Ui.SubText));line.Append("  - ");}
+            runs.Add((line.Length,2,kinds[i] switch{MemoryKind.Ram=>Ui.Text,MemoryKind.Rom=>rom,_=>empty}));
+            line.Append(a==cursor && pending>=0?$"{pending:X}{data[i]&15:X}":data[i].ToString("X2"));
+            if(c%Group==Group-1) {
+                int sum=0;for(int k=0;k<Group;k++)sum+=data[i-k];
+                runs.Add((line.Length,3,Ui.SubText));line.Append(" : ");runs.Add((line.Length,2,Ui.NoteText));line.Append((sum&0xff).ToString("X2"));
+            } else line.Append(' ');
+        }
+        return (line.ToString(),runs);
     }
 }
 
@@ -200,6 +214,16 @@ internal sealed class DebugWindow : AppWindow
     readonly SelectableTextBlock cpu=new(){FontFamily=Ui.Mono,FontSize=12.5};
     readonly TextBlock region=new(){FontSize=12},note=new(){FontSize=12,TextWrapping=TextWrapping.Wrap};
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
+    readonly ComboBox rowWidth=new(){ItemsSource=(string[])[L.T("16 バイト/行","16 bytes/row"),L.T("8 バイト/行","8 bytes/row")],SelectedIndex=0,Margin=new Thickness(8,0,0,4)};
+    readonly ScrollViewer cpuScroll=new();
+    /// <summary>メモリの表示。</summary>
+    internal HexPane Memory=>memory;
+    /// <summary>テスト用：1行のバイト数を選ぶ（0 は 16、1 は 8）。</summary>
+    internal void TestRowWidth(int index)=>rowWidth.SelectedIndex=index;
+    /// <summary>テスト用：メモリの欄でキーを押す（modifiers は Ctrl など）。</summary>
+    internal void TestType(Key key,KeyModifiers modifiers=KeyModifiers.None)=>memory.RaiseEvent(new KeyEventArgs{RoutedEvent=InputElement.KeyDownEvent,Key=key,KeyModifiers=modifiers});
+    /// <summary>テスト用：CPU の欄のスクロールの位置（上からの距離）。</summary>
+    internal double TestCpuTop=>cpuScroll.Offset.Y;
     internal DebugWindow(Func<Core?> read) : base(L.T("デバッグ / CPUレジスタ・メモリ","Debug / CPU registers and memory"),1120,800) {
         this.read=read;MinWidth=640;MinHeight=480;
         var scroll=new ScrollBar{Orientation=Orientation.Vertical,AllowAutoHide=false};
@@ -207,16 +231,16 @@ internal sealed class DebugWindow : AppWindow
         note.Foreground=Paint.Solid(Ui.NoteText);
         Button Jump(string text,Func<Core,int> target)=>Small(text,()=>{if(read() is {} core){memory.Jump(target(core));Render();}});
         static Button Small(string text,Action click){var b=Ui.Button(text,click);b.MinWidth=0;b.Padding=new Thickness(8,5);b.Margin=new Thickness(0,0,4,4);return b;}
-        var width=new ComboBox{ItemsSource=(string[])[L.T("16 バイト/行","16 bytes/row"),L.T("8 バイト/行","8 bytes/row")],SelectedIndex=0,Margin=new Thickness(8,0,0,4)};
-        width.SelectionChanged+=(_,_)=>{memory.Columns=width.SelectedIndex==0?16:8;Render();};
+        rowWidth.SelectionChanged+=(_,_)=>{memory.Columns=rowWidth.SelectedIndex==0?16:8;Render();};
         var bar=new WrapPanel();var label=Ui.Label(L.T("アドレス","Address"));label.Margin=new Thickness(0,0,8,4);addressBox.Margin=new Thickness(0,0,8,4);live.Margin=new Thickness(8,0,8,4);
         bar.Children.AddRange([label,addressBox,Jump("PC",c=>(int)c.Register(9)),Jump("S",c=>(int)c.Register(8)),Jump("X",c=>(int)c.Register(4)),Jump("Y",c=>(int)c.Register(5)),Jump("U",c=>(int)c.Register(7)),
             Jump(L.T("内蔵RAM","Internal RAM"),c=>0xc0000-c.InternalKB*1024),Jump(L.T("カード","Card"),_=>0x40000),Jump("ROM",_=>0xc0000),Small(L.T("更新","Refresh"),Render),live,
-            Small(L.T("BIN書込み","Load BIN"),()=>_=Transfer(false)),Small(L.T("BIN書出し","Save BIN"),()=>_=Transfer(true)),width]);
+            Small(L.T("BIN書込み","Load BIN"),()=>_=Transfer(false)),Small(L.T("BIN書出し","Save BIN"),()=>_=Transfer(true)),rowWidth]);
         var maps=Ui.CardOf(L.T("メモリマップ（押すとその区画へ）","Memory map (click to go there)"),Ui.Stack(internalMap,cardMap));maps.Margin=new Thickness(0,4,0,8);
         foreach(var map in new[]{internalMap,cardMap})map.RegionClicked+=r=>{memory.Jump(r.Start);Render();};
         var caption=Ui.Heading(L.T("内部 RAM のポインタ・I/O と 256 バイト","Internal RAM pointers, I/O and its 256 bytes"));
-        var left=Ui.CardOf("CPU",new ScrollViewer{Content=new Border{Padding=new Thickness(0,0,16,0),Child=Ui.Stack(registers,caption,cpu)}});left.Width=458;left.Margin=new Thickness(0,0,8,0);
+        cpuScroll.Content=new Border{Padding=new Thickness(0,0,16,0),Child=Ui.Stack(registers,caption,cpu)};
+        var left=Ui.CardOf("CPU",cpuScroll);left.Width=458;left.Margin=new Thickness(0,0,8,0);
         var hex=new DockPanel();DockPanel.SetDock(scroll,Dock.Right);hex.Children.AddRange([scroll,memory]);
         var body=new DockPanel();
         foreach(var (c,d) in new (Control,Dock)[]{(bar,Dock.Top),(maps,Dock.Top),(left,Dock.Left)}){DockPanel.SetDock(c,d);body.Children.Add(c);}
@@ -242,7 +266,8 @@ internal sealed class DebugWindow : AppWindow
         int at=memory.Address;
         region.Text=$"{at:X5}-{at+memory.VisibleRows()*memory.Columns-1:X5}   {MemoryMap.Name(core,at)}"+(memory.Caret>=0?L.T($"   カーソル {memory.Caret:X5} ({MemoryMap.Name(core,memory.Caret)})",$"   Caret {memory.Caret:X5} ({MemoryMap.Name(core,memory.Caret)})"):"");
     }
-    void Render() {
+    /// <summary>レジスタ・内部メモリ・メモリマップ・メモリの表示を読み直す。</summary>
+    internal void Render() {
         var core=read();
         if(core is null){cpu.Text=L.T("ROMが読み込まれていません。","No ROM is loaded.");memory.Reload();region.Text="";return;}
         byte[] imem=core.InternalMemory();var text=new StringBuilder();
@@ -270,24 +295,16 @@ internal sealed class BinWindow : AppWindow
 {
     /// <summary>成功したときの先頭アドレス。</summary>
     internal int? Done {get;private set;}
+    readonly Func<Core?> read;
+    readonly bool saving;
+    readonly TextBox file=new(){Width=330},address=new(){Width=100,FontFamily=Ui.Mono},length=new(){Width=100,FontFamily=Ui.Mono,Text="100"};
+    readonly CheckBox header=new();
+    readonly TextBlock info;
+    byte[]? loaded;
     internal BinWindow(Func<Core?> read,bool saving,int suggested) : base(saving?L.T("BIN書出し (メモリ → ファイル)","Save BIN (memory → file)"):L.T("BIN書込み (ファイル → メモリ)","Load BIN (file → memory)"),600) {
-        var file=new TextBox{Width=330};var address=new TextBox{Width=100,FontFamily=Ui.Mono,Text=suggested.ToString("X5")};var length=new TextBox{Width=100,FontFamily=Ui.Mono,Text="100"};
-        var header=new CheckBox{Content=saving?L.T("SAVEMヘッダー(16バイト)を付けて書き出す","Write with a 16-byte SAVEM header"):L.T("SAVEMヘッダーを除き、ヘッダーの開始アドレスへ書き込む","Strip the SAVEM header and load at its start address"),IsChecked=saving,IsEnabled=saving};
-        var info=Ui.Note(saving?L.T("指定した範囲のメモリをそのままファイルへ書き出します。","Writes the selected memory range to a file as it is."):L.T("ファイルの内容を指定アドレスから書き込みます。内蔵RAM・RAMカードの範囲のみです。","Writes the file from the given address: internal RAM and the RAM card only."));
-        byte[]? loaded=null;
-        void Inspect() {
-            loaded=null;string path=file.Text??"";
-            if(!File.Exists(path)){info.Text=L.T("ファイルが見つかりません。","File not found.");return;}
-            if(new FileInfo(path).Length>0x100000+BinaryTransfer.HeaderLength){info.Text=L.T("1MBを超えるファイルは書き込めません。","Files larger than 1MB cannot be loaded.");return;}
-            loaded=File.ReadAllBytes(path);
-            if(BinaryTransfer.TryReadHeader(loaded,out int start,out int count)) {
-                header.IsEnabled=true;header.IsChecked=true;address.Text=start.ToString("X5");
-                info.Text=L.T($"{loaded.Length}バイト。SAVEMヘッダーを検出: 開始 {start:X5}、長さ {count:X}h ({count}バイト)。",$"{loaded.Length} bytes. SAVEM header found: start {start:X5}, length {count:X}h ({count} bytes).");
-            } else {
-                header.IsEnabled=false;header.IsChecked=false;
-                info.Text=L.T($"{loaded.Length}バイト ({loaded.Length:X}h)。ヘッダーなし: アドレス欄の位置から書き込みます。",$"{loaded.Length} bytes ({loaded.Length:X}h). No header: loads at the address given above.");
-            }
-        }
+        this.read=read;this.saving=saving;address.Text=suggested.ToString("X5");
+        header.Content=saving?L.T("SAVEMヘッダー(16バイト)を付けて書き出す","Write with a 16-byte SAVEM header"):L.T("SAVEMヘッダーを除き、ヘッダーの開始アドレスへ書き込む","Strip the SAVEM header and load at its start address");header.IsChecked=saving;header.IsEnabled=saving;
+        info=Ui.Note(saving?L.T("指定した範囲のメモリをそのままファイルへ書き出します。","Writes the selected memory range to a file as it is."):L.T("ファイルの内容を指定アドレスから書き込みます。内蔵RAM・RAMカードの範囲のみです。","Writes the file from the given address: internal RAM and the RAM card only."));
         file.TextChanged+=(_,_)=>loaded=null;
         if(!saving)header.IsCheckedChanged+=(_,_)=>address.IsEnabled=header.IsChecked!=true;
         var browse=Ui.Button(L.T("参照","Browse"),async ()=>{
@@ -299,28 +316,50 @@ internal sealed class BinWindow : AppWindow
         var rows=Ui.Stack(Ui.Row(Ui.Label(L.T("ファイル","File"),120),file,browse),Ui.Row(Ui.Label(L.T("アドレス (16進)","Address (hex)"),120),address));
         if(saving)rows.Children.Add(Ui.Row(Ui.Label(L.T("長さ (16進)","Length (hex)"),120),length));
         rows.Children.Add(header);rows.Children.Add(info);
-        var ok=Ui.Button(saving?L.T("書出し","Save"):L.T("書込み","Load"),async ()=>{
-            try {
-                var core=read()??throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
-                if(!DebugWindow.TryParse(address.Text??"",out int at))throw new FormatException(L.T("アドレスは16進で入力してください。","Enter the address in hex."));
-                if(saving) {
-                    if(!DebugWindow.TryParse(length.Text??"",out int count))throw new FormatException(L.T("長さは16進で入力してください。","Enter the length in hex."));
-                    if(string.IsNullOrWhiteSpace(file.Text))throw new InvalidOperationException(L.T("書き出すファイルを指定してください。","Choose the file to save to."));
-                    AtomicFile.Write(file.Text,BinaryTransfer.Save(core,at,count,header.IsChecked==true));Done=at;
-                } else {
-                    if(loaded is null) {
-                        // A path typed in is looked at only now: a SAVE M header found here changes
-                        // where it goes, so that is shown, not written. 手で入力したファイルで番地が変わったら、書かずに表示する。
-                        bool wasHeader=header.IsChecked==true;string? wasAt=address.Text;
-                        Inspect();
-                        if(loaded is null)throw new FileNotFoundException(L.T("読み込むファイルを指定してください。","Choose the file to load."));
-                        if((header.IsChecked==true)!=wasHeader || address.Text!=wasAt)return;
-                    }
-                    Done=BinaryTransfer.Load(core,loaded,at,header.IsChecked==true).Address;
-                }
-                Close();
-            } catch(Exception ex) {await Ask.Message(this,ex.Message,Title??"");}
-        },true);ok.IsDefault=true;
+        var ok=Ui.Button(saving?L.T("書出し","Save"):L.T("書込み","Load"),async ()=>{try{if(Run())Close();}catch(Exception ex){await Ask.Message(this,ex.Message,Title??"");}},true);ok.IsDefault=true;
         Fill(Ui.CardOf(null,rows),Ui.Footer(null,ok,Ui.Button(L.T("キャンセル","Cancel"),Close)));
     }
+    /// <summary>選んだファイルの大きさと、SAVE M のヘッダーがあればその番地を調べて表示する。</summary>
+    void Inspect() {
+        loaded=null;string path=file.Text??"";
+        if(!File.Exists(path)){info.Text=L.T("ファイルが見つかりません。","File not found.");return;}
+        if(new FileInfo(path).Length>0x100000+BinaryTransfer.HeaderLength){info.Text=L.T("1MBを超えるファイルは書き込めません。","Files larger than 1MB cannot be loaded.");return;}
+        loaded=File.ReadAllBytes(path);
+        if(BinaryTransfer.TryReadHeader(loaded,out int start,out int count)) {
+            header.IsEnabled=true;header.IsChecked=true;address.Text=start.ToString("X5");
+            info.Text=L.T($"{loaded.Length}バイト。SAVEMヘッダーを検出: 開始 {start:X5}、長さ {count:X}h ({count}バイト)。",$"{loaded.Length} bytes. SAVEM header found: start {start:X5}, length {count:X}h ({count} bytes).");
+        } else {
+            header.IsEnabled=false;header.IsChecked=false;
+            info.Text=L.T($"{loaded.Length}バイト ({loaded.Length:X}h)。ヘッダーなし: アドレス欄の位置から書き込みます。",$"{loaded.Length} bytes ({loaded.Length:X}h). No header: loads at the address given above.");
+        }
+    }
+    /// <summary>書込み・書出しを実行する。</summary>
+    /// <returns>終わったか（手で入れたファイルの番地が変わって、表示だけしたときは false）</returns>
+    bool Run() {
+        var core=read()??throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
+        if(!DebugWindow.TryParse(address.Text??"",out int at))throw new FormatException(L.T("アドレスは16進で入力してください。","Enter the address in hex."));
+        if(saving) {
+            if(!DebugWindow.TryParse(length.Text??"",out int count))throw new FormatException(L.T("長さは16進で入力してください。","Enter the length in hex."));
+            if(string.IsNullOrWhiteSpace(file.Text))throw new InvalidOperationException(L.T("書き出すファイルを指定してください。","Choose the file to save to."));
+            AtomicFile.Write(file.Text,BinaryTransfer.Save(core,at,count,header.IsChecked==true));Done=at;
+        } else {
+            if(loaded is null) {
+                // A path typed in is looked at only now: a SAVE M header found here changes
+                // where it goes, so that is shown, not written. 手で入力したファイルで番地が変わったら、書かずに表示する。
+                bool wasHeader=header.IsChecked==true;string? wasAt=address.Text;
+                Inspect();
+                if(loaded is null)throw new FileNotFoundException(L.T("読み込むファイルを指定してください。","Choose the file to load."));
+                if((header.IsChecked==true)!=wasHeader || address.Text!=wasAt)return false;
+            }
+            Done=BinaryTransfer.Load(core,loaded,at,header.IsChecked==true).Address;
+        }
+        return true;
+    }
+    /// <summary>テスト用：欄を埋める（読込ならファイルを調べる）。</summary>
+    internal void TestSet(string path,string at,bool useHeader,string? count=null) {
+        file.Text=path;if(!saving)Inspect();
+        address.Text=at;header.IsChecked=useHeader && (saving || header.IsEnabled);if(count is not null)length.Text=count;
+    }
+    /// <summary>テスト用：書込み・書出しを実行する。</summary>
+    internal bool TestRun()=>Run();
 }

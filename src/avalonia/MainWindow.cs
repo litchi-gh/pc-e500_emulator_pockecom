@@ -17,7 +17,7 @@ namespace PokeCom;
 /// Avalonia 版のメインウィンドウ。本体の絵、ツールバー、ステータスバーを持ち、画面の書き換えごとに
 /// エミュレーションを進める。データのフォルダと設定ファイルは Windows 版と同じ。
 /// </summary>
-internal sealed class MainWindow : Window
+internal sealed partial class MainWindow : Window
 {
     protected override Type StyleKeyOverride=>typeof(Window);
     Core? core;
@@ -28,14 +28,16 @@ internal sealed class MainWindow : Window
     readonly ProgramLoader loader;
     readonly ISound audio;
     readonly PrinterPaper paper=new();
-    readonly LinePrinter printOut=new();
+    readonly IPrintOut printOut=PrintOut.Open();
     readonly PersistentWriter writer=new();
     readonly short[] soundBuffer=new short[48000];
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(8)};
     readonly string root,programRoot;
-    /// <summary>試験用（--shot・--script）。設定と自動保存を書かない。</summary>
+    /// <summary>試験用（--shot・--script・--smoke-test・--manual-shots）。設定と自動保存を書かない。</summary>
     readonly bool testing;
+    /// <summary>試験が本体を動かす（--smoke-test・--manual-shots。タイマーでは動かさず、質問はその場で答える）。</summary>
+    readonly bool driven;
     HardwareSettings settings=new();
     bool paused,settling,lastOff,saveOwed,fault;
     double previous,lastSaved,frameAt;
@@ -67,14 +69,23 @@ internal sealed class MainWindow : Window
         programRoot=AppFolders.Program();root=AppFolders.Data(programRoot);
         string? Option(string name){int i=Array.IndexOf(args,name);return i>=0 && i+1<args.Length?args[i+1]:null;}
         string? shot=Option("--shot"),script=Option("--script");
-        testing=shot is not null || script is not null;
+        // --smoke-test ROM folder and --manual-shots ROM folder [ja|en] [Light|Dark]: run by SmokeTest.cs and ManualShots.cs once open.
+        // --smoke-test と --manual-shots は、開いたあとで SmokeTest.cs・ManualShots.cs が行う。
+        string? job=args.Length>2 && args[0] is "--smoke-test" or "--manual-shots"?args[0]:null;
+        driven=job is not null;
+        testing=shot is not null || script is not null || driven;
         input=new(()=>core,()=>paused,surface.SetPressed);
         loader=new(()=>core,input,()=>paused,()=>settings.DiskFolder,Notify,Draw,async (title,question,cancel)=>
-            cancel?await Ask.YesNoCancel(this,question,title):await Ask.YesNo(this,question,title)?ProgramLoader.Answer.Yes:ProgramLoader.Answer.No);
+            driven?TestAnswer(title,question,cancel):cancel?await Ask.YesNoCancel(this,question,title):await Ask.YesNo(this,question,title)?ProgramLoader.Answer.Yes:ProgramLoader.Answer.No);
         string? problem=null,kept=null;
         if(AppFolders.IsInstalled(programRoot))AppFolders.Prepare(root);else Directory.CreateDirectory(Path.Combine(root,"rom"));
         if(!testing){settings=HardwareSettings.LoadOrReset(Path.Combine(root,"state","settings.json"),out problem,out kept);padConfig=PadConfig.Load(PadConfigPath);}
+        // The smoke test reads the Japanese words, whatever the system's language; the manual's pictures are in the one asked for.
+        // スモークテストはシステムの言語によらず日本語の文字を読む。マニュアルの画像は指定の言語で撮る。
+        if(job=="--smoke-test")settings=settings with{Language="ja"};
+        else if(job=="--manual-shots")settings=settings with{Language=args.Length>3?args[3]:"ja"};
         L.Set(settings.Language.Length>0?settings.Language:L.Default);
+        padConfig.NameBuiltins();
         if(string.IsNullOrWhiteSpace(settings.DiskFolder))settings=settings with{DiskFolder=Path.Combine(root,"drive-x")};
         audio=ISound.Open();audio.Muted=settings.Muted;audio.Volume=settings.Volume/100f;
         surface.SetModel(settings.Appearance);surface.SetLcd(settings.LcdDotLines,settings.LcdContrast);surface.SetAfterimage(settings.LcdAfterimage);
@@ -94,8 +105,11 @@ internal sealed class MainWindow : Window
         frame.Children.AddRange([bar,status,surface]);
         Content=frame;
         // Built afresh each time, so its checks and its pause item say what is so now.
-        surface.ContextMenu=new ContextMenu();
-        surface.ContextMenu.Opening+=(_,_)=>FillMenu(surface.ContextMenu,commands);
+        // On the toolbar and the status bar too, as the Windows program had it.
+        // ツールバーとステータスバーでも開く（Windows 版と同じ）。
+        foreach(var on in (Control[])[surface,bar,status]) {
+            var menu=new ContextMenu();menu.Opening+=(_,_)=>FillMenu(menu,commands);on.ContextMenu=menu;
+        }
         surface.KeyClicked+=(name,modifiers)=>{
             if(core is null || paused)return;
             if(name=="RESET"){Try(ResetPin);return;}
@@ -108,18 +122,46 @@ internal sealed class MainWindow : Window
         DragDrop.SetAllowDrop(this,true);
         AddHandler(DragDrop.DragOverEvent,(_,e)=>e.DragEffects=e.DataTransfer.TryGetFiles() is not null?DragDropEffects.Copy:DragDropEffects.None);
         AddHandler(DragDrop.DropEvent,(_,e)=>{if(e.DataTransfer.TryGetFiles()?.FirstOrDefault()?.TryGetLocalPath() is string path){Activate();_=Load(path,settings.LoadRun);}});
-        KeyDown+=OnPcKeyDown;KeyUp+=(_,e)=>{downKeys.Remove(e.Key);input.Unhold(new(e.Key));};TextInput+=OnPcText;
+        KeyDown+=OnPcKeyDown;KeyUp+=OnPcKeyUp;TextInput+=OnPcText;
         Deactivated+=(_,_)=>{input.UnholdAll();downKeys.Clear();};
         Closing+=OnClosing;
+        // A frameless view moved by its case keeps its place, written once the moving has stopped.
+        // 枠のない表示を動かしたら、止まってから位置を書く。
+        moved.Tick+=(_,_)=>{moved.Stop();if(view!=WindowView.Normal){RememberView();SaveSettings();}};
+        PositionChanged+=(_,_)=>{if(view==WindowView.Normal || testing)return;moved.Stop();moved.Start();};
+        // Windows' messages the window has no event for: a device plugged in or out (a controller is looked
+        // for again), and the session ending (log off, shut down), when the machine is saved as at closing.
+        // Windows のメッセージ：機器の抜き差し（コントローラーを探し直す）と、ログオフ・シャットダウン（閉じるときと同じに保存する）。
+        if(OperatingSystem.IsWindows())Win32Properties.AddWndProcHookCallback(this,(IntPtr _,uint message,IntPtr wParam,IntPtr _,ref bool _)=>{
+            const uint WM_DEVICECHANGE=0x219,WM_QUERYENDSESSION=0x11,WM_ENDSESSION=0x16;
+            if(message==WM_DEVICECHANGE)padRescanAt=clock.Elapsed.TotalSeconds+0.5;
+            else if(message==WM_QUERYENDSESSION)SaveAtEnd();
+            else if(message==WM_ENDSESSION && wParam!=IntPtr.Zero){SaveAtEnd();closing=true;Close();}
+            return IntPtr.Zero;
+        });
         Closed+=(_,_)=>{
-            timer.Stop();foreach(var w in windows.Values.ToArray())w.Close();audio.Dispose();printOut.Dispose();core?.Dispose();
-            // The new one starts once this one has saved and let go of the machine's files.
-            if(startAfterClose is string program)try{var start=new ProcessStartInfo(program){UseShellExecute=false};start.Environment[AppFolders.Restarted]="1";Process.Start(start);}catch(Exception){}
+            // Each step on its own: one that fails does not skip the rest, nor the restart.
+            // 1つずつ行う（どれかが失敗しても、残りと再起動は飛ばさない）。
+            static void Quietly(Action step){try{step();}catch(Exception ex){Console.Error.WriteLine(ex);}}
+            string? romInUse=core?.RomPath;
+            timer.Stop();moved.Stop();
+            foreach(var w in windows.Values.ToArray())Quietly(w.Close);
+            Quietly(CloseCom);Quietly(audio.Dispose);Quietly(printOut.Dispose);Quietly(()=>core?.Dispose());
+            // The new one starts once this one has saved and let go of the machine's files, with the ROM in use:
+            // not the one given at the start (it may have been changed since), nor only the one in the settings
+            // (a ROM given at the start is not written there).
+            // 新しいものは、これが保存してファイルを手放してから、今使っている ROM で起動する（起動時に渡した ROM は
+            // その後替えたかもしれず、設定の ROM には起動時に渡したものが書かれていないため）。
+            if(startAfterClose is string program)try{var start=new ProcessStartInfo(program){UseShellExecute=false};if(romInUse is not null)start.ArgumentList.Add(romInUse);start.Environment[AppFolders.Restarted]="1";Process.Start(start);}catch(Exception){}
         };
         paper.LineAdded+=line=>printOut.Line(line,core?.Font??[]);
+        // A USB printer found on another port keeps its new path in the settings.
+        printOut.Moved+=to=>Dispatcher.UIThread.Post(()=>{settings=settings with{PrintTo=to};SaveSettings();});
         if(!testing && settings.PrintTo is not null)printOut.Select(settings.PrintTo);
         // The machine runs between frames too, for the keys and the sound.
-        timer.Tick+=(_,_)=>{Advance();if(clock.Elapsed.TotalSeconds-frameAt>0.1)Draw();};
+        // Avalonia drops an exception thrown in a timer's tick and the timer never ticks again: it is caught here.
+        // Avalonia はタイマーの Tick で起きた例外を捨て、そのタイマーは二度と動かない。ここで受け止める。
+        timer.Tick+=(_,_)=>Guard(()=>{Advance();if(clock.Elapsed.TotalSeconds-frameAt>0.1)Draw();});
         Opened+=async (_,_)=>{
             surface.Focus();
             string? rom=args.FirstOrDefault(a=>!a.StartsWith('-') && a!=shot && a!=script)??StartRom();
@@ -130,10 +172,11 @@ internal sealed class MainWindow : Window
             if(!testing)await RestoreView();
             // Once a day at most, in the background; nothing is said if it fails.
             if(!testing && settings.CheckUpdates && DateTime.UtcNow-settings.UpdateCheckedAt>=TimeSpan.FromDays(1))_=CheckForUpdate(false);
+            if(job is not null){_=RunJob(()=>job=="--smoke-test"?SmokeTest.Run(this,args[2]):ManualShots.Run(this,args[2],args.Length>3?args[3]:"ja"));return;}
             if(testing)_=RunScript(shot,script);
         };
     }
-    static string TitleOf(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeComE500";
+    internal static string TitleOf(string model)=>$"{model} Emulator v{UpdateCheck.Current} | PokeComE500";
 
     // --- Commands ----------------------------------------------------------------
     sealed record Command(string Text,string Icon,Action Action,Func<bool>? Checked=null,bool Pause=false);
@@ -182,12 +225,14 @@ internal sealed class MainWindow : Window
         menu.Items.Add(Item(L.T("最小化","Minimize"),Icons.Minimize,()=>WindowState=WindowState.Minimized));
         menu.Items.Add(Item(L.T("終了","Exit"),Icons.Close,Close));
     }
-    async void Try(Action action) {try{action();}catch(OperationCanceledException ex){Notify(ex.Message);}catch(Exception ex){await Ask.Message(this,ex.Message);}}
-    async Task Try(Func<Task> action) {try{await action();}catch(OperationCanceledException ex){Notify(ex.Message);}catch(Exception ex){await Ask.Message(this,ex.Message);}}
+    async void Try(Action action) {try{action();}catch(OperationCanceledException ex){Notify(ex.Message);}catch(Exception ex){TestNote(ex);await Ask.Message(this,ex.Message);}}
+    async Task Try(Func<Task> action) {try{await action();}catch(OperationCanceledException ex){Notify(ex.Message);}catch(Exception ex){TestNote(ex);await Ask.Message(this,ex.Message);}}
     void SaveSettings(){if(testing)return;try{settings.Save(Path.Combine(root,"state","settings.json"));}catch(Exception ex){Notify(ex.Message);}}
     void Notify(string text){notice=text;noticeUntil=clock.Elapsed.TotalSeconds+5;statusKey=default;ShowStatus();}
     void SetSpeed(int index){speedIndex=index;audio.Flush();statusKey=default;}
-    void TogglePause(){paused=!paused;ShowPause();ReleaseKeys();audio.Flush();Draw();}
+    // Going on again may meet the fault again: that one is told too.
+    // 再開すると同じ停止にまた当たることがある。そのときも知らせる。
+    void TogglePause(){paused=!paused;if(!paused)fault=false;ShowPause();ReleaseKeys();audio.Flush();Draw();}
     void ReleaseKeys() {
         downKeys.Clear();charRepeats=false;
         if(input.Queue.Count>0)Notify(L.T("入力の残り（貼り付けの途中など）を取り消しました。","The keys still to be typed (a paste) were dropped."));
@@ -207,7 +252,7 @@ internal sealed class MainWindow : Window
         if(!testing && core.CanSnapshot)core.Save(Path.Combine(root,"state","before-reset-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+".e500state"));
         int on=Keyboard.Codes["ON/BRK"];
         Native.e500_reset(core.Handle,0);core.Key(on,true);core.Run(2048000);core.Key(on,false);
-        audio.Flush();core.Run(1024000);paused=false;ShowPause();Draw();
+        audio.Flush();core.Run(1024000);paused=fault=false;ShowPause();Draw();
         Notify(L.T("オールリセット: 画面のY／Nで、全データを消去するか選んでください。","All reset: answer Y/N on the screen to choose whether to erase all data."));
     }
     void Help() {
@@ -220,8 +265,18 @@ internal sealed class MainWindow : Window
     });
     Task LoadFile()=>Try(async ()=>{
         if(core is null)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
+        // Windows' own file window takes the check box, below the list (FileDialogs).
+        // Windows のファイルの窓には、チェックボックスを置ける（FileDialogs）。
+        if(OperatingSystem.IsWindows() && TryGetPlatformHandle() is {} handle) {
+            bool check=settings.LoadRun;
+            string? picked=FileDialogs.OpenWithCheck(handle.Handle,[(L.T("BASIC・機械語 (*.bas;*.bin;*.txt)","BASIC and machine code (*.bas;*.bin;*.txt)"),"*.bas;*.bin;*.txt"),(L.T("すべてのファイル","All files"),"*.*")],
+                settings.DiskFolder,L.T("読み込んだら実行する（BAS は RUN、BIN は CALL）","Run after loading (RUN for a BAS, CALL for a BIN)"),ref check);
+            if(check!=settings.LoadRun){settings=settings with{LoadRun=check};SaveSettings();}
+            if(picked is not null)await Load(picked,check);
+            return;
+        }
         if(await Ui.OpenFile(this,settings.DiskFolder,Ui.Type(L.T("BASIC・機械語","BASIC and machine code"),"*.bas","*.bin","*.txt")) is not string path)return;
-        // The system's own file window has no room for the check box of the Windows program, so it is asked about after
+        // Elsewhere the system's own file window has no room for the check box, so it is asked about after
         // (a BAS is RUN, a BIN is CALLed where ProgramLoader finds it, as in the Windows program).
         bool run=await Ask.YesNo(this,L.T($"{Path.GetFileName(path)} を読み込んだあと、実行しますか？",$"Run {Path.GetFileName(path)} after loading it?"),L.T("プログラム読込","Load program"));
         if(run!=settings.LoadRun){settings=settings with{LoadRun=run};SaveSettings();}
@@ -239,7 +294,7 @@ internal sealed class MainWindow : Window
         ReleaseKeys();
         if(!core.CanLoad)throw new InvalidOperationException(Core.CannotLoad);
         if(await Ui.OpenFile(this,null,StateType) is not string path)return;
-        SavePersistent();core.Load(path);
+        SavePersistent();core.Load(path);fault=false;
         if(settings.InternalKB!=core.InternalKB){settings=settings with{InternalKB=core.InternalKB};SaveSettings();}
         audio.Flush();surface.Redraw();Draw();
     });
@@ -258,7 +313,9 @@ internal sealed class MainWindow : Window
         w.Apply=async edit=>{try{ReleaseKeys();ApplySettings(edit(settings));return true;}catch(Exception ex){await Ask.Message(w,ex.Message);return false;}};
     }
     void ShowDisplay() {
-        var w=ShowWindow("display",()=>new DisplayWindow());
+        // The real LCD and the contrast go to the file when the window closes, as the WinForms program did; a slider's every step is not written.
+        // リアル表示とコントラストは、WinForms 版と同じく窓を閉じたときにファイルへ書く（つまみを動かすたびには書かない）。
+        var w=ShowWindow("display",()=>{var d=new DisplayWindow();d.Closed+=(_,_)=>SaveSettings();return d;});
         w.LcdChanged=SetLcd;w.AfterimageChanged=on=>{surface.SetAfterimage(on);settings=settings with{LcdAfterimage=on};SaveSettings();};w.ViewChanged=SetView;
         w.Sync(surface.RealLcd,surface.Contrast,view,settings.LcdAfterimage);
     }
@@ -271,8 +328,20 @@ internal sealed class MainWindow : Window
     // 15 ピンのシリアルの PC の側（SioWindow）。設定には残さない。本体が送ったものはここにためる。
     bool sioWanted;
     readonly List<byte> sioReceived=new();
-    void SetSio(bool on){if(core is null)return;core.SioConnected=on;sioWanted=on;statusKey=default;ShowStatus();}
-    void ShowSio()=>ShowWindow("sio",()=>new SioWindow(()=>core,()=>core?.SioConnected??false,SetSio,()=>sioReceived));
+    void SetSio(bool on){if(core is null)return;core.SioConnected=on;sioWanted=on;if(!on)CloseCom();statusKey=default;ShowStatus();}
+    void ShowSio()=>ShowWindow("sio",()=>new SioWindow(()=>core,()=>core?.SioConnected??false,SetSio,()=>sioReceived,()=>com,OpenCom,CloseCom));
+    // A COM port can stand in for the PC (a real machine through a level converter): opening it plugs the PC in.
+    // PC の代わりに COM ポートをつなげる（レベル変換器の先の実機など）。開くと PC をつないだことにする。
+    SioComBridge? com;
+    SioComBridge OpenCom(string name,int? speed) {
+        if(core is null)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
+        CloseCom();
+        if(!sioWanted)SetSio(true);
+        com=new SioComBridge(name,core,speed);
+        statusKey=default;ShowStatus();
+        return com;
+    }
+    void CloseCom(){var c=com;com=null;c?.Dispose();statusKey=default;}
     void ShowPrinter()=>ShowWindow("printer",()=>new PrinterWindow(paper,()=>core?.Font??[],settings.PrinterConnected,printOut,
         to=>{printOut.Select(to);settings=settings with{PrintTo=to};SaveSettings();},
         on=>{settings=settings with{PrinterConnected=on};if(core is not null)core.PrinterConnected=on;Draw();SaveSettings();}));
@@ -304,13 +373,17 @@ internal sealed class MainWindow : Window
         }
         if(memory && core is not null)try{SwitchRom(core.RomPath,!testing);}catch{settings=before;throw;}
         SaveSettings();
-        bool body=view!=WindowView.Normal;double zoom=surface.Zoom;
-        surface.SetModel(settings.Appearance);Title=TitleOf(settings.Appearance);
-        if(body)_=Settle(zoom,null);
+        SetAppearance(settings.Appearance);
         Topmost=settings.TopMost;audio.Muted=settings.Muted;audio.Volume=settings.Volume/100f;
         statusKey=default;previous=clock.Elapsed.TotalSeconds;Draw();
     }
     static void Mount(Core target,HardwareSettings s)=>target.MountDisk(s.DiskEnabled?s.DiskFolder:null,s.DiskReadOnly);
+    /// <summary>本体の外観を変える。枠のない表示なら、ウィンドウを新しいケースの大きさに合わせ直す（拡大率は保つ）。</summary>
+    void SetAppearance(string model) {
+        bool body=view!=WindowView.Normal;double zoom=surface.Zoom;
+        surface.SetModel(model);Title=TitleOf(model);
+        if(body)_=Settle(zoom,null);
+    }
 
     // --- A new version ---------------------------------------------------------------
     async Task CheckForUpdate(bool manual) {
@@ -330,6 +403,8 @@ internal sealed class MainWindow : Window
     async Task OpenUpdate() {
         if(available is null)return;
         var w=new UpdateWindow(available,UpdateCheck.Way(available,programRoot),programRoot);await w.ShowDialog(this);
+        // The new installer is up: this copy saves its state and gets out of its way.
+        if(w.Started){Close();return;}
         if(w.Updated) {
             // The new program is in place: this one saves its state, then starts it.
             startAfterClose=Path.Combine(programRoot,"PC-E500");
@@ -344,8 +419,11 @@ internal sealed class MainWindow : Window
     /// <summary>閉じ終わったら起動するプログラム（言語・テーマの変更や更新のあと。なければ null）。</summary>
     string? startAfterClose;
     string MemoryDirectory(Core of)=>Path.Combine(root,"state","memory",of.RomHash);
+    string? StartRom()=>StartRom(root,settings);
     /// <summary>起動時に開く ROM：最後に開いたもの、なければ rom フォルダから外観に合うもの。</summary>
-    string? StartRom() {
+    /// <param name="root">データのフォルダ（その rom フォルダから探す）</param>
+    /// <param name="settings">設定（最後に開いた ROM と外観）</param>
+    internal static string? StartRom(string root,HardwareSettings settings) {
         if(settings.RomFile.Length>0 && File.Exists(settings.RomFile))return settings.RomFile;
         string folder=Path.Combine(root,"rom");
         static long Bytes(string f){long n=new FileInfo(f).Length;return n==256*1024+16?256*1024:n;}
@@ -394,29 +472,59 @@ internal sealed class MainWindow : Window
         surface.Redraw();Draw();
         if(mount is not null)_=Ask.Message(this,L.T("CE-140Fを接続できないため、外した状態で続けます。\n","The CE-140F could not be connected, and stays disconnected.\n")+mount.Message);
     }
-    void NextFrame()=>RequestAnimationFrame(_=>{if(!IsVisible)return;Advance();Draw();NextFrame();});
+    void NextFrame()=>RequestAnimationFrame(_=>{if(!IsVisible)return;try{Guard(()=>{Advance();Draw();});}finally{NextFrame();}});
+    /// <summary>1コマ分の仕事をする（例外は Halt で本体を止めて知らせる。タイマーとコマの繰り返しは続ける）。</summary>
+    void Guard(Action frame){try{frame();}catch(Exception ex){Halt(ex);}}
+    /// <summary>例外で本体を止め、知らせは一度だけ出す（コマごとには出さない）。</summary>
+    void Halt(Exception ex) {
+        Console.Error.WriteLine(ex);TestNote(ex);
+        paused=true;
+        // Showing the pause can fail too (the status bar may be what threw): the message still comes.
+        // 一時停止の表示も失敗することがある（例外のもとがステータスバーのこともある）。それでも知らせは出す。
+        try{ShowPause();ReleaseKeys();}catch(Exception again){Console.Error.WriteLine(again);}
+        if(!fault){fault=true;_=Tell(ex.Message);}
+        async Task Tell(string text) {
+            try{await Ask.Message(this,text,L.T("実行停止","Execution stopped"));}
+            catch(Exception again){Console.Error.WriteLine(again);fault=false;}
+        }
+    }
     /// <summary>経過時間の分だけ本体を進め、音声と自動保存を行う。</summary>
     void Advance() {
         double now=clock.Elapsed.TotalSeconds,elapsed=Math.Clamp(now-previous,0,0.1);previous=now;
-        if(core is null || paused)return;
+        // A test runs the machine itself (MainWindow.Test.cs), as the Windows program's did with no timer.
+        // 試験では本体を試験の側が動かす（MainWindow.Test.cs）。Windows 版がタイマーなしで動かしたのと同じ。
+        if(core is null || paused || driven)return;
         try {
             PollPad(now);
             // At 1x the pace follows the sound, so nothing buffered for it is ever cut (AudioPace).
             double rate=Rates[speedIndex];if(rate==1)rate=audio.Pace();
-            input.Run((int)(elapsed*KeyInput<HoldBy>.CpuHz*rate));
-            loader.Finish();
-            if(sioWanted)sioReceived.AddRange(core.SioReceive());
+            RunCycles((int)(elapsed*KeyInput<HoldBy>.CpuHz*rate));
             audio.Submit(soundBuffer,Native.e500_audio(core.Handle,soundBuffer,soundBuffer.Length));
             bool off=(Native.e500_status(core.Handle)&1)!=0;
             // A round that finds the last write still going is owed, and tried again on the next tick.
             if(!testing && (saveOwed || now-lastSaved>=5 || (off && !lastOff))){saveOwed=writer.Busy || !writer.Start(PersistentItems());if(!saveOwed)lastSaved=now;}
             lastOff=off;
-            if(!settings.AutoPowerOff && core.Cycles-heldAt>=KeyInput<HoldBy>.CpuHz){heldAt=core.Cycles;core.HoldPower();}
+            KeepPowerOn();
         } catch(Exception ex) {
             // A fault stops the machine with one message, not one a frame.
-            paused=true;ShowPause();ReleaseKeys();
-            if(!fault){fault=true;_=Ask.Message(this,ex.Message,L.T("実行停止","Execution stopped"));}
+            Halt(ex);
         }
+    }
+    /// <summary>キー入力の待ち行列を進めながら、CPU を cycles サイクル実行する（読み込みの続きと 15 ピンのやりとりも）。</summary>
+    void RunCycles(int cycles) {
+        if(core is null)return;
+        input.Run(cycles);
+        loader.Finish();
+        if(sioWanted) {
+            var got=core.SioReceive();sioReceived.AddRange(got);
+            // A COM port in place of the PC passes the bytes on both ways.
+            if(com is not null){com.Send(got);var came=com.Take();if(came.Length>0)core.SioSend(came);}
+        }
+    }
+    /// <summary>自動電源 OFF を止める設定なら、本体の時間で1秒ごとに残り時間を初めの値に戻す。</summary>
+    void KeepPowerOn() {
+        if(core is null || settings.AutoPowerOff)return;
+        if(core.Cycles-heldAt>=KeyInput<HoldBy>.CpuHz){heldAt=core.Cycles;core.HoldPower();}
     }
     /// <summary>LCD とステータスバーを、変わっていれば描き直す。</summary>
     void Draw() {
@@ -452,7 +560,7 @@ internal sealed class MainWindow : Window
             new(Icons.Code,ml is not {Size:>0} m?L.T("機械語 なし","ML none"):L.T($"機械語 {Bytes(m.Size)}",$"ML {Bytes(m.Size)}"),Click:()=>Try(ShowMachineCode),Tip:L.T("押すと大きさを変えられます","Click to change its size"),Short:ml is not {Size:>0} s0?L.T("なし","none"):Bytes(s0.Size)),
             new(Icons.Drive,$"CE-140F {disk}",Click:ShowDisk,Tip:L.T("押すと「CE-140F」を開きます","Click to open the CE-140F window"),Warn:(d&1)!=0 && (d&8)!=0,Short:disk),
             new(Icons.Print,$"CE-126P {(core.PrinterConnected?on:none)}",Click:ShowPrinter,Tip:L.T("押すと「CE-126P」を開きます","Click to open the CE-126P window"),Short:core.PrinterConnected?on:none),
-            new(Icons.Serial,L.T("シリアル ","Serial ")+(key.Sio?on:none),Click:()=>Try(ShowSio),
+            new(Icons.Serial,L.T("シリアル ","Serial ")+(key.Sio?com?.Name??on:none),Click:()=>Try(ShowSio),
                 Tip:(key.Sio?L.T("15 ピンに PC をつないでいます","A PC is on the 15 pins"):L.T("15 ピンには何もつないでいません","Nothing is on the 15 pins"))+L.T("\n押すと「15ピン通信」を開きます","\nClick to open the 15-pin serial window"),Short:key.Sio?on:none),
             new(settings.Muted || audio.Error is not null?Icons.Mute:Icons.Volume,audio.Error??(settings.Muted?L.T("消音","Muted"):L.T("音声ON","Sound on")),Click:()=>{settings=settings with{Muted=!settings.Muted};audio.Muted=settings.Muted;SaveSettings();},
                 Tip:settings.Muted?L.T("押すと音を出します","Click to unmute"):L.T("押すと消音します","Click to mute"),Warn:audio.Error is not null,Short:audio.Error is null && !settings.Muted?"ON":null)};
@@ -461,10 +569,14 @@ internal sealed class MainWindow : Window
         status.SetParts(state,message,fields);
     }
     bool closing;
+    void SaveForExit(){ReleaseKeys();SavePersistent();if(view!=WindowView.Normal)RememberView();settings.Save(Path.Combine(root,"state","settings.json"));}
+    // Windows ending the session may not wait for a question: what can be saved is saved, without one.
+    // セッションの終わりは質問を待たないことがあるので、保存できるものを黙って保存する。
+    void SaveAtEnd(){if(core is null || testing)return;try{SaveForExit();}catch(Exception){}}
     async void OnClosing(object? sender,WindowClosingEventArgs e) {
         if(core is null || testing || closing)return;
         try {
-            ReleaseKeys();SavePersistent();if(view!=WindowView.Normal)RememberView();settings.Save(Path.Combine(root,"state","settings.json"));
+            SaveForExit();
             printOut.Flush(15000);
         } catch(Exception ex) {
             e.Cancel=true;
@@ -479,6 +591,8 @@ internal sealed class MainWindow : Window
     PadConfig padConfig=PadConfig.Defaults();
     PadDevice? padDevice;
     double padScanAt;
+    /// <summary>機器の抜き差しのあとに探し直す時刻（秒。なければ 0）。</summary>
+    double padRescanAt;
     Task<List<PadDevice>>? padScan;
     readonly HashSet<string> padPressed=[],padWanted=[];
     string PadConfigPath=>Path.Combine(root,"state","controller.json");
@@ -500,12 +614,16 @@ internal sealed class MainWindow : Window
             var found=GamePad.Pick(padScan.IsCompletedSuccessfully?padScan.Result:[],padConfig.Device);padScan=null;padScanAt=now+3;
             if(found?.Id!=padDevice?.Id || found?.Index!=padDevice?.Index){ReleasePad();padDevice=found;statusKey=default;}
         }
-        if(padScan is null && padDevice is null && now>=padScanAt)padScan=Task.Run(GamePad.Scan);
+        if(padScan is null && (padRescanAt>0 && now>=padRescanAt || padDevice is null && now>=padScanAt)){padRescanAt=0;padScan=Task.Run(GamePad.Scan);}
         if(padDevice is null)return;
         if(!GamePad.Read(padDevice,padPressed)){padDevice=null;padScanAt=now+1;ReleasePad();statusKey=default;return;}
         if(!IsActive){ReleasePad();return;}
+        PressPad(padPressed);
+    }
+    /// <summary>押されている操作の割り当てを押したままにし、もう押されていない割り当てを離す。</summary>
+    void PressPad(IEnumerable<string> controls) {
         padWanted.Clear();
-        foreach(var c in padPressed)if(padConfig.Current.Map.TryGetValue(c,out string? b))padWanted.Add(b);
+        foreach(var c in controls)if(padConfig.Current.Map.TryGetValue(c,out string? b))padWanted.Add(b);
         foreach(var by in input.Holding.Keys.Where(h=>h.Binding is not null && !padWanted.Contains(h.Binding)).ToArray())input.Unhold(by);
         foreach(var b in padWanted)if(PadConfig.Parse(b,out int code,out int modifier))input.Hold(new(PcKey.None,b),code,modifier);
     }
@@ -542,6 +660,7 @@ internal sealed class MainWindow : Window
             if(!charRepeats)input.Hold(new(e.Key),Keyboard.Codes[((char)('A'+(e.Key-PcKey.A))).ToString()],Keyboard.Codes["CTRL"]);
         }
     }
+    void OnPcKeyUp(object? sender,KeyEventArgs e){downKeys.Remove(e.Key);input.Unhold(new(e.Key));}
     void OnPcText(object? sender,TextInputEventArgs e) {
         if(e.Text is not {Length:>0} text)return;
         e.Handled=true;
@@ -611,6 +730,7 @@ internal sealed class MainWindow : Window
         RememberView();SaveSettings();
     }
     int settleNumber;
+    readonly DispatcherTimer moved=new(){Interval=TimeSpan.FromMilliseconds(500)};
     void RememberView() {
         settings=view==WindowView.Normal?settings with{View=view}:settings with{View=view,ViewZoom=(float)surface.Zoom,ViewLeft=Position.X,ViewTop=Position.Y};
     }

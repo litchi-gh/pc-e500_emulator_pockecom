@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 using System.Collections.Concurrent;
+using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Printing;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 namespace PokeCom;
+
+// Moved from src/desktop (2026-12-13): the Windows side of the CE-126P's printer output (PrintOut.cs picks it).
 
 // Where the CE-126P's lines go besides the paper in its window: a USB thermal
 // printer written to directly in ESC/POS (the MPT-II needs no driver and has
@@ -21,7 +25,8 @@ internal sealed partial record PrintTarget
     [DllImport("setupapi.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool SetupDiGetDeviceRegistryPropertyW(IntPtr set,ref DeviceData device,uint property,out uint type,byte[] buffer,int size,out int required);
     [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
     /// <summary>今つながっている USB プリンタと、Windows のプリンタの一覧。</summary>
-    internal static List<PrintTarget> Find() {
+    [SupportedOSPlatform("windows")]
+    internal static List<PrintTarget> FindWindows() {
         var found=new List<PrintTarget>();
         try {found.AddRange(UsbPrinters());} catch(Exception) {}
         try {foreach(string name in PrinterSettings.InstalledPrinters)found.Add(new(Windows,name,name));} catch(Exception) {}
@@ -71,10 +76,8 @@ internal sealed partial record PrintTarget
 
 internal static partial class ThermalRaster
 {
-    // What the printer will be sent, as a picture: checked before paper is spent.
-    /// <summary>行を、プリンタに出る絵と同じ画像にする（送る前に確かめるため）。</summary>
-    internal static Bitmap Preview(IReadOnlyList<byte[]> lines,byte[] font)=>Picture([..lines.SelectMany(line=>Rows(line,font))],Math.Max(1,lines.Count)*LineDots);
     /// <summary>絵の行（height 行 × Bytes バイト、1 が黒）を、白黒のビットマップにする。</summary>
+    [SupportedOSPlatform("windows")]
     internal static Bitmap Picture(byte[] rows,int height) {
         var bitmap=new Bitmap(Dots,Math.Max(1,height),PixelFormat.Format1bppIndexed);
         var palette=bitmap.Palette;palette.Entries[0]=Color.White;palette.Entries[1]=Color.Black;bitmap.Palette=palette;
@@ -92,6 +95,7 @@ internal static partial class ThermalRaster
 // the whole roll hundreds of thousands of shapes for the spooler.
 // 1行はサーマルプリンタと同じ絵にして描く（ドットごとの四角では、印刷のデータが巨大になった）。
 /// <summary>CE-126P の行を、ふつうのプリンタに実寸（1字 2mm、1行 4mm）で印刷する。</summary>
+[SupportedOSPlatform("windows")]
 internal static class PagePrint
 {
     const float CellMm=2f,LineMm=4f,DotMm=CellMm*ThermalRaster.Scale/ThermalRaster.Cell;
@@ -137,7 +141,8 @@ internal static class PagePrint
 // 印字の送り出し：専用のスレッドで送る（エミュレータを止めない）。USB は3秒止まったら紙を送って機器を放す。
 // ふつうのプリンタは、3秒止まったら、それまでの行をまとめて1つの印刷にする。送れない間の行は捨てる。
 /// <summary>CE-126P の印字を、選んだプリンタへ送る。</summary>
-internal sealed class PrintOutput : IDisposable
+[SupportedOSPlatform("windows")]
+internal sealed class PrintOutput : IPrintOut
 {
     internal const int IdleMs=3000;
     abstract record Work;
@@ -149,7 +154,7 @@ internal sealed class PrintOutput : IDisposable
     readonly Thread worker;
     volatile PrintTarget? target;
     /// <summary>今の送り先（null なら送らない）。</summary>
-    internal PrintTarget? Target=>target;
+    public PrintTarget? Target=>target;
     // Replaceable for the tests, which must not spend the user's paper.
     /// <summary>USB の機器を開く処理（テストでは差し替える）。</summary>
     internal Func<string,Stream> OpenUsb=OpenDevice;
@@ -158,7 +163,7 @@ internal sealed class PrintOutput : IDisposable
     /// <summary>ふつうのプリンタで印刷する処理（テストでは差し替える）。</summary>
     internal Action<PrintDocument> PrintPages=document=>document.Print();
     /// <summary>送り出しの状態（エラーなら理由）。</summary>
-    internal string Status {get;private set;}=L.T("送り先なし","No printer");
+    public string Status {get;private set;}=L.T("送り先なし","No printer");
     /// <summary>送り先へ送った行の数。</summary>
     internal int Sent {get;private set;}
     /// <summary>最後の送り出しが失敗したか。</summary>
@@ -185,13 +190,13 @@ internal sealed class PrintOutput : IDisposable
         worker.Start();
     }
     /// <summary>送り先を変える（前の送り先にたまった分は先に出す）。</summary>
-    internal void Select(PrintTarget? next){target=next;Add(new TargetWork(next));}
+    public void Select(PrintTarget? next){target=next;Add(new TargetWork(next));}
     /// <summary>印字された1行を送る（送り先がなければ何もしない）。</summary>
-    internal void Line(byte[] line,byte[] font){if(target is not null)Add(new LineWork(line,font));}
+    public void Line(byte[] line,byte[] font){if(target is not null)Add(new LineWork(line,font));}
     /// <summary>紙の全体を今の送り先へ送る。</summary>
-    internal void Sheet(IReadOnlyList<byte[]> lines,byte[] font){if(lines.Count>0)Add(new SheetWork([..lines],font));}
+    public void Sheet(IReadOnlyList<byte[]> lines,byte[] font){if(lines.Count>0)Add(new SheetWork([..lines],font));}
     /// <summary>たまった分をすぐに出し、終わるまで待つ（テストと終了のため）。</summary>
-    internal bool Flush(int timeout) {
+    public bool Flush(int timeout) {
         using var done=new ManualResetEventSlim();
         if(!Add(new FlushWork(done)))return false;
         return done.Wait(timeout);
@@ -242,13 +247,13 @@ internal sealed class PrintOutput : IDisposable
     Stream Open(PrintTarget at) {
         try {return OpenUsb(at.Id);}
         catch(Exception) {
-            var moved=PrintTarget.Resolve(at,PrintTarget.Find());
+            var moved=PrintTarget.Resolve(at,PrintTarget.FindWindows());
             if(moved is null || moved==at || moved.Kind!=PrintTarget.Usb)throw;
             var stream=OpenUsb(moved.Id);current=moved;target=moved;Moved?.Invoke(moved);return stream;
         }
     }
     /// <summary>USB の送り先が、別の差し込み口（別のパス）で見つかったとき（設定に残すため。送り出しのスレッドから呼ぶ）。</summary>
-    internal event Action<PrintTarget>? Moved;
+    public event Action<PrintTarget>? Moved;
     void Write(byte[] bytes) {
         using var cancel=new CancellationTokenSource(WriteTimeout);
         try {device!.WriteAsync(bytes,0,bytes.Length,cancel.Token).GetAwaiter().GetResult();device.Flush();}

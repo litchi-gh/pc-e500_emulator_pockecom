@@ -58,7 +58,7 @@ internal static class UpdateCheck
     internal const string WindowsSetup="-win-x64-setup.exe",LinuxArchive="-linux-x64.tar.gz",Sums="-SHA256.txt";
     /// <summary>.deb で入れたときの更新のコマンド（マニュアル 2 章と同じ）。</summary>
     internal const string DebCommand="wget -qO- https://raw.githubusercontent.com/"+Repository+"/main/install.sh | sh -s -- --deb";
-    /// <summary>今動いている版（PcE500.csproj の Version）。</summary>
+    /// <summary>今動いている版（PcE500.Avalonia.csproj の Version）。</summary>
     internal static Version Current=>Normalize(typeof(UpdateCheck).Assembly.GetName().Version??new Version(0,0,0));
     /// <summary>比べられるよう、版を 3 つの数（major.minor.build）にそろえる。</summary>
     static Version Normalize(Version v)=>new(v.Major,v.Minor,Math.Max(0,v.Build));
@@ -223,6 +223,12 @@ internal static class UpdateCheck
         string folder=NewDownloadFolder(),path;
         try {path=await DownloadAsync(release,file,folder,progress,cancel);}
         catch {try{Directory.Delete(folder,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}throw;}
+        // Closed just as the download ended: the installer is not started.
+        // ダウンロードが終わったところで閉じられたら、インストーラーは起動しない。
+        if(cancel.IsCancellationRequested) {
+            try{Directory.Delete(folder,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+            cancel.ThrowIfCancellationRequested();
+        }
         MarkFromInternet(path,file.Url);
         Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
     }

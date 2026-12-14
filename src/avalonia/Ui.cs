@@ -182,6 +182,10 @@ internal sealed class StatusStrip : Border
         if(tip is not null)ToolTip.SetTip(box,tip);
         return box;
     }
+    /// <summary>テスト用：状態の欄と、右の各部の欄。</summary>
+    internal IEnumerable<Part> TestParts=>state is null?parts:parts.Prepend(state);
+    /// <summary>テスト用：文字に text を含む欄を押す（押せる欄でなければ例外）。</summary>
+    internal void TestClick(string text)=>(TestParts.First(p=>p.Text.Contains(text,StringComparison.Ordinal)).Click??throw new InvalidOperationException("Not clickable: "+text))();
     static Border Divider()=>new(){Width=1,Background=Paint.Solid(Ui.Border),Margin=new Thickness(0,7)};
     Part? state,message;
     internal void SetParts(Part newState,Part? newMessage,IReadOnlyList<Part> fields) {
