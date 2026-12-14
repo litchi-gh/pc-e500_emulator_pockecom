@@ -80,7 +80,7 @@ internal static class ManualShots
             if(TopLevel.GetTopLevel(menu) is not {} popup || popup==form)throw new InvalidOperationException("The right-click menu did not open in a popup.");
             await Take(popup,"context-menu");menu.Close();await Task.Delay(200);
             // The display window, and the window with only the case, then only the screen, left.
-            {var display=new DisplayWindow();display.Sync(false,LcdGlass.DefaultContrast,WindowView.Normal,true);await Open(display,"display");}
+            {var display=new DisplayWindow();display.Sync(false,LcdGlass.DefaultContrast,WindowView.Normal,true,false);await Open(display,"display");}
             // A new view takes the window manager a while (MainWindow.Settle).
             // 表示を変えたら、ウィンドウが落ち着くまで待つ。
             form.TestSetView(WindowView.Body);await Task.Delay(1000);await Settle();await Take(form,"window-body");

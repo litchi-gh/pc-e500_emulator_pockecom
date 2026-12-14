@@ -624,6 +624,20 @@ internal static class SmokeTest
                 Array.Clear(dots);for(int x=0;x<60;x++)dots[2*240+x]=255;lcd.UpdateLcd(2001.7);
                 if(lcd.TestSliding!=0)throw new Exception("Text slid");
                 core.Refresh();lcd.UpdateLcd(2002);
+                // The real-like afterimage: the dots the LCD's scan took on fade out as
+                // the filmed glass does, still part way a frame after, gone a second after.
+                // 実機に近い残像：走査が点けたドットは、1 フレーム後はまだ途中、1 秒後には消えている。
+                lcd.SetAfterimage(true,true);
+                core.Load(blankState);Type2("8888");core.Refresh();core.Run(100000);core.Refresh();lcd.UpdateLcd(3000);
+                var lit=Enumerable.Range(0,240*32).Where(i=>core.Scan[i]==255).ToArray();
+                if(lit.Length==0 || lit.Any(i=>lcd.TestShade(i)!=255))throw new Exception("The real-like afterimage did not start from the dots on");
+                core.Load(blankState);core.Refresh();lcd.UpdateLcd(3000.016);
+                var gone=lit.Where(i=>core.Pixels[i]==0).ToArray();
+                if(!gone.Any(i=>lcd.TestShade(i) is > 0 and < 255))throw new Exception("No dot was on its way off one frame after it went off (real-like)");
+                core.Refresh();lcd.UpdateLcd(3001);core.Refresh();lcd.UpdateLcd(3002);
+                var settled=Enumerable.Range(0,240*32).Select(i=>lcd.TestShade(i)).ToArray();
+                lcd.SetAfterimage(false);lcd.SetAfterimage(true,true);core.Refresh();lcd.UpdateLcd(3003);
+                for(int i=0;i<240*32;i++)if(settled[i]!=lcd.TestShade(i))throw new Exception($"Dot {i} still fading two seconds later (real-like)");
                 lcd.SetAfterimage(false);form.TestRefresh();
             }
             // Text a face has no ink for outlines to nothing, which cannot be stretched

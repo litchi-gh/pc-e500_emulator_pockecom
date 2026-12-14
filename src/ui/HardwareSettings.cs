@@ -56,9 +56,10 @@ internal sealed partial record PrintTarget(string Kind,string Id,string Name)
 /// <param name="LoadRun">「プログラム読込」で BAS を読み込んだあと、そのまま実行するか（ファイルを選ぶウィンドウのチェック）</param>
 /// <param name="Theme">見た目のテーマ（System は Windows に合わせる、Light、Dark）</param>
 /// <param name="TopMost">メインウィンドウを常にほかのウィンドウより手前に出すか</param>
+/// <param name="LcdAfterimageReal">残像を、見やすい残像（フレーム補完）ではなく、実機に近い残像にするか</param>
 internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",bool DiskEnabled=true,bool DiskReadOnly=false,string DiskFolder="",bool Muted=false,int Volume=50,bool LcdDotLines=false,string Appearance="PC-E500",string Language="",bool PrinterConnected=true,int LcdContrast=LcdGlass.DefaultContrast,
     WindowView View=WindowView.Normal,float ViewZoom=0,int ViewLeft=0,int ViewTop=0,
-    bool CheckUpdates=true,DateTime UpdateCheckedAt=default,string SkippedUpdate="",PrintTarget? PrintTo=null,string RomFile="",bool AutoPowerOff=true,bool LcdAfterimage=true,bool LoadRun=false,string Theme="System",bool TopMost=false)
+    bool CheckUpdates=true,DateTime UpdateCheckedAt=default,string SkippedUpdate="",PrintTarget? PrintTo=null,string RomFile="",bool AutoPowerOff=true,bool LcdAfterimage=true,bool LoadRun=false,string Theme="System",bool TopMost=false,bool LcdAfterimageReal=false)
 {
     /// <summary>選べる RAM の容量（KB）。機種ごとの一覧と直し方は RamSizes。</summary>
     internal static int[] Sizes=>RamSizes.Sizes;
