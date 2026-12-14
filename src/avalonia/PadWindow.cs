@@ -24,22 +24,25 @@ internal sealed class PadPicture : Control
     /// <summary>操作の割り当て（マウスを重ねたときに出す。なければ null）。</summary>
     internal Func<string,string?>? BindingOf;
     internal event Action<string>? ControlClicked;
-    internal PadPicture(){Height=262;Build();}
+    internal PadPicture(){Height=300;Build();}
     internal void SetDevice(PadDevice? d,bool connected,Dictionary<string,int>? buttons=null){device=d;live=connected;layout=buttons??PadConfig.StandardLayout();target=null;pressed.Clear();axes.Clear();Build();}
     internal void SetTarget(string? pos,Dictionary<string,int> buttons){target=pos;layout=buttons;Build();}
     internal void SetState(HashSet<string> now,PadAxes a) {
         if(pressed.SetEquals(now) && axes.Same(a))return;
         pressed.Clear();pressed.UnionWith(now);a.CopyTo(axes);InvalidateVisual();
     }
+    /// <summary>テスト用：絵に描いた操作（ボタン・軸）と、場所 pos に書いた文字。</summary>
+    internal IEnumerable<string> TestDrawn=>parts.SelectMany(p=>p.Controls).Where(c=>c.Length>0);
+    internal string? TestLabelAt(string pos)=>parts.FirstOrDefault(p=>p.Pos==pos)?.Label;
     void Build(){parts.Clear();parts.AddRange(PadLayout.Parts(device,layout,target is not null));InvalidateVisual();}
-    static Rect Circle(double x,double y,double r)=>new(x-r,y-r,r*2,r*2);
-    static void Text(DrawingContext g,string text,Rect r,double size,bool bold,IBrush ink) {
+    static Rect Circle(Point c,double r)=>new(c.X-r,c.Y-r,r*2,r*2);
+    static void Text(DrawingContext g,string text,Point at,double size,bool bold,IBrush ink) {
         if(text.Length==0)return;
         var f=new FormattedText(text,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface(Paint.Ui,FontStyle.Normal,bold?FontWeight.Bold:FontWeight.Normal),size,ink);
-        g.DrawText(f,new Point(r.X+(r.Width-f.Width)/2,r.Y+(r.Height-f.Height)/2));
+        g.DrawText(f,new Point(at.X-f.Width/2,at.Y-f.Height/2));
     }
     public override void Render(DrawingContext g) {
-        var bounds=new Rect(70,0,420,232);foreach(var p in parts)bounds=bounds.Union(Paint.Of(p.Area));bounds=bounds.Inflate(6);
+        var bounds=new Rect(14,22,PadLayout.W-28,270);foreach(var p in parts)bounds=bounds.Union(Paint.Of(p.Area));bounds=bounds.Inflate(6);
         scale=Math.Min(Bounds.Width/bounds.Width,Bounds.Height/bounds.Height);
         origin=new Point((Bounds.Width-bounds.Width*scale)/2-bounds.X*scale,(Bounds.Height-bounds.Height*scale)/2-bounds.Y*scale);
         g.FillRectangle(Brushes.Transparent,new Rect(Bounds.Size));
@@ -47,45 +50,183 @@ internal sealed class PadPicture : Control
         if(live)return;
         // Not connected: the drawing stays, faded, with a word over it.
         g.FillRectangle(Paint.Solid(Color.FromArgb(150,Ui.Card.R,Ui.Card.G,Ui.Card.B)),new Rect(Bounds.Size));
-        Text(g,L.T("つながっていません","Not connected"),new Rect(Bounds.Size),14*scale,true,Paint.Solid(Ui.SubText));
+        Text(g,L.T("つながっていません","Not connected"),new Rect(Bounds.Size).Center,14*scale,true,Paint.Solid(Ui.SubText));
     }
+
+    // The colours: a light body with a dark outline and darker buttons with white marks; in the dark
+    // theme a dark body with a light outline and buttons darker still.
+    // 色：明るい本体に濃い輪郭、濃いボタンに白い文字。ダークテーマでは暗い本体に明るい輪郭、ボタンはさらに暗く。
+    sealed record Palette(Color Body,Color Line,Color Button,Color Back,Color Ring,Color Mark,Color Seam,Color Deep,Color Arrow);
+    static readonly Palette LightColors=new(Color.FromRgb(226,226,228),Color.FromRgb(78,78,82),Color.FromRgb(106,107,111),Color.FromRgb(88,89,93),
+        Color.FromRgb(238,238,240),Colors.White,Color.FromRgb(78,78,82),Color.FromRgb(77,80,85),Color.FromRgb(32,34,37));
+    static readonly Palette DarkColors=new(Color.FromRgb(66,66,72),Color.FromRgb(165,165,172),Color.FromRgb(40,40,46),Color.FromRgb(30,30,34),
+        Color.FromRgb(78,78,84),Color.FromRgb(235,235,235),Color.FromRgb(140,140,148),Color.FromRgb(24,24,28),Color.FromRgb(225,225,230));
+    static Color Mix(Color a,Color b,double t)=>Color.FromRgb((byte)(a.R+(b.R-a.R)*t),(byte)(a.G+(b.G-a.G)*t),(byte)(a.B+(b.B-a.B)*t));
+
     void Draw(DrawingContext g) {
-        bool dark=Ui.Dark;
-        Color body=dark?Color.FromRgb(62,62,68):Color.FromRgb(222,224,229),line=dark?Color.FromRgb(105,105,112):Color.FromRgb(160,163,170),face=dark?Color.FromRgb(36,36,40):Color.FromRgb(250,250,252);
-        IBrush on=Paint.Solid(Ui.Accent),faceBrush=Paint.Solid(face),ink=Paint.Solid(Ui.Text),onInk=Brushes.White;IPen pen=Paint.Pen(line,1.5),ring=Paint.Pen(Ui.Accent,3.5);
-        void One(Part p) {
-            bool lit=p.Controls.Any(pressed.Contains);var r=Paint.Of(p.Area);
+        var c=Ui.Dark?DarkColors:LightColors;
+        IBrush on=Paint.Solid(Ui.Accent),button=Paint.Solid(c.Button),mark=Paint.Solid(c.Mark);
+        IPen line=Paint.Pen(c.Line,1.2),thin=Paint.Pen(c.Line,0.8);
+        bool Lit(Part p)=>p.Controls.Any(pressed.Contains);
+        // The shoulder caps go under the body's edge.
+        foreach(var p in parts.Where(p=>p.Shape is Shape.Trigger or Shape.Bumper).OrderBy(p=>p.Shape==Shape.Bumper)) {
+            var (shape,label)=Cap(p);
+            double pull=Lit(p)?1:p.Shape==Shape.Trigger?(p.Right?axes.RT:axes.LT):0;
+            var fill=pull>0.02?Mix(p.Shape==Shape.Trigger?c.Back:c.Button,Ui.Accent,pull):p.Shape==Shape.Trigger?c.Back:c.Button;
+            g.DrawGeometry(Paint.Solid(fill),Paint.Pen(c.Line,1),shape);
+            Text(g,p.Label,label,5.5,true,mark);
+        }
+        g.DrawGeometry(Paint.Solid(c.Ring),Paint.Pen(c.Line,1),TopStrip);
+        g.DrawGeometry(Paint.Solid(c.Body),null,Shell);
+        g.DrawGeometry(null,Paint.Pen(c.Seam,1),Seams);
+        g.DrawGeometry(null,Paint.Pen(c.Line,1.5),Shell);
+        foreach(var p in parts) {
+            var r=Paint.Of(p.Area);bool lit=Lit(p);
             switch(p.Shape) {
-            case Shape.Round:g.DrawEllipse(lit?on:faceBrush,pen,r);Text(g,p.Label,r,r.Width<24?10:12,r.Width>=24,lit?onInk:ink);break;
-            case Shape.Pill:case Shape.Arm:g.DrawRectangle(lit?on:faceBrush,pen,new RoundedRect(r,p.Shape==Shape.Pill?r.Height/2:4));Text(g,p.Label,r,10,false,lit?onInk:ink);break;
-            case Shape.Hub:g.FillRectangle(faceBrush,r.Inflate(0.5));break;
-            case Shape.Trigger: {
-                var shape=new RoundedRect(r,7);g.DrawRectangle(faceBrush,null,shape);
-                double pull=lit?1:p.Right?axes.RT:axes.LT;
-                if(pull>0.02)using(g.PushClip(shape))g.FillRectangle(on,new Rect(r.X,r.Bottom-r.Height*pull,r.Width,r.Height*pull));
-                g.DrawRectangle(null,pen,shape);Text(g,p.Label,r,10,false,lit?onInk:ink);break;
+            case Shape.Round: {
+                bool face=r.Width>=24;
+                g.DrawEllipse(lit?on:button,line,r);
+                Text(g,p.Label,r.Center,face?12:p.Label.Length>1?6.5:p.Label is "−" or "+"?10:7,true,mark);
+                if(p.Caption.Length>0)Text(g,p.Caption,new Point(r.Center.X,r.Bottom+6),5.5,false,Paint.Solid(c.Line));
+                break;
+            }
+            case Shape.Hub: {
+                // The cross, whole: two bars with rounded ends made one shape, outlined only round its edge.
+                double a=r.Width/2,w=9;var m=r.Center;
+                var cross=new CombinedGeometry(GeometryCombineMode.Union,
+                    new RectangleGeometry(new Rect(m.X-w,m.Y-a,w*2,a*2),3,3),new RectangleGeometry(new Rect(m.X-a,m.Y-w,a*2,w*2),3,3));
+                g.DrawGeometry(button,thin,cross);
+                break;
+            }
+            case Shape.Arm: {
+                // One way of the cross: lit when pressed, and its little arrow.
+                var hub=parts.LastOrDefault(h=>h.Shape==Shape.Hub && Paint.Of(h.Area).Contains(r.Center));
+                var m=hub is null?r.Center:Paint.Of(hub.Area).Center;
+                double ux=Math.Sign(Math.Round(r.Center.X-m.X)),uy=Math.Sign(Math.Round(r.Center.Y-m.Y));
+                var at=new Point(m.X+ux*18,m.Y+uy*18);
+                if(lit)g.DrawRectangle(on,null,new RoundedRect(new Rect(at.X-8,at.Y-8,16,16),2));
+                const double s=2.6;
+                var arrow=new StreamGeometry();
+                using(var x=arrow.Open()){x.BeginFigure(new Point(at.X+ux*s,at.Y+uy*s),true);x.LineTo(new Point(at.X-ux*s+uy*s,at.Y-uy*s+ux*s));x.LineTo(new Point(at.X-ux*s-uy*s,at.Y-uy*s-ux*s));x.EndFigure(true);}
+                g.DrawGeometry(lit?mark:Paint.Solid(c.Arrow),null,arrow);
+                break;
             }
             case Shape.Stick: {
                 bool tilted=p.Controls.Take(4).Any(pressed.Contains),pushed=p.Controls.Skip(4).Any(pressed.Contains);
-                g.DrawEllipse(faceBrush,tilted?ring:pen,r);
-                double half=r.Width/2,dx=(p.Right?axes.RX:axes.LX)*half*0.45,dy=(p.Right?axes.RY:axes.LY)*half*0.45;
-                var cap=Circle(r.Center.X+dx,r.Center.Y+dy,half*0.58);
-                g.DrawEllipse(pushed?on:Paint.Solid(body),pen,cap);Text(g,p.Label,cap,10,false,pushed?onInk:ink);break;
+                g.DrawEllipse(Paint.Solid(c.Ring),tilted?Paint.Pen(Ui.Accent,2.5):Paint.Pen(c.Line,1.6),r);
+                double dx=(p.Right?axes.RX:axes.LX)*8,dy=(p.Right?axes.RY:axes.LY)*8;
+                var cap=new Point(r.Center.X+dx,r.Center.Y+dy);
+                g.DrawEllipse(pushed?on:button,line,Circle(cap,21.5));
+                g.DrawEllipse(pushed?null:Paint.Solid(c.Deep),thin,Circle(cap,15));
+                Text(g,p.Label,cap,7,true,mark);
+                break;
             }
             }
         }
-        foreach(var p in parts.Where(p=>p.Area.Y<40))One(p);
-        var outline=Paint.Pen(line,3);var fill=Paint.Solid(body);var mid=new RoundedRect(new Rect(115,40,330,138),46);Rect left=new(70,82,150,150),right=new(340,82,150,150);
-        g.DrawRectangle(null,outline,mid);g.DrawEllipse(null,outline,left);g.DrawEllipse(null,outline,right);
-        g.DrawEllipse(fill,null,left);g.DrawEllipse(fill,null,right);g.DrawRectangle(fill,null,mid);
-        foreach(var p in parts.Where(p=>p.Area.Y>=40))One(p);
         // The place asked for while learning: a thick orange ring around it.
         if(target is not null && parts.FirstOrDefault(p=>p.Pos==target) is {} asked) {
-            var mark=Paint.Pen(Color.FromRgb(240,120,0),4);var r=Paint.Of(asked.Area).Inflate(6);
-            if(asked.Shape is Shape.Round or Shape.Stick)g.DrawEllipse(null,mark,r);else g.DrawRectangle(null,mark,new RoundedRect(r,r.Height/2));
+            var orange=Paint.Pen(Color.FromRgb(240,120,0),3);var r=Paint.Of(asked.Area);
+            if(asked.Shape is Shape.Trigger or Shape.Bumper)g.DrawGeometry(null,orange,Cap(asked).Shape);
+            else if(asked.Shape is Shape.Round or Shape.Stick)g.DrawEllipse(null,orange,r.Inflate(5));
+            else g.DrawRectangle(null,orange,new RoundedRect(r.Inflate(5),6));
         }
     }
-    Part? At(Point p){var d=new Point((p.X-origin.X)/scale,(p.Y-origin.Y)/scale);return parts.LastOrDefault(x=>x.Controls.Length>0 && Paint.Of(x.Area).Inflate(3).Contains(d));}
+
+    // The body, fitted to a picture of a common pad: a near-flat top edge, the corners rounding down
+    // under the shoulder caps, the sides widening down into two grips, and a flat lower edge between
+    // them. The left half, from the middle of the top edge round to the middle of the lower edge; the
+    // right half is its mirror image.
+    // 本体の輪郭（よくあるコントローラーの絵に合わせたもの）：ほぼ平らな上辺、肩ボタンの下で丸くなる角、
+    // 下へ広がる左右のグリップ、その間の平らな下辺。上辺の中央から下辺の中央までの左半分で、右半分はその鏡像。
+    static readonly Point Top=new(200,37);
+    static readonly (Point C1,Point C2,Point To)[] Half=[
+        (new(181.1,35.4),new(162.3,37.1),new(143.5,40)),
+        (new(50.7,51.2),new(51.7,65.6),new(51.5,66)),
+        (new(31.5,104.2),new(18.4,205.7),new(18.5,236)),
+        (new(17.5,278.8),new(33.4,286.7),new(58.5,286)),
+        (new(76.3,285.4),new(94.0,232.5),new(106.5,216)),
+        (new(107.0,215.4),new(118.5,210.0),new(118.5,210)),
+        (new(147.7,210.9),new(173.8,210.8),new(200.0,210))];
+    static Point Mirror(Point p)=>new(PadLayout.W-p.X,p.Y);
+    static Point Bezier(Point p0,Point c1,Point c2,Point p3,double t) {
+        double u=1-t;
+        return new(u*u*u*p0.X+3*u*u*t*c1.X+3*u*t*t*c2.X+t*t*t*p3.X,u*u*u*p0.Y+3*u*u*t*c1.Y+3*u*t*t*c2.Y+t*t*t*p3.Y);
+    }
+    /// <summary>左半分の輪郭の点（上辺の中央から、1 区間 40 点）。</summary>
+    static readonly List<Point> LeftPoints=MakeLeftPoints();
+    static List<Point> MakeLeftPoints() {
+        var points=new List<Point>{Top};var from=Top;
+        foreach(var (c1,c2,to) in Half){for(int i=1;i<=40;i++)points.Add(Bezier(from,c1,c2,to,i/40.0));from=to;}
+        return points;
+    }
+    static readonly Geometry Shell=MakeShell();
+    static Geometry MakeShell() {
+        var shell=new StreamGeometry();
+        using(var c=shell.Open()) {
+            c.BeginFigure(Top,true);
+            foreach(var (c1,c2,to) in Half)c.CubicBezierTo(c1,c2,to);
+            for(int i=Half.Length-1;i>=0;i--)c.CubicBezierTo(Mirror(Half[i].C2),Mirror(Half[i].C1),Mirror(i>0?Half[i-1].To:Top));
+            c.EndFigure(true);
+        }
+        return shell;
+    }
+    // The top of the body seen between the shoulder caps: a thin strip over the top edge.
+    // 肩ボタンの間に見える本体の上面：上辺の上の細い帯。
+    static readonly Geometry TopStrip=MakeTopStrip();
+    static Geometry MakeTopStrip() {
+        var edge=LeftPoints.Where(p=>p.X>=130 && p.Y<50).Concat(LeftPoints.Where(p=>p.X>130 && p.X<200 && p.Y<50).Select(Mirror)).OrderBy(p=>p.X).ToList();
+        var strip=new StreamGeometry();
+        using(var c=strip.Open()) {
+            c.BeginFigure(new(edge[0].X,edge[0].Y-3.5),true);
+            foreach(var p in edge.Skip(1))c.LineTo(new(p.X,p.Y-3.5));
+            foreach(var p in Enumerable.Reverse(edge))c.LineTo(p);
+            c.EndFigure(true);
+        }
+        return strip;
+    }
+    // Where each grip starts: a seam from the side down to the corner of the lower edge.
+    // グリップの境目：側面から下辺の角へ下りる線。
+    static readonly Geometry Seams=MakeSeams();
+    static Geometry MakeSeams() {
+        var seams=new StreamGeometry();
+        using(var c=seams.Open()) {
+            Point a=new(36,112),c1=new(60,146),c2=new(88,186),b=new(106,213);
+            c.BeginFigure(a,false);c.CubicBezierTo(c1,c2,b);c.EndFigure(false);
+            c.BeginFigure(Mirror(a),false);c.CubicBezierTo(Mirror(c1),Mirror(c2),Mirror(b));c.EndFigure(false);
+        }
+        return seams;
+    }
+    // A shoulder cap: the outline over the top corner pushed out, thickest two-fifths of the way from
+    // its inner end, thinning to nothing at both ends; the trigger is a taller one behind the bumper.
+    // 肩ボタン：上の角の輪郭を外へ押し出した形。内側の端から 5 分の 2 のところがいちばん厚く、両端で細くなる。
+    // トリガーはバンパーの奥にある、背の高いもの。
+    static readonly Dictionary<(Shape,bool),(Geometry Shape,Point Label)> Caps=[];
+    static (Geometry Shape,Point Label) Cap(Part p) {
+        if(Caps.TryGetValue((p.Shape,p.Right),out var made))return made;
+        bool trigger=p.Shape==Shape.Trigger;double thick=trigger?19:10,from=trigger?70:54,to=trigger?138:144;
+        var seg=LeftPoints.Take(90).Where(q=>q.X>=from && q.X<=to && q.Y<66).ToList();
+        Point Push(int i,double d) {
+            var a=seg[Math.Max(i-1,0)];var b=seg[Math.Min(i+1,seg.Count-1)];
+            double tx=b.X-a.X,ty=b.Y-a.Y,n=Math.Max(1e-9,Math.Sqrt(tx*tx+ty*ty));
+            return new(seg[i].X-ty/n*d,seg[i].Y+tx/n*d);
+        }
+        double Size(int i) {
+            double t=i/(double)(seg.Count-1),u=t<0.4?t/0.4:1+(t-0.4)/0.6;
+            return thick*Math.Pow(Math.Max(0,Math.Sin(Math.PI*u/2)),0.55);
+        }
+        var outline=Enumerable.Range(0,seg.Count).Select(i=>Push(i,Size(i))).Concat(Enumerable.Range(0,seg.Count).Reverse().Select(i=>Push(i,-1))).ToList();
+        int peak=(int)(seg.Count*0.4);var label=Push(peak,Size(peak)*(trigger?0.8:0.55));
+        if(p.Right){outline=outline.Select(Mirror).ToList();label=Mirror(label);}
+        var shape=new StreamGeometry();
+        using(var c=shape.Open()){c.BeginFigure(outline[0],true);foreach(var q in outline.Skip(1))c.LineTo(q);c.EndFigure(true);}
+        return Caps[(p.Shape,p.Right)]=(shape,label);
+    }
+    Part? At(Point p) {
+        var d=new Point((p.X-origin.X)/scale,(p.Y-origin.Y)/scale);
+        // The caps by their shape (the bumper over the trigger), the rest by their area.
+        return parts.LastOrDefault(x=>x.Controls.Length>0 && x.Shape is not (Shape.Trigger or Shape.Bumper) && Paint.Of(x.Area).Inflate(3).Contains(d))
+            ??parts.Where(x=>x.Controls.Length>0 && x.Shape is Shape.Trigger or Shape.Bumper).OrderBy(x=>x.Shape==Shape.Trigger).FirstOrDefault(x=>Cap(x).Shape.FillContains(d));
+    }
     protected override void OnPointerMoved(PointerEventArgs e) {
         base.OnPointerMoved(e);
         var p=At(e.GetPosition(this));Cursor=p is null?null:new Cursor(StandardCursorType.Hand);
@@ -116,7 +257,7 @@ internal sealed class PadWindow : AppWindow
     readonly Button learn,skip,stopLearn;
     Dictionary<string,int>? learning;
     int learnStep;
-    bool filling,scanning;
+    bool filling,scanning,testOnly;
     sealed record Item(string Value,string Text){public override string ToString()=>Text;}
     /// <summary>キーの一覧：割り当てない、と本体のキーすべて。</summary>
     static readonly Item[] KeyItems=[new("",L.T("（なし）","(none)")),..Keyboard.Matrix.SelectMany(r=>r).Where(k=>k.Length>0).Select(k=>new Item(k,k switch{"UP"=>"↑","DOWN"=>"↓","LEFT"=>"←","RIGHT"=>"→","ON/BRK"=>"ON (BREAK)",_=>k}))];
@@ -163,10 +304,14 @@ internal sealed class PadWindow : AppWindow
         return null;
     }
     async Task Rescan() {
-        if(scanning)return;
+        if(scanning || testOnly)return;
         scanning=true;
-        try{devices=await Task.Run(GamePad.Scan);}catch(Exception){devices=[];}
+        List<PadDevice> found;
+        try{found=await Task.Run(GamePad.Scan);}catch(Exception){found=[];}
         scanning=false;
+        // A test showing a made-up pad keeps it (TestShow). 試験が作り物のコントローラーを見せているときは、それのまま。
+        if(testOnly)return;
+        devices=found;
         filling=true;
         var items=new List<Item>{new("",L.T("自動（最初に見つかったもの）","Automatic (the first one found)"))};
         items.AddRange(devices.Select(d=>new Item(d.Id,d.Name)));
@@ -239,6 +384,24 @@ internal sealed class PadWindow : AppWindow
         pressedLine.Foreground=Paint.Solid(now.Length==0?Ui.SubText:Ui.Accent);
         foreach(var (id,row) in made)row.Row.Background=pressed.Contains(id)?Paint.Solid(Color.FromArgb(60,Ui.Accent.R,Ui.Accent.G,Ui.Accent.B)):Brushes.Transparent;
     }
+    // For the tests: a made-up pad shown as if plugged in (no scanning or reading after it), its buttons pressed, the table.
+    // 試験用：作り物のコントローラーをつながっているものとして見せ（そのあとは探さず読まない）、ボタンを押し、表を読む。
+    /// <summary>テスト用：d をつながっているコントローラーとして見せる（null なら見つからないとき）。</summary>
+    internal void TestShow(PadDevice? d){live.Stop();find.Stop();testOnly=true;learning=null;devices=d is null?[]:[d];config.Device="";shown=null;ShowDevice();}
+    internal string[] TestRows=>[..made.Keys];
+    internal PadConfig TestConfig=>config;
+    internal PadPicture TestView=>view;
+    internal string TestPressedLine=>pressedLine.Text??"";
+    internal bool TestLearning=>learning is not null;
+    /// <summary>テスト用：ids を押して、axes に倒している（ほかは離している）。</summary>
+    internal void TestPress(PadAxes a,params string[] ids){a.CopyTo(axes);pressed.Clear();pressed.UnionWith(ids);view.SetState(pressed,axes);Highlight();}
+    internal void TestPress(params string[] ids)=>TestPress(new PadAxes(),ids);
+    /// <summary>テスト用：その操作の行が光っているか。</summary>
+    internal bool TestLit(string id)=>made[id].Row.Background is ISolidColorBrush{Color.A:>0};
+    /// <summary>テスト用：その操作の行で、同時に押すキーと本体のキーを選ぶ。</summary>
+    internal void TestSet(string id,string modifier,string key){var row=made[id];row.Modifier.SelectedItem=Modifiers.First(i=>i.Value==modifier);row.Key.SelectedItem=KeyItems.First(i=>i.Value==key);}
+    /// <summary>テスト用：位置合わせで、聞かれた順にボタンを押す（0 は「とばす」）。</summary>
+    internal void TestLearn(params int[] presses){StartLearn();foreach(int b in presses)if(b>0)Learn(b);else{learnStep++;ShowLearn();}}
     void StartLearn() {
         if(shown is not {Kind:PadKind.DirectInput})return;
         learning=[];learnStep=0;learn.IsVisible=false;skip.IsVisible=stopLearn.IsVisible=true;ShowLearn();

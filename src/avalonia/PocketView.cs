@@ -91,6 +91,8 @@ internal sealed class PocketView : Panel
     Rect ToView(Rect r)=>new(Ox+r.X*Zoom,Oy+r.Y*Zoom,r.Width*Zoom,r.Height*Zoom);
     /// <summary>LCD と表示シンボルの範囲（コントロールの座標）。</summary>
     internal Rect LcdArea=>ToView(LcdRegion);
+    /// <summary>LCD のドット（240×32）の範囲（コントロールの座標）。</summary>
+    internal Rect DotArea=>ToView(DotRegion);
     /// <summary>仮想の座標の点を、コントロールの座標にする。</summary>
     internal Point ToView(double x,double y)=>new(Ox+x*Zoom,Oy+y*Zoom);
 
@@ -102,7 +104,7 @@ internal sealed class PocketView : Panel
         return null;
     }
     /// <summary>表示している絵の範囲。本体だけならケースの外形、画面だけなら全体。</summary>
-    Rect PictureArea=>screenOnly?new Rect(Bounds.Size):ToView(IsWide?new Rect(2,2,856,394):new Rect(8,13,728,374));
+    internal Rect PictureArea=>screenOnly?new Rect(Bounds.Size):ToView(IsWide?new Rect(2,2,856,394):new Rect(8,13,728,374));
     /// <summary>点が絵のどの端にあるか（端でなければ null）。キーの上は端にしない。</summary>
     internal WindowEdge? EdgeAt(Point p) {
         if(!Resizable)return null;
@@ -150,11 +152,16 @@ internal sealed class PocketView : Panel
     bool shownAny;
     /// <summary>LCD を描き直させた回数（テスト用）。</summary>
     internal int LcdRepaints;
+    /// <summary>テスト用：ドットの濃さ（0〜255）と、今滑っているドットの数。</summary>
+    internal byte TestShade(int index)=>motion.Shade[index];
+    internal int TestSliding=>motion.Slides.Count;
     /// <summary>LCD を読み直したあとに呼ぶ：ドットか表示シンボルが変わっていれば、それだけを描き直させる。</summary>
     /// <returns>残像のドットがまだ変わっている途中か（なら、次のコマも呼ぶ）</returns>
-    internal bool UpdateLcd() {
+    internal bool UpdateLcd()=>UpdateLcd(clock.Elapsed.TotalSeconds);
+    /// <summary>UpdateLcd を、時刻 now（秒）のこととして行う（テストが時刻を決める）。</summary>
+    internal bool UpdateLcd(double now) {
         if(Core is null)return false;
-        bool settling=motion.Settle(clock.Elapsed.TotalSeconds,Core.Duty);
+        bool settling=motion.Settle(now,Core.Duty);
         var symbols=Symbols;
         if(!shownAny || symbols!=shownSymbols){shownSymbols=symbols;symbolLayer.InvalidateVisual();}
         if(shownAny && !motion.OffsetsChanged && motion.Shade.AsSpan().SequenceEqual(shown))return settling;

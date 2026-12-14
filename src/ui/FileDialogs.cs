@@ -2,21 +2,23 @@
 using System.Runtime.InteropServices;
 namespace PokeCom;
 
-// WinForms' OpenFileDialog cannot carry a control of its own, but the Windows
-// dialog under it can (IFileDialogCustomize): "Load program" adds its "run after
+// Moved from src/desktop (2026-12-13); the Avalonia program uses it on Windows.
+// The system's file window as Avalonia opens it cannot carry a control of its own, but
+// Windows' own dialog can (IFileDialogCustomize): "Load program" adds its "run after
 // loading" check box there, next to the Open button, as Windows' own dialogs do.
-// WinForms の OpenFileDialog には自分のコントロールを足せないが、下にある Windows のダイアログ（IFileDialogCustomize）には足せる。
-/// <summary>チェックボックス付きの「ファイルを開く」ウィンドウ。</summary>
+// Avalonia が開くファイルの窓には自分のコントロールを足せないが、Windows のダイアログ（IFileDialogCustomize）には足せる。
+/// <summary>チェックボックス付きの「ファイルを開く」ウィンドウ（Windows だけ）。</summary>
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal static class FileDialogs
 {
     /// <summary>ファイルを1つ選ばせる。ウィンドウの下にチェックボックスを1つ出す。</summary>
-    /// <param name="owner">持ち主のウィンドウ</param>
+    /// <param name="owner">持ち主のウィンドウのハンドル</param>
     /// <param name="filters">種類の一覧（表示名とパターン。パターンは ; で区切る）</param>
     /// <param name="folder">はじめに開くフォルダ（空なら Windows に任せる）</param>
     /// <param name="checkText">チェックボックスの文字</param>
     /// <param name="check">チェックの初めの状態。閉じたときの状態が返る</param>
     /// <returns>選んだファイル（やめたら null）</returns>
-    internal static string? OpenWithCheck(IWin32Window owner,(string Name,string Pattern)[] filters,string folder,string checkText,ref bool check) {
+    internal static string? OpenWithCheck(IntPtr owner,(string Name,string Pattern)[] filters,string folder,string checkText,ref bool check) {
         var dialog=(IFileDialog)new FileOpenDialogClass();
         try {
             dialog.SetOptions(FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|FOS_FILEMUSTEXIST|FOS_NOCHANGEDIR);
@@ -28,7 +30,7 @@ internal static class FileDialogs
             }
             var custom=(IFileDialogCustomize)dialog;
             custom.AddCheckButton(CheckId,checkText,check);
-            int hr=dialog.Show(owner.Handle);
+            int hr=dialog.Show(owner);
             if(hr!=0)return null;
             custom.GetCheckButtonState(CheckId,out check);
             dialog.GetResult(out var result);

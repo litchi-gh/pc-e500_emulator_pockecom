@@ -30,6 +30,8 @@ internal sealed class SettingsWindow : AppWindow
             ?L.T("実機は 64KB。128・256KB は増設改造に合わせた値です。容量ごとに内容を残し、変えると再起動します。","The machine has 64KB; 128 and 256KB match the expansion mod. Kept per capacity; a change restarts.")
             :L.T("容量ごとに内容を残し、変えると再起動します。8・16KB では BASIC の空きが少なくなります。","Kept per capacity; a change restarts. 8 and 16KB leave little room for BASIC.");
     }
+    /// <summary>テスト用：今の設定にウィンドウの値を重ねたもの（「適用」で渡すもの）。</summary>
+    internal HardwareSettings TestOver(HardwareSettings current)=>Over(current);
     HardwareSettings Over(HardwareSettings current)=>current with{
         InternalKB=(int)internalRam.SelectedItem!,CardPath=(cardPath.Text??"").Trim(),DiskEnabled=disk.IsChecked==true,DiskReadOnly=protect.IsChecked==true,
         DiskFolder=folder.Text??"",Muted=muted.IsChecked==true,Volume=(int)(volume.Value??50),CheckUpdates=checkUpdates.IsChecked==true,AutoPowerOff=autoOff.IsChecked==true,TopMost=topMost.IsChecked==true,
@@ -77,12 +79,16 @@ internal sealed class SettingsWindow : AppWindow
     /// <summary>新しい RAM カードの容量を聞く（やめたら null）。</summary>
     async Task<int?> AskSize() {
         int? answer=null;
+        var window=SizeWindow(kb=>answer=kb);await window.ShowDialog(this);return answer;
+    }
+    /// <summary>新しい RAM カードの容量を聞くウィンドウ（OK で chosen に容量を渡して閉じる。マニュアルの画像にも使う）。</summary>
+    internal static AppWindow SizeWindow(Action<int> chosen) {
         var window=new AppWindow(L.T("RAMカード作成","Create RAM card"),430);
         var size=new ComboBox{Width=120,ItemsSource=HardwareSettings.Sizes,SelectedItem=64};
-        var ok=Ui.Button("OK",()=>{answer=(int)size.SelectedItem!;window.Close();},true);ok.IsDefault=true;
+        var ok=Ui.Button("OK",()=>{chosen((int)size.SelectedItem!);window.Close();},true);ok.IsDefault=true;
         var dock=new DockPanel();var footer=Ui.Footer(null,ok,Ui.Button(L.T("キャンセル","Cancel"),window.Close));DockPanel.SetDock(footer,Dock.Bottom);dock.Children.Add(footer);
         dock.Children.Add(new StackPanel{Margin=new Thickness(18,16),Spacing=8,Children={Ui.Row(Ui.Label(L.T("容量 (KB)","Capacity (KB)"),100),size),Ui.Note(L.T("全バイト FF の空カードを作ります。装着後、最初の PF1 で初期化されます。","A blank card of FF bytes. The first PF1 after attaching formats it."))}});
-        window.Content=dock;await window.ShowDialog(this);return answer;
+        window.Content=dock;return window;
     }
 }
 
@@ -112,6 +118,10 @@ internal sealed class DisplayWindow : AppWindow
         afterimage.IsCheckedChanged+=(_,_)=>{if(!syncing)AfterimageChanged?.Invoke(afterimage.IsChecked==true);};
         for(int i=0;i<views.Length;i++){var v=(WindowView)i;var b=views[i];b.IsCheckedChanged+=(_,_)=>{if(!syncing && b.IsChecked==true)ViewChanged?.Invoke(v);};}
     }
+    /// <summary>テスト用：液晶の表示とコントラストを選ぶ（押したときと同じに知らせる）。</summary>
+    internal void TestSet(bool realLcd,int lcdContrast){(realLcd?real:packed).IsChecked=true;contrast.Value=lcdContrast;}
+    /// <summary>テスト用：ウィンドウの表示を選ぶ。</summary>
+    internal void TestView(WindowView view)=>views[(int)view].IsChecked=true;
     /// <summary>表示を今の値に合わせる（メインウィンドウ側で変わったとき）。変更は知らせない。</summary>
     internal void Sync(bool realLcd,int lcdContrast,WindowView view,bool lcdAfterimage) {
         syncing=true;
@@ -179,10 +189,13 @@ internal sealed class MachineCodeWindow : AppWindow
 {
     /// <summary>「適用」で呼ぶ処理（新しい大きさ）。false ならウィンドウを閉じない。</summary>
     internal Func<int,Task<bool>>? Apply;
+    readonly TextBox size=new(){Width=100,FontFamily=Ui.Mono};
+    /// <summary>テスト用：大きさの欄を value（16進で表示）にする。</summary>
+    internal void TestSet(int value)=>size.Text=value.ToString("X");
     internal MachineCodeWindow(List<Region> layout,int current,int largest) : base(L.T("機械語エリア","Machine-code area"),640) {
         var now=new MemoryBar{Emphasis=RegionKind.MachineCode,Legend=false};var after=new MemoryBar{Emphasis=RegionKind.MachineCode};
         var title=Ui.Heading("");var bytes=Ui.Label("");
-        var size=new TextBox{Width=100,FontFamily=Ui.Mono,Text=current.ToString("X")};
+        size.Text=current.ToString("X");
         int Value()=>int.TryParse(size.Text,System.Globalization.NumberStyles.HexNumber,null,out int v)?Math.Clamp(v,0,Math.Max(current,largest)):current;
         void Show() {
             int value=Value();
@@ -209,6 +222,8 @@ internal sealed class UpdateWindow : AppWindow
     internal bool Skip {get;private set;}
     /// <summary>新しい版を入れ終えたか（エミュレータを起動し直す）。</summary>
     internal bool Updated {get;private set;}
+    /// <summary>新しいインストーラーを起動したか（Windows。エミュレータは状態を保存して終わる）。</summary>
+    internal bool Started {get;private set;}
     CancellationTokenSource? download;
     bool busy,installing;
     /// <summary>ウィンドウを作る。</summary>
@@ -220,6 +235,9 @@ internal sealed class UpdateWindow : AppWindow
         var notes=new TextBox{IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),Text=(release.Notes.Length>0?release.Notes:release.Name).Replace("\r\n","\n")};
         var how=Ui.Note(way switch {
             UpdateWay.Script=>L.T("「インストール」を押すと、新しいバージョンをダウンロードして、リリースのものと同じか（SHA-256）を確かめ、install.sh で今のフォルダに上書きしてから起動し直します。ROM・RAM・設定はそのまま残ります。","Install downloads the new version, checks that it is the release's own (SHA-256), puts it over this folder with install.sh and starts the emulator again. ROMs, RAM and settings stay."),
+            // The installed copy on Windows updates by running the new installer, the zip copy by unpacking over itself.
+            UpdateWay.Installer=>L.T("「インストール」を押すと、新しいインストーラー（-setup.exe）をダウンロードして、リリースのものと同じか（SHA-256）を確かめてから起動します。エミュレータは状態を保存して終わります。ROM・RAM・設定はそのまま残ります。","Install downloads the new installer (-setup.exe), checks that it is the release's own (SHA-256) and starts it. The emulator saves its state and quits. ROMs, RAM and settings stay."),
+            _ when OperatingSystem.IsWindows()=>L.T("更新：エミュレータを終了して、ダウンロードした zip を今の PC-E500.exe のフォルダに上書きで展開します。ROM・RAM・設定はそのまま残ります。インストーラー版（-setup.exe）なら、次からはこの画面から更新できます。","To update: quit the emulator and unpack the downloaded zip over the folder of PC-E500.exe. ROMs, RAM and settings stay. With the installer version (-setup.exe), updates can be started from here."),
             UpdateWay.DebCommand=>L.T("更新：エミュレータを終了して、端末で次のコマンドを実行します（.deb で入れたときのもの）。ROM・RAM・設定はそのまま残ります。","To update: quit the emulator and run this command in a terminal (for a copy put in with the .deb). ROMs, RAM and settings stay."),
             _=>L.T("更新：エミュレータを終了して、ダウンロードしたものを今のフォルダに上書きで展開します。ROM・RAM・設定はそのまま残ります。","To update: quit the emulator and unpack the download over its folder. ROMs, RAM and settings stay.")});
         how.Margin=new Thickness(0,8,0,0);
@@ -248,6 +266,25 @@ internal sealed class UpdateWindow : AppWindow
                 } finally {
                     download.Dispose();download=null;busy=installing=false;
                     if(!Updated){main.Content=label;main.IsEnabled=open.IsEnabled=skip.IsEnabled=true;}
+                }
+            },true);
+        } else if(way==UpdateWay.Installer) {
+            string label=L.T("インストール","Install");
+            main=Ui.Button(label,async ()=>{
+                if(busy)return;
+                busy=true;main!.IsEnabled=open.IsEnabled=skip.IsEnabled=false;
+                download=new CancellationTokenSource();
+                // The button shows how far the download is.
+                var progress=new Progress<double>(p=>main.Content=$"{p:P0}");
+                try {
+                    await UpdateCheck.StartInstallerAsync(release,progress,download.Token);
+                    Started=true;busy=false;Close();
+                } catch(OperationCanceledException) {
+                } catch(Exception ex) {
+                    await Ask.Message(this,ex.Message);
+                } finally {
+                    download.Dispose();download=null;busy=false;
+                    if(!Started){main.Content=label;main.IsEnabled=open.IsEnabled=skip.IsEnabled=true;}
                 }
             },true);
         } else if(way==UpdateWay.DebCommand) {

@@ -74,11 +74,27 @@ internal sealed class PadConfig
         }
         // The number keys first: they are the default.
         return [
-            Make(L.T("テンキー 2・4・6・8","Number keys 2/4/6/8"),"8","2","4","6",("X","5"),("Y","0"),("Button3","5"),("Button4","0")),
-            Make(L.T("カーソルキー","Cursor keys"),"UP","DOWN","LEFT","RIGHT",("X","SHIFT"),("Y","2ndF")),
+            Make(L.T(BuiltinNames[0].Ja,BuiltinNames[0].En),"8","2","4","6",("X","5"),("Y","0"),("Button3","5"),("Button4","0")),
+            Make(L.T(BuiltinNames[1].Ja,BuiltinNames[1].En),"UP","DOWN","LEFT","RIGHT",("X","SHIFT"),("Y","2ndF")),
         ];
     }
+    /// <summary>最初に用意するプリセットの名前（日本語と英語）。</summary>
+    internal static readonly (string Ja,string En)[] BuiltinNames=[("テンキー 2・4・6・8","Number keys 2/4/6/8"),("カーソルキー","Cursor keys")];
     internal static PadConfig Defaults() {var list=Builtin();return new(){Presets=list,Active=list[0].Name};}
+
+    // The file keeps the name in the language it was made in; the two presets that
+    // come with the emulator are shown in the language now in use. A preset the
+    // user has already given that name is left alone.
+    /// <summary>最初に用意したプリセットの名前を今の表示言語にする（もう一方の言語の名前のものだけ。同じ名前がすでにあれば変えない）。</summary>
+    internal PadConfig NameBuiltins() {
+        foreach(var (ja,en) in BuiltinNames) {
+            string want=L.T(ja,en),other=L.En?ja:en;
+            if(Presets.Any(p=>p.Name==want) || Presets.FirstOrDefault(p=>p.Name==other) is not {} preset)continue;
+            preset.Name=want;
+            if(Active==other)Active=want;
+        }
+        return this;
+    }
 
     /// <summary>読み込んだ値を直す：プリセットがなければ既定、名前の重なりや空の名前、知らないキーの割り当てを除く。</summary>
     internal PadConfig Repair() {

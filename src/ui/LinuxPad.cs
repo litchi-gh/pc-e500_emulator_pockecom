@@ -51,7 +51,7 @@ internal static partial class GamePad
         return n<0?"":Encoding.UTF8.GetString(name).TrimEnd('\0').Trim();
     }
     /// <summary>今つながっているコントローラーの一覧（ゲームパッドが先）。</summary>
-    internal static List<PadDevice> Scan() {
+    static List<PadDevice> ScanLinux() {
         var list=new List<PadDevice>();
         if(!OperatingSystem.IsLinux())return list;
         try {
@@ -79,7 +79,7 @@ internal static partial class GamePad
     }
     /// <summary>押されている操作を読む。</summary>
     /// <returns>読めたか（外されていれば false）</returns>
-    internal static bool Read(PadDevice device,HashSet<string> pressed,PadAxes? axes=null) {
+    static bool ReadLinux(PadDevice device,HashSet<string> pressed,PadAxes? axes=null) {
         pressed.Clear();axes?.Clear();
         if(!OperatingSystem.IsLinux())return false;
         lock(gate) {

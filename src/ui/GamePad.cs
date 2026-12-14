@@ -52,6 +52,20 @@ internal static partial class GamePad
     const int StickThreshold=16384,TriggerThreshold=100;
     /// <summary>設定のコントローラー（"" なら一覧の最初）を一覧から選ぶ。</summary>
     internal static PadDevice? Pick(List<PadDevice> found,string id)=>id.Length==0?found.FirstOrDefault():found.FirstOrDefault(d=>d.Id==id);
+    // The system's own part: XInput and winmm on Windows (WindowsPad.cs), the kernel's joysticks on Linux (LinuxPad.cs).
+    // システムごとの部分：Windows は XInput と winmm（WindowsPad.cs）、Linux はカーネルのジョイスティック（LinuxPad.cs）。
+    /// <summary>今つながっているコントローラーの一覧（このシステムで読めるもの）。</summary>
+    internal static List<PadDevice> Scan()=>OperatingSystem.IsWindows()?ScanWindows():OperatingSystem.IsLinux()?ScanLinux():[];
+    /// <summary>押されている操作を読む。</summary>
+    /// <param name="device">コントローラー</param>
+    /// <param name="pressed">押されている操作を入れる（先に空にする）</param>
+    /// <param name="axes">スティックとトリガーの量を入れる（要らなければ null）</param>
+    /// <returns>読めたか（外されていれば false）</returns>
+    internal static bool Read(PadDevice device,HashSet<string> pressed,PadAxes? axes=null) {
+        if(OperatingSystem.IsWindows())return ReadWindows(device,pressed,axes);
+        if(OperatingSystem.IsLinux())return ReadLinux(device,pressed,axes);
+        pressed.Clear();axes?.Clear();return false;
+    }
 
     static void Stick(short x,short y,string name,HashSet<string> pressed) {
         if(x<=-StickThreshold)pressed.Add(name+"Left");else if(x>=StickThreshold)pressed.Add(name+"Right");
