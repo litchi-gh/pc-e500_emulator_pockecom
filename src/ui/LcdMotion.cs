@@ -16,7 +16,7 @@ internal sealed class LcdMotion
     // 残像（フレーム補完）：ドットごとに濃さを持ち、点く・消えるを数コマかけて変える（実機の液晶の遅い反応と同じ）。
     // 以前の 25ms・50ms では消えるドットが4コマほど残り、動くものが尾を引いたので、2コマほどで消えるようにした。
     const double RiseSeconds=0.010,FallSeconds=0.020;
-    bool afterimage;
+    bool afterimage,real;
     /// <summary>ドットの濃さ（0〜1）と、それを 0〜255 にしたもの（描くのはこちら）。</summary>
     readonly float[] level=new float[240*32];
     readonly byte[] shade=new byte[240*32];
@@ -25,13 +25,111 @@ internal sealed class LcdMotion
     internal byte[] Shade=>shade;
     /// <summary>残像を使うか。</summary>
     internal bool Afterimage=>afterimage;
+    /// <summary>残像が実機に近いものか（でなければ、見やすい残像と動きの補完）。</summary>
+    internal bool Real=>real;
     /// <summary>残像を切り替える。切り替えたら、今の絵から始め直す。</summary>
-    internal void SetAfterimage(bool on){if(afterimage==on)return;afterimage=on;levelAt=-1;}
+    /// <param name="on">残像を使うか</param>
+    /// <param name="realLike">実機に近い残像にするか（でなければ、見やすい残像と動きの補完）</param>
+    internal void SetAfterimage(bool on,bool realLike=false) {
+        if(afterimage==on && real==realLike)return;
+        afterimage=on;real=realLike;levelAt=-1;
+        offsetsChanged=slides.Count>0;slides.Clear();
+    }
+    // The real-like afterimage, as filmed on a PC-E500 and a PC-E650 (120 frames a
+    // second, analysed against the same test program): the darkness D of a dot
+    // (the share of the light it takes, full on = 1) moves by itself. Driven on it
+    // rises at a (1-D)^q, driven off it falls at b D^s; the E500's glass rises
+    // almost evenly and falls almost exponentially, the E650's rises fast and falls
+    // slowly. The drive is what the LCD's scan took (Core.Scan), so a start line
+    // switched near the frame rate beats as on the real glass. A dot also darkens
+    // a little with the dots on in the other half of its segment line (crosstalk;
+    // the line runs through column x of one half and 239-x of the other): seen =
+    // D + X (1-D) share, share the darkness of that other column, as fitted.
+    // 実機に近い残像（PC-E500 と PC-E650 を毎秒 120 コマで撮って、同じ試験プログラムで測った）：ドットの濃さ D（光の量で、
+    // 全点灯を 1）そのものが動く。点けているときは a (1−D)^q、消しているときは b D^s の速さ。E500 の液晶は点くのがほぼ一定の
+    // 速さで、消えるのはほぼ指数関数。E650 の液晶は速く点き、遅く消える。駆動は液晶の走査が取ったもの（Core.Scan）なので、
+    // フレームに近い周期で開始ラインを切り替えると、実機と同じくうなる。ドットは、同じ縦の線（左右の半分で x 列と
+    // 239−x 列）の反対の半分の点いたドットの割合で少し濃く見える（クロストーク）。見える濃さ = D + X (1−D) 割合
+    // （割合は反対の列の濃さの平均。撮った値を合わせたときと同じ形）。
+    /// <summary>実機に近い残像の液晶の値（点く速さ a・q、消える速さ b・s、クロストーク X）。</summary>
+    internal readonly record struct Glass(double A,double Q,double B,double S,double X);
+    /// <summary>PC-E500 系統（PC-E500・E550・1480U・1490U・1490UII）と、PC-E650 系統（PC-E650・E500S・U6000）の液晶。</summary>
+    internal static readonly Glass E500Glass=new(12.10,0.774,13.08,1.192,0.106),E650Glass=new(32.49,1.253,6.00,0.251,0.287);
+    const int CurveSteps=1024;
+    readonly float[] dark=new float[240*32];
+    readonly float[] columnShare=new float[240];
+    bool darkFor650;
+    static readonly byte[] RealShade=MakeRealShade();
+    /// <summary>見える濃さ（光の量。CurveSteps 段）から、描く濃さ（0〜255、ガラスとインクの色を混ぜる割合）への表。</summary>
+    static byte[] MakeRealShade() {
+        static double Linear(int c){double v=c/255.0;return v<=0.04045?v/12.92:Math.Pow((v+0.055)/1.055,2.4);}
+        static double Encode(double v)=>v<=0.0031308?v*12.92:1.055*Math.Pow(v,1/2.4)-0.055;
+        static double Light(System.Drawing.Color c)=>0.2126*Linear(c.R)+0.7152*Linear(c.G)+0.0722*Linear(c.B);
+        double glass=Light(LcdGlass.Glass),ink=Light(LcdGlass.Ink),e0=Encode(glass),e1=Encode(ink);
+        var table=new byte[CurveSteps];
+        for(int i=0;i<CurveSteps;i++) {
+            double d=i/(double)(CurveSteps-1),mix=(e0-Encode(glass-d*(glass-ink)))/(e0-e1);
+            table[i]=(byte)Math.Clamp(Math.Round(mix*255),0,255);
+        }
+        return table;
+    }
+    /// <summary>点けたまま t 秒たったときの濃さ。</summary>
+    static float Rise(float d,double t,in Glass g) {
+        if(d>=1 || t<=0)return d;
+        double x=1-d,v;
+        if(Math.Abs(g.Q-1)<1e-6)v=x*Math.Exp(-g.A*t);
+        else if(g.Q<1){double w=Math.Pow(x,1-g.Q)-(1-g.Q)*g.A*t;v=w>0?Math.Pow(w,1/(1-g.Q)):0;}
+        else v=Math.Pow(Math.Pow(x,1-g.Q)+(g.Q-1)*g.A*t,1/(1-g.Q));
+        return (float)(1-v);
+    }
+    /// <summary>消したまま t 秒たったときの濃さ。</summary>
+    static float Fall(float d,double t,in Glass g) {
+        if(d<=0 || t<=0)return d;
+        if(Math.Abs(g.S-1)<1e-6)return (float)(d*Math.Exp(-g.B*t));
+        if(g.S<1){double w=Math.Pow(d,1-g.S)-(1-g.S)*g.B*t;return w>0?(float)Math.Pow(w,1/(1-g.S)):0;}
+        return (float)Math.Pow(Math.Pow(d,1-g.S)+(g.S-1)*g.B*t,1/(1-g.S));
+    }
+    /// <summary>実機に近い残像：濃さを、行が選ばれたときの点・消の割合に向けて now までの時間だけ進める。</summary>
+    bool SettleReal(double now,byte[] scan,bool e650) {
+        var g=e650?E650Glass:E500Glass;
+        bool restart=levelAt<0 || now<levelAt || darkFor650!=e650;
+        double dt=restart?0:Math.Min(now-levelAt,1);
+        levelAt=now;darkFor650=e650;
+        bool settling=false;
+        for(int i=0;i<dark.Length;i++) {
+            float d=dark[i];int s=scan[i];
+            if(restart){dark[i]=s/255f;continue;}
+            if(s==0 && d==0 || s==255 && d==1)continue;
+            // On for its share of the time, off for the rest, the off time split around the on time.
+            // 点けていた割合の時間だけ点け、残りは消す（消す時間はその前後に半分ずつ）。
+            double on=dt*s/255,off=(dt-on)/2;
+            d=Fall(Rise(Fall(d,off,g),on,g),off,g);
+            // Within half a step of the last shade, it is there.
+            if(s==0 && d<0.5f/255)d=0;else if(s==255 && d>1-0.5f/255)d=1;else settling=true;
+            dark[i]=d;
+        }
+        for(int x=0;x<240;x++) {
+            float sum=0;
+            for(int y=0;y<32;y++)sum+=dark[y*240+x];
+            columnShare[x]=sum/32;
+        }
+        for(int i=0;i<dark.Length;i++) {
+            int x=i%240;float d=dark[i],look=d+(float)g.X*(1-d)*columnShare[239-x];
+            shade[i]=RealShade[(int)(Math.Clamp(look,0,1)*(CurveSteps-1)+0.5f)];
+        }
+        return settling;
+    }
     readonly byte[] seen=new byte[240*32];
     /// <summary>ドットの濃さを、LCD のドットに向けて now までの時間だけ進める（残像を使わなければ、そのまま写す）。</summary>
     /// <param name="duty">前に読んでから点いていた時間の割合（0〜255）。目指す濃さ。点滅で出す灰色もこれで出る</param>
+    /// <param name="scan">前に読んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255。実機に近い残像で使う）</param>
+    /// <param name="e650">PC-E650 系統（PC-E650・E500S・U6000）の液晶か（実機に近い残像で使う）</param>
     /// <returns>まだ変わっている途中のドットがあるか</returns>
-    internal bool Settle(double now,byte[] duty) {
+    internal bool Settle(double now,byte[] duty,byte[] scan,bool e650=false) {
+        if(afterimage && real) {
+            offsetsChanged=slides.Count>0;slides.Clear();
+            return SettleReal(now,scan,e650);
+        }
         // Motion is looked for in the dots more on than off, not in the dots of
         // this instant: a grey blinks every frame, and its blinking is no move.
         // 動きは、その瞬間のドットではなく、半分より長く点いていたドットで見る（灰色の点滅を動きと取り違えない）。

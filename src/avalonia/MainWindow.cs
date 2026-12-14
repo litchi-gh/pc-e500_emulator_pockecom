@@ -88,7 +88,7 @@ internal sealed partial class MainWindow : Window
         padConfig.NameBuiltins();
         if(string.IsNullOrWhiteSpace(settings.DiskFolder))settings=settings with{DiskFolder=Path.Combine(root,"drive-x")};
         audio=ISound.Open();audio.Muted=settings.Muted;audio.Volume=settings.Volume/100f;
-        surface.SetModel(settings.Appearance);surface.SetLcd(settings.LcdDotLines,settings.LcdContrast);surface.SetAfterimage(settings.LcdAfterimage);
+        surface.SetModel(settings.Appearance);surface.SetLcd(settings.LcdDotLines,settings.LcdContrast);surface.SetAfterimage(settings.LcdAfterimage,settings.LcdAfterimageReal);
         Title=TitleOf(settings.Appearance);FontFamily=Paint.Ui;FontSize=13;
         Background=Paint.Solid(Ui.Window);
         if(typeof(MainWindow).Assembly.GetManifestResourceStream("pc-e500.png") is {} icon)using(icon)Icon=new WindowIcon(icon);
@@ -316,8 +316,9 @@ internal sealed partial class MainWindow : Window
         // The real LCD and the contrast go to the file when the window closes, as the WinForms program did; a slider's every step is not written.
         // リアル表示とコントラストは、WinForms 版と同じく窓を閉じたときにファイルへ書く（つまみを動かすたびには書かない）。
         var w=ShowWindow("display",()=>{var d=new DisplayWindow();d.Closed+=(_,_)=>SaveSettings();return d;});
-        w.LcdChanged=SetLcd;w.AfterimageChanged=on=>{surface.SetAfterimage(on);settings=settings with{LcdAfterimage=on};SaveSettings();};w.ViewChanged=SetView;
-        w.Sync(surface.RealLcd,surface.Contrast,view,settings.LcdAfterimage);
+        w.LcdChanged=SetLcd;w.ViewChanged=SetView;
+        w.AfterimageChanged=(on,real)=>{surface.SetAfterimage(on,real);settings=settings with{LcdAfterimage=on,LcdAfterimageReal=on?real:settings.LcdAfterimageReal};SaveSettings();};
+        w.Sync(surface.RealLcd,surface.Contrast,view,settings.LcdAfterimage,settings.LcdAfterimageReal);
     }
     void SetLcd(bool real,int contrast){surface.SetLcd(real,contrast);settings=settings with{LcdDotLines=surface.RealLcd,LcdContrast=surface.Contrast};}
     void ShowDisk()=>ShowWindow("disk",()=>new DiskWindow(()=>core,()=>settings.DiskFolder));
@@ -708,7 +709,7 @@ internal sealed partial class MainWindow : Window
             if(normalMaximized)WindowState=WindowState.Maximized;
             RememberView();SaveSettings();
         } else _=Settle(zoom,anchor);
-        if(windows.TryGetValue("display",out var open) && open is DisplayWindow d)d.Sync(surface.RealLcd,surface.Contrast,view,settings.LcdAfterimage);
+        if(windows.TryGetValue("display",out var open) && open is DisplayWindow d)d.Sync(surface.RealLcd,surface.Contrast,view,settings.LcdAfterimage,settings.LcdAfterimageReal);
         // Without or with its frame the window is a new one to the window manager, which may put it behind.
         Activate();surface.Focus();
     }
@@ -769,7 +770,7 @@ internal sealed partial class MainWindow : Window
 
     // --- Trying it out -----------------------------------------------------------------
     // One command a line: wait 秒, key NAME, type text, enter, view normal|body|screen,
-    // real, open 窓, shot file, top, info, load file. Used to look at the program on a machine with no hands at it.
+    // real, afterimage off|smooth|real, open 窓, shot file, top, info, load file. Used to look at the program on a machine with no hands at it.
     /// <summary>試験用：スクリプトを1行ずつ実行して終わる（スクリプトがなければ3秒後の絵を保存する）。</summary>
     async Task RunScript(string? shot,string? script) {
         string[] lines=script is null?["wait 3",$"shot {shot}"]:File.ReadAllLines(script);
@@ -783,6 +784,9 @@ internal sealed partial class MainWindow : Window
                 case "enter":input.Tap(Keyboard.Codes["ENTER"]);break;
                 case "view":SetView(Enum.Parse<WindowView>(rest,true));break;
                 case "real":SetLcd(!surface.RealLcd,surface.Contrast);break;
+                // "afterimage off|smooth|real": the LCD's afterimage.
+                // 液晶の残像（なし、見やすい残像、実機に近い残像）。
+                case "afterimage":surface.SetAfterimage(rest!="off",rest=="real");break;
                 case "model":surface.SetModel(rest);break;
                 case "top":Topmost=!Topmost;break;
                 case "press":surface.SetPressed(rest,true);break;

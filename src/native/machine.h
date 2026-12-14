@@ -156,6 +156,23 @@ public:
     void duty(BYTE *out);
     /// 今の表示 RAM から、点いていた時間を数え直す（リセット、状態の読み込みの後）。
     void dotsResync();
+    /// 前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合を out に書く（0〜255）。その間に選ばれなかった
+    /// 行は、最後に選ばれたときの点・消。実機に近い残像に使う。
+    void pixelsScan(BYTE *out);
+    // 液晶の走査（実機を撮って測った）。1 フレームで 64 本の行（左半分の 32 行、続いて右半分の 32 行）を順に選ぶ。
+    // 表示開始ラインはフレームの頭で取り込むので、フレームの途中で書き替えても次のフレームから効く。
+    // 1 フレームは PC-E500 で 10,988 サイクル（69.4 Hz）、PC-E650 で 10,608 サイクル（72.0 Hz）。
+    static constexpr uint64_t ScanFrameE500=10988,ScanFrameE650=10608;
+    uint64_t scanCycles=ScanFrameE500,scanFrame=0,scanNext=0;
+    int scanRow=0;
+    BYTE scanStart[2]{};
+    std::array<uint16_t,240*32> scanLit{};
+    std::array<BYTE,240*32> scanLast{};
+    std::array<uint16_t,64> scanCount{};
+    /// cyc までに走査が選んだ行を、今の表示で数える。表示を変える前（display）と、読む前に呼ぶ。
+    void scanUntil(uint64_t cyc);
+    /// 走査の数えを空にして、今の時刻から始め直す（リセット、状態の読み込みの後）。
+    void scanReset();
     // 点いていた時間：ドットごとに、今点いているか、点いた時刻、それまでに点いていたサイクル数。
     // 表示 RAM の1ビットは、開始行に応じて画面のちょうど1つのドットに出るので、書いたビットのドットだけを直す。
     std::array<BYTE,240*32> dotOn{};

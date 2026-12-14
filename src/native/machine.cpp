@@ -25,6 +25,7 @@ BYTE Machine::display(int cmd,BYTE d) {
     // A data write changes the dots of its byte; a command that moves the start
     // line or turns the screen on or off changes the whole controller.
     // データを書いたらそのバイトのドット、開始行と表示の ON/OFF が変わったらコントローラ全体のドットを直す。
+    if(cmd==0||cmd==2||cmd==4||cmd==6||cmd==8||cmd==10)scanUntil(cpu.cycles);   // 走査が通った行は、変える前の表示で数える
     auto write=[&](int c){auto &l=lcd[c];int p=l.page,col=l.column;l.command(0x100|d);dotsByte(c,p,col);};
     auto order=[&](int c){auto &l=lcd[c];BYTE s=l.start,o=l.on;l.command(d);if(l.start!=s||l.on!=o)dotsController(c);};
     switch(cmd) {
@@ -235,6 +236,7 @@ void Machine::dotsResync() {
     dotAccum.fill(0);dutyFrom=cpu.cycles;
     for(auto &t:dotToggles)t.fill(0);
     for(int i=0;i<240*32;i++)dotAvg[i]=dotOn[i];
+    scanReset();
 }
 // The share since the last look is enough for a dot drawn once, but a grey
 // blinks over three or more program frames (45 to 75 ms), longer than a
@@ -262,6 +264,48 @@ void Machine::duty(BYTE *out) {
     }
     dutyFrom=now;
 }
+// The LCD's scan, as filmed on a PC-E500 and a PC-E650: a frame selects the 64
+// commons in turn, the left half's 32 rows and then the right half's, and a row
+// shows what it was driven with when selected until it is selected again. The
+// start line is taken at the head of a frame (the beat of a start-line blink
+// with the frame proves it), so a change in the middle of a frame shows from the
+// next one; the dots and the display on/off are read as the row is selected.
+// 液晶の走査：1 フレームで 64 本の行（左半分の 32 行、続いて右半分の 32 行）を順に選び、選ばれたときの点・消を数える。
+// 表示開始ラインはフレームの頭で取り込む（開始ラインの点滅とフレームのうなりで確かめた）。ドットと表示の ON/OFF は選んだときに読む。
+void Machine::scanUntil(uint64_t cyc) {
+    if(cyc<scanFrame || cyc>scanNext+4*scanCycles) {   // 状態の読み込みなどで時間が飛んだら、追いかけずにそこから
+        scanFrame=scanNext=cyc;scanRow=0;
+    }
+    while(scanNext<=cyc) {
+        if(scanRow==0){scanStart[0]=lcd[0].start;scanStart[1]=lcd[1].start;}
+        int y=scanRow&31,half=scanRow>>5;
+        bool counting=scanCount[scanRow]<60000;
+        if(counting)scanCount[scanRow]++;
+        for(int x=half*120;x<half*120+120;x++) {
+            int controller=(x<64 || x>=176)?1:0;
+            int column=x<64?x:x<120?x-64:x<176?175-x:239-x;
+            auto &l=lcd[controller];int row=(y+scanStart[controller]+half*32)&63;
+            BYTE on=l.on && ((l.ram[(row/8)*64+column]>>(row%8))&1);
+            int i=y*240+x;scanLast[i]=on;
+            if(counting)scanLit[i]+=on;
+        }
+        if(++scanRow>=64){scanRow=0;scanFrame+=scanCycles;}
+        scanNext=scanFrame+scanCycles*uint64_t(scanRow)/64;
+    }
+}
+void Machine::scanReset() {
+    scanLit.fill(0);scanCount.fill(0);
+    scanFrame=scanNext=cpu.cycles;scanRow=0;
+    pixels(scanLast.data());
+}
+void Machine::pixelsScan(BYTE *out) {
+    scanUntil(cpu.cycles);
+    for(int y=0;y<32;y++) for(int x=0;x<240;x++) {
+        int i=y*240+x;uint32_t n=scanCount[(x>=120?32:0)+y];
+        out[i]=n?BYTE(scanLit[i]*255u/n):BYTE(scanLast[i]?255:0);
+    }
+    scanLit.fill(0);scanCount.fill(0);
+}
 
 // ---- DLL の公開 API（デスクトップ側の Core.cs から P/Invoke で呼ぶ） ----
 #ifdef _WIN32
@@ -284,6 +328,7 @@ API Machine* e500_create(const BYTE *rom,int size) {
         std::copy_n(rom,ExtendedRomSize,m->mem.begin()+0x20000);
         std::copy_n(rom+ExtendedRomSize,MainRomSize,m->mem.begin()+0xc0000);
         m->romKB=384;
+        m->scanCycles=Machine::ScanFrameE650;   // PC-E500S・E650・U6000 の液晶（E650 で測った）
         // The model code (FFFF1h, the last image byte but 14) tells them apart: the
         // E500S (3) carries one 62256 like the E500, the E650 (5) and U6000 (4) two.
         // 機種コード（FFFF1h）で分ける。E500S（3）は E500 と同じ 62256 が 1 個、E650（5）・U6000（4）は 2 個。
@@ -453,6 +498,8 @@ API void e500_release_keys(Machine *m) {if(m){m->keys.fill(0);m->scanKeys();}}
 API void e500_pixels(Machine *m,BYTE *out) {if(m && out)m->pixels(out);}
 // LCD の 240×32 ドットの、前に呼んでから点いていた時間の割合（0〜255）。点滅で出す灰色もこの濃さになる。
 API void e500_pixels_duty(Machine *m,BYTE *out) {if(m && out)m->duty(out);}
+// LCD の 240×32 ドットの、前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255。Machine::pixelsScan）。
+API void e500_pixels_scan(Machine *m,BYTE *out) {if(m && out)m->pixelsScan(out);}
 // CPU のレジスタの値（id は REGNAME）。
 API UINT32 e500_reg(Machine *m,int id) {return m?m->cpu.get_reg(REGNAME(id)):0;}
 // CPU の状態：1 電源 OFF、2 HALT 中、4 エラーで停止（本体がなければ 4）。

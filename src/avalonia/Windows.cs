@@ -96,18 +96,24 @@ internal sealed class SettingsWindow : AppWindow
 internal sealed class DisplayWindow : AppWindow
 {
     readonly RadioButton packed=new(){Content=L.T("標準（ドットを詰めて表示）","Standard (dots packed together)"),GroupName="lcd"},real=new(){Content=L.T("リアル（実機の液晶のようにドットの間をあける）","Real (dots apart, as on the real LCD)"),GroupName="lcd"};
-    readonly CheckBox afterimage=new(){Content=L.T("残像（フレーム補完）","Afterimage (frame interpolation)")};
+    readonly RadioButton noAfterimage=new(){Content=L.T("残像なし","No afterimage"),GroupName="afterimage"},
+        smoothAfterimage=new(){Content=L.T("見やすい残像（フレーム補完）","Easy-to-read afterimage (frame interpolation)"),GroupName="afterimage"},
+        realAfterimage=new(){Content=L.T("実機に近い残像","Afterimage like the real LCD"),GroupName="afterimage"};
     readonly Slider contrast=new(){Minimum=0,Maximum=100,Width=250,TickFrequency=10,SmallChange=1,LargeChange=10,IsSnapToTickEnabled=false};
     readonly TextBlock value=Ui.Label("",30);
     readonly RadioButton[] views=[..((string[])[L.T("通常（タイトル・ボタンを表示）","Normal (title and buttons)"),L.T("本体だけ","Case only"),L.T("画面だけ","Screen only")]).Select(t=>new RadioButton{Content=t,GroupName="view"})];
     bool syncing;
     internal Action<bool,int>? LcdChanged;
-    internal Action<bool>? AfterimageChanged;
+    /// <summary>残像を変えたとき（使うか、実機に近いものか）。</summary>
+    internal Action<bool,bool>? AfterimageChanged;
     internal Action<WindowView>? ViewChanged;
     internal DisplayWindow() : base(L.T("画面設定","Display"),540) {
         var motionNote=Ui.Note(L.T("1ドットずつ動くものをなめらかに滑らせ、ちらつきも抑えます。","Things moving a dot at a time slide smoothly, without flicker."),440);motionNote.Margin=new Thickness(28,0,0,0);
+        var realNote=Ui.Note(L.T("実機の液晶を撮って測った速さと濃さで表示します。動くものは尾を引き、点滅は実機と同じ濃さの灰色や、ゆっくりした明暗のうねりになります。PC-E650・PC-E500S・PC-U6000 の ROM では PC-E650 の液晶、ほかの ROM では PC-E500 の液晶の値を使います。",
+            "Shown as fast and as dark as the real LCD, as filmed: moving things leave a trail, and blinking gives the same greys, or a slow swell of light and dark, as on the real glass. PC-E650, PC-E500S and PC-U6000 ROMs use the PC-E650's LCD; other ROMs the PC-E500's."),440);realNote.Margin=new Thickness(28,0,0,0);
         var body=new StackPanel{Spacing=10,Children={
-            Ui.CardOf(L.T("液晶の表示","LCD"),Ui.Stack(packed,real,afterimage,motionNote)),
+            Ui.CardOf(L.T("液晶の表示","LCD"),Ui.Stack(packed,real)),
+            Ui.CardOf(L.T("液晶の残像","LCD afterimage"),Ui.Stack(noAfterimage,smoothAfterimage,motionNote,realAfterimage,realNote)),
             Ui.CardOf(L.T("液晶のコントラスト","LCD contrast"),Ui.Stack(Ui.Row(contrast,value,Ui.Button(L.T("標準に戻す","Default"),()=>contrast.Value=LcdGlass.DefaultContrast)),
                 Ui.Note(L.T("ドットと表示シンボルの濃さが一緒に変わります（実機のつまみと同じ）。","The dots and legends darken together, as with the real dial."),440))),
             Ui.CardOf(L.T("ウィンドウの表示","Window"),Ui.Stack([..views,Ui.Note(L.T("本体のキーのない所をダブルクリックしても切り替わります。右クリックでメニュー。","A double-click on the case off the keys switches too. Right-click for the menu."),440)]))}};
@@ -115,7 +121,8 @@ internal sealed class DisplayWindow : AppWindow
         void Lcd(){value.Text=((int)contrast.Value).ToString();if(!syncing)LcdChanged?.Invoke(real.IsChecked==true,(int)contrast.Value);}
         packed.IsCheckedChanged+=(_,_)=>{if(packed.IsChecked==true)Lcd();};real.IsCheckedChanged+=(_,_)=>{if(real.IsChecked==true)Lcd();};
         contrast.ValueChanged+=(_,_)=>Lcd();
-        afterimage.IsCheckedChanged+=(_,_)=>{if(!syncing)AfterimageChanged?.Invoke(afterimage.IsChecked==true);};
+        foreach(var b in (RadioButton[])[noAfterimage,smoothAfterimage,realAfterimage])
+            b.IsCheckedChanged+=(_,_)=>{if(!syncing && b.IsChecked==true)AfterimageChanged?.Invoke(b!=noAfterimage,b==realAfterimage);};
         for(int i=0;i<views.Length;i++){var v=(WindowView)i;var b=views[i];b.IsCheckedChanged+=(_,_)=>{if(!syncing && b.IsChecked==true)ViewChanged?.Invoke(v);};}
     }
     /// <summary>テスト用：液晶の表示とコントラストを選ぶ（押したときと同じに知らせる）。</summary>
@@ -123,9 +130,9 @@ internal sealed class DisplayWindow : AppWindow
     /// <summary>テスト用：ウィンドウの表示を選ぶ。</summary>
     internal void TestView(WindowView view)=>views[(int)view].IsChecked=true;
     /// <summary>表示を今の値に合わせる（メインウィンドウ側で変わったとき）。変更は知らせない。</summary>
-    internal void Sync(bool realLcd,int lcdContrast,WindowView view,bool lcdAfterimage) {
+    internal void Sync(bool realLcd,int lcdContrast,WindowView view,bool lcdAfterimage,bool realLike) {
         syncing=true;
-        try{(realLcd?real:packed).IsChecked=true;afterimage.IsChecked=lcdAfterimage;contrast.Value=lcdContrast;value.Text=lcdContrast.ToString();views[(int)view].IsChecked=true;}
+        try{(realLcd?real:packed).IsChecked=true;(!lcdAfterimage?noAfterimage:realLike?realAfterimage:smoothAfterimage).IsChecked=true;contrast.Value=lcdContrast;value.Text=lcdContrast.ToString();views[(int)view].IsChecked=true;}
         finally{syncing=false;}
     }
 }
