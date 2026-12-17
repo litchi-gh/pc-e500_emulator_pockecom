@@ -24,7 +24,7 @@ internal interface IKeyInput
 /// <param name="show">画面のキーを押した見た目にする・戻す</param>
 internal sealed class KeyInput<TBy>(Func<Core?> getCore,Func<bool> blocked,Action<string,bool> show) : IKeyInput where TBy : notnull
 {
-    // The ROM scans the key matrix from its 64 Hz sub-timer, and only counts a key
+    // The ROM scans the key matrix from its fast (MSEC) timer, every 1/64 s here, and only counts a key
     // whose press and release land in different scans with one scan between them.
     // 18000 down plus 24000 up (one and a half scans, then two) is the shortest pair that never drops a key; the
     // 120000/100000 at 1.024 MHz that this replaces spent 215 ms per key, so anything faster than

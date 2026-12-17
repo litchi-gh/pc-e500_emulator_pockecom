@@ -127,7 +127,7 @@ class HardwareTests(unittest.TestCase):
     def test_key_click_timing_matches_the_real_machine(self):
         """IMG_2776.MOV of a real PC-E500: 13.5ms click, auto-repeat every 62.5ms.
 
-        Both follow the 64Hz sub timer, so a wrong timer period is audible.
+        Both follow the fast (MSEC) timer, 1/64 s here, so a wrong timer period is audible.
         """
         def clicks(key,count):
             e=Emulator();buf=(c.c_ubyte*256)()

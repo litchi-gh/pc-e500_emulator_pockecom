@@ -67,22 +67,25 @@ void Machine::scanKeys() {
     if(keys[11]&2) {cpu.imem[IMEM_ISR]|=8;cpu.imem[IMEM_SSR]|=8;cpu.off=false;}
     else cpu.imem[IMEM_SSR]&=~8;
 }
-// Both SC62015 timers divide the 32.768 kHz sub-clock: the main timer to 2 Hz
-// (32768/16384) and the sub timer to 64 Hz (32768/512). The sub timer sets the
-// pace of the ROM key handling, so its period is audible: a key click lasts one
-// sub-timer period and auto-repeat fires every four. Against a recording of a
-// real PC-E500 that is a 13.5 ms click repeating every 62.5 ms; at the 500 Hz
-// PockEmul uses they collapse to a 2 ms tick repeating every 16 ms.
-static constexpr uint64_t MainTimerCycles=CpuHz/2,SubTimerCycles=CpuHz/64;
+// The SC62015 has two timers. The fast MSEC timer runs from the main clock and
+// sets MTI (ISR bit 0); on the PC-E500 it fires every 16 ms, and it is modelled
+// here as 1/64 s. The slow SEC timer runs from the 32.768 kHz sub-clock and sets
+// STI (ISR bit 1) about every 0.5 s. The fast timer sets the pace of the ROM key
+// handling, so its period is audible: a key click lasts one period and
+// auto-repeat fires every four. Against a recording of a real PC-E500 that is a
+// 13.5 ms click repeating every 62.5 ms; at the 500 Hz PockEmul uses they
+// collapse to a 2 ms tick repeating every 16 ms.
+// SC62015 のタイマーは 2 本。速い MSEC タイマー（ISR ビット 0）は約 16 ms、遅い SEC タイマー（ビット 1）は約 0.5 秒。
+static constexpr uint64_t SecTimerCycles=CpuHz/2,MsecTimerCycles=CpuHz/64;
 // Snapshots taken while the core ran at 1.024 MHz counted the timers up to these;
 // they still load, with the counts folded into the periods above.
 // 1.024 MHz で動いていたころの状態は、タイマーをこの値まで数えていた（読み込みでは今の周期に畳む）。
-static constexpr uint64_t OldMainTimerCycles=512000,OldSubTimerCycles=16000;
+static constexpr uint64_t OldSecTimerCycles=512000,OldMsecTimerCycles=16000;
 // 命令にかかったサイクル数を加え、2つのタイマーの割り込み要因を立て、周辺機器を動かす。
 void Csc62015::AddState(BYTE n) {
     cycles+=n;ticks+=n;ticks2+=n;
-    if(ticks>=MainTimerCycles) {imem[IMEM_ISR]|=2;ticks%=MainTimerCycles;}
-    if(ticks2>=SubTimerCycles) {imem[IMEM_ISR]|=1;ticks2%=SubTimerCycles;}
+    if(ticks>=SecTimerCycles) {imem[IMEM_ISR]|=2;ticks%=SecTimerCycles;}
+    if(ticks2>=MsecTimerCycles) {imem[IMEM_ISR]|=1;ticks2%=MsecTimerCycles;}
     pPC->peripherals(n);
 }
 void Machine::peripherals(BYTE n) {
@@ -151,7 +154,7 @@ void Csc62015::step() {
 static constexpr uint64_t IdleChunk=64;
 void Machine::step(uint64_t budget) {
     if((cpu.halt || cpu.off) && !cpu.prefixed) {
-        uint64_t n=std::min({budget,MainTimerCycles-cpu.ticks,SubTimerCycles-cpu.ticks2,IdleChunk});
+        uint64_t n=std::min({budget,SecTimerCycles-cpu.ticks,MsecTimerCycles-cpu.ticks2,IdleChunk});
         cpu.AddState(BYTE(std::max<uint64_t>(n,1)));
     } else cpu.step();
     // Keys change only between runs (e500_key) and the strobe only by an
@@ -789,7 +792,7 @@ API int e500_load(Machine *m,const BYTE *data,int size) {
        std::any_of(std::begin(s.reserved),std::end(s.reserved),[](BYTE b){return b!=0;}) ||
        !validInternal(s.internalKB,m->standardKB) || !validCapacity(s.cardKB,true) ||
        s.halt>1 || s.off>1 || s.reg.x.p>0xfffff ||
-       s.ticks>=OldMainTimerCycles || s.ticks2>=OldSubTimerCycles || s.cycles>UINT64_MAX-10240000)return 0;
+       s.ticks>=OldSecTimerCycles || s.ticks2>=OldMsecTimerCycles || s.cycles>UINT64_MAX-10240000)return 0;
     for(auto &l:s.lcd)if(l.page>7 || l.column>63 || l.start>63 || l.on>1)return 0;
     // Checked before anything changes, so a bad one leaves the machine as it was;
     // the restores below then cannot fail.
@@ -803,7 +806,7 @@ API int e500_load(Machine *m,const BYTE *data,int size) {
     memcpy(m->cpu.imem,s.imem,256);memcpy(m->mem.data()+0x40000,s.memory,0x80000);
     m->lcd[0]=s.lcd[0];m->lcd[1]=s.lcd[1];m->cpu.pre_1=s.pre1;m->cpu.pre_2=s.pre2;m->cpu.prefixed=s.prefixed!=0;
     m->cpu.halt=s.halt;m->cpu.off=s.off;m->cpu.fault=false;
-    m->cpu.cycles=s.cycles;m->cpu.ticks=s.ticks%MainTimerCycles;m->cpu.ticks2=s.ticks2%SubTimerCycles;m->keys.fill(0);
+    m->cpu.cycles=s.cycles;m->cpu.ticks=s.ticks%SecTimerCycles;m->cpu.ticks2=s.ticks2%MsecTimerCycles;m->keys.fill(0);
     m->audio.clear();m->samplePhase=0;m->serial.reset();
     // An older snapshot has no levels for the lines: the tone starts from its
     // beginning and they are taken from the loaded ports, so XOUT high in it is

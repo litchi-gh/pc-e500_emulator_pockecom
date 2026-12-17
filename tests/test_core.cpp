@@ -369,7 +369,7 @@ int main() {
         Lcd l;l.command(0x3f);l.command(0xb8);l.command(0x7f);l.command(0x1a5);
         check(l.on && l.ram[63]==0xa5 && l.column==0,"LCD column wrap");
         l.command(0x40);check(l.command(0x300)==0xa5,"LCD pipelined read");
-        // The sub timer is 64 Hz: 12000 cycles at 768 kHz, not the 2 ms PockEmul uses.
+        // The fast (MSEC) timer is 1/64 s: 12000 cycles at 768 kHz, not the 2 ms PockEmul uses.
         c.imem[IMEM_ISR]=0;for(int i=0;i<47;i++)c.AddState(255);
         check(!(c.imem[IMEM_ISR]&1),"fast timer waits a full 1/64 s");
         c.AddState(255);check(c.imem[IMEM_ISR]&1,"fast timer");
