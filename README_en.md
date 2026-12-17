@@ -30,12 +30,12 @@ On Windows, in detail:
 |---|---|
 | OS | **Windows 10 / 11, 64-bit (x64)**. The .NET runtime is bundled; nothing else to install |
 | CPU | Any x64 CPU; about 2 cores at 2 GHz or more as a guide (any PC from the last ten years or so) |
-| Memory | The app itself uses about 150 MB; 4 GB or more for the PC is recommended |
-| Disk | About 120 MB (plus your ROM, RAM cards and other data) |
+| Memory | The app itself uses about 300 MB (close to 400 MB with several sub-windows open); 4 GB or more for the PC is recommended |
+| Disk | About 110 MB (plus your ROM, RAM cards and other data) |
 | Display | 1280×800 or more recommended (the window can be resized) |
 | Sound | A sound device for BEEP (it runs without one) |
 
-- Measured on a Core i5-1235U: the emulation runs about 50 times faster than the real machine on one core, so normal speed takes about 2% of one core, and 4x about a tenth. The app used about 130 MB of memory at most.
+- Measured on a Core i5-1235U: the emulation runs about 40 to 90 times faster than the real machine on one core (depending on the BASIC program). Running BASIC at normal speed, the whole app takes about a tenth of one core. The app used about 280 MB of memory, and at most about 370 MB with four sub-windows open and the real-like afterimage on.
 - Tested on Windows 11 (x64). Windows 10 and Windows on ARM (which should run it through x64 emulation) have not been tested.
 
 ## Highlights
@@ -55,7 +55,11 @@ Choose dots drawn apart as on the real glass, and a contrast from 0 to 100. As o
 
 ### Smooth movement with frame interpolation
 
-With "Afterimage (frame interpolation)" on, something that moves a dot at a time (a game's ship, scrolling stars) is drawn sliding smoothly from its last place to the next. Even when a game redraws the screen only a few times a second, the movement does not jerk. The lines between the dots in the Real look stay still.
+With "Easy-to-read afterimage (frame interpolation)" (the default) chosen under "LCD afterimage" in Display, something that moves a dot at a time (a game's ship, scrolling stars) is drawn sliding smoothly from its last place to the next. Even when a game redraws the screen only a few times a second, the movement does not jerk. The lines between the dots in the Real look stay still.
+
+### An afterimage like the real LCD
+
+"Afterimage like the real LCD" darkens and fades the dots as fast and as far as the real PC-E500 and PC-E650 LCDs do, measured from films at 120 frames a second. Moving things leave a trail, and blinking gives the same greys, or a slow swell of light and dark, as on the real glass. PC-E650, PC-E500S and PC-U6000 ROMs use the PC-E650's LCD; other ROMs the PC-E500's.
 
 ### Playing with a gamepad
 
@@ -185,7 +189,8 @@ The full list is in [the change history](docs/CHANGELOG.md) (Japanese).
 |---|---|
 | This project's sources (`src/`, `tests/`, `tools/`) | [GNU General Public License v2.0 or later](LICENSE) |
 | SC62015 CPU core (`src/native/sc62015.*`, `third_party/pockemul/`) | GPL-2.0, ported from [matsumo/PockEmul](https://github.com/matsumo/PockEmul/tree/898c891abb25da94df8951f13a9fc4a0b986c69d). Copyright (C) Matsumo 1998,1999 |
-| .NET runtime / Windows Forms bundled in the build | MIT; notices in `app/DOTNET-LICENSE.txt`, `app/DOTNET-THIRD-PARTY-NOTICES.txt`, `app/WINDOWSDESKTOP-LICENSE.txt` |
+| .NET runtime bundled in the build | MIT; notices in `DOTNET-LICENSE.txt` and `DOTNET-THIRD-PARTY-NOTICES.txt` in `third_party/dotnet/` (also in the packages) |
+| Avalonia, SkiaSharp, HarfBuzzSharp, Tmds.DBus, MicroCom bundled in the build | MIT; ANGLE in the Windows package (`av_libglesv2.dll`) is BSD-3-Clause. Notices in `third_party/avalonia/` (also in the packages) and [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md) |
 | Internal ROM, Technical Reference Manual | **Not included.** Copyright Sharp Corporation; dump the ROM from your own machine. No ROM is downloaded, embedded or redistributed |
 
 Provenance details are in [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md). SHARP, PC-E500, CE-140F and other names are trademarks of their respective owners. This project is not affiliated with Sharp Corporation.

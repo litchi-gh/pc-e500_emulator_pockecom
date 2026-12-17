@@ -2,11 +2,12 @@
 
 ## Internal RAM expansion (62256 → 628128)
 
-Internal RAM sits directly below `C0000` and grows downwards. The real E500 and E500S have one 32KB SRAM (62256), the E650/U6000 two of them (64KB); replacing each with a 128KB 628128 is a well-known expansion mod, and the emulator offers the same result.
+Internal RAM sits directly below `C0000` and grows downwards. The real E500 and E500S have one 32KB SRAM (62256), the E650/U6000 two of them (64KB; the E500S uses the E650's board with the second place, IC11, left empty); replacing each with a 128KB 628128 is a well-known expansion mod, and the emulator offers the same result.
 
 | Model | Stock | 628128×1 | 628128×2 |
 |---|---:|---:|---:|
-| PC-E500 / PC-E500S | 32KB (`B8000-BFFFF`) | 128KB (`A0000-BFFFF`) | — |
+| PC-E500 | 32KB (`B8000-BFFFF`) | 128KB (`A0000-BFFFF`) | — |
+| PC-E500S | 32KB (`B8000-BFFFF`) | 128KB (`A0000-BFFFF`) | 256KB (`80000-BFFFF`, also fitting the empty IC11) |
 | PC-E650 / PC-U6000 | 64KB (`B0000-BFFFF`) | 128KB (`A0000-BFFFF`) | 256KB (`80000-BFFFF`) |
 
 With an E650/U6000 384KB ROM the internal RAM choices are 64 / 128 / 256KB. The ROM itself measures the size at boot, so the choice shows up in BASIC (`PRINT FRE(0)` gives 61368, 126904 and 257976). 8/16/32KB do not exist on a real E650/U6000 and are not offered; such a stored setting starts as 64KB. The PC-E500S's 384KB ROM offers the same sizes as the PC-E500.
