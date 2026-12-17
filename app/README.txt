@@ -4,7 +4,7 @@ https://github.com/litchi-gh/pc-e500_emulator_pockecom
 
 動作環境 / Requirements:
   Windows 10 / 11 (64-bit, x64)、x64 CPU（2コア・2GHz 程度以上）、メモリ 4GB 以上推奨
-  （アプリが使うのは 150MB 程度）、ディスク約 120MB、画面 1280×800 以上推奨
+  （アプリが使うのは 300MB 程度）、ディスク約 110MB、画面 1280×800 以上推奨
 
 使い方は manual\index.html（English: manual\index_en.html）をブラウザで開いてください（起動後は「使い方」ボタンでも開けます）。
 表示言語は「設定」で日本語／English を切り替えられます。

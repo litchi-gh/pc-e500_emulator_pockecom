@@ -30,12 +30,12 @@ Windows 版の詳細です。
 |---|---|
 | OS | **Windows 10 / 11（64ビット版、x64）**。.NET のランタイムを同梱しているので、別に入れるものはありません |
 | CPU | x64 の CPU。目安は 2コア・2GHz 程度以上（ここ10年ほどの PC なら足ります） |
-| メモリ | アプリが使うのは 150MB 程度です。PC としては 4GB 以上を推奨します |
-| ディスク | 約 120MB（ROM・RAM カードなどのデータは別） |
+| メモリ | アプリが使うのは 300MB 程度です（サブウィンドウをいくつも開くと 400MB 近く）。PC としては 4GB 以上を推奨します |
+| ディスク | 約 110MB（ROM・RAM カードなどのデータは別） |
 | 画面 | 1280×800 以上を推奨します（ウィンドウの大きさは変えられます） |
 | 音 | BEEP を鳴らすときはサウンドデバイスが要ります（なくても動きます） |
 
-- Core i5-1235U での実測では、エミュレーションの処理は1コアで実機の約50倍の速さで進みます。等速なら CPU の1コアの2%ほど、4倍速でも1割ほどです。アプリが使ったメモリは、最大で約130MBでした。
+- Core i5-1235U での実測では、エミュレーションの処理は1コアで実機の約40〜90倍の速さで進みます（BASIC のプログラムによって違います）。等速で BASIC を動かしているとき、アプリ全体で CPU の1コアの1割ほどです。アプリが使ったメモリは約280MB、サブウィンドウを4つ開いて「実機に近い残像」にしたときで最大約370MBでした。
 - 動作を確かめたのは Windows 11（x64）です。Windows 10 と ARM 版の Windows（x64 のエミュレーションで動くはずのもの）は確かめていません。
 
 ## 見どころ
@@ -55,7 +55,11 @@ Windows 版の詳細です。
 
 ### フレーム補完でなめらかな動き
 
-「残像（フレーム補完）」を入れると、1ドットずつ動くもの（ゲームの自機や流れる星など）を、前の位置から次の位置へなめらかに滑らせて描きます。ゲームが1秒に数回しか画面を書き換えなくても、動きがカクカクしません。リアル表示のドットの間の線は動きません。
+「画面」の「液晶の残像」で「見やすい残像（フレーム補完）」（既定）を選ぶと、1ドットずつ動くもの（ゲームの自機や流れる星など）を、前の位置から次の位置へなめらかに滑らせて描きます。ゲームが1秒に数回しか画面を書き換えなくても、動きがカクカクしません。リアル表示のドットの間の線は動きません。
+
+### 実機に近い残像
+
+「実機に近い残像」を選ぶと、PC-E500 と PC-E650 の実機の液晶を毎秒120コマで撮って測った速さと濃さで、ドットを濃くしたり薄くしたりします。動くものは尾を引き、点滅は実機と同じ濃さの灰色や、ゆっくりした明暗のうねりになります。PC-E650・PC-E500S・PC-U6000 の ROM では PC-E650 の液晶、ほかの ROM では PC-E500 の液晶の値を使います。
 
 ### ゲームパッドで遊ぶ
 
@@ -185,7 +189,8 @@ curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom
 |---|---|
 | 本プロジェクトのソースコード（`src/`、`tests/`、`tools/`） | [GNU General Public License v2.0 or later](LICENSE) |
 | SC62015 CPUコア（`src/native/sc62015.*`、`third_party/pockemul/`） | GPL-2.0。[matsumo/PockEmul](https://github.com/matsumo/PockEmul/tree/898c891abb25da94df8951f13a9fc4a0b986c69d) から移植。Copyright (C) Matsumo 1998,1999 |
-| ビルド済みアプリに同梱する .NET ランタイム / Windows Forms | MIT。通知は `app/DOTNET-LICENSE.txt`、`app/DOTNET-THIRD-PARTY-NOTICES.txt`、`app/WINDOWSDESKTOP-LICENSE.txt` |
+| ビルド済みアプリに同梱する .NET ランタイム | MIT。通知は `third_party/dotnet/` の `DOTNET-LICENSE.txt`、`DOTNET-THIRD-PARTY-NOTICES.txt`（配るファイルにも同梱） |
+| ビルド済みアプリに同梱する Avalonia、SkiaSharp、HarfBuzzSharp、Tmds.DBus、MicroCom | MIT。Windows 版の ANGLE（`av_libglesv2.dll`）は BSD-3-Clause。通知は `third_party/avalonia/`（配るファイルにも同梱）と [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md) |
 | 内蔵ROM・テクニカルリファレンスマニュアル | 本プロジェクトに**含まれません**。シャープ株式会社の著作物であり、利用者が所有する実機から各自で吸い出してください。ROMのダウンロード・埋め込み・再配布は行いません |
 
 詳細な由来は [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md) にまとめています。SHARP、PC-E500、CE-140F などの名称は各権利者の商標です。本プロジェクトはシャープ株式会社とは無関係です。
