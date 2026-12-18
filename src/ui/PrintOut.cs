@@ -35,5 +35,6 @@ internal static class PrintOut
     /// <summary>このシステムの送り出しを始める。</summary>
     internal static IPrintOut Open() => OperatingSystem.IsWindows() ? new PrintOutput() : new LinePrinter();
     /// <summary>今つながっている送り先の一覧（このシステムで見つかるもの）。</summary>
-    internal static List<PrintTarget> Find() => OperatingSystem.IsWindows() ? PrintTarget.FindWindows() : LinePrinter.Find();
+    internal static List<PrintTarget> Find() =>
+        OperatingSystem.IsWindows() ? PrintTarget.FindWindows() : LinePrinter.Find();
 }

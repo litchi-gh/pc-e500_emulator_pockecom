@@ -18,6 +18,10 @@ struct Lcd {
     std::array<BYTE, 512> ram{};
     /// page：今のページ。column：今の桁（読み書きで1つ進む）。start：表示を始める行。on：表示中か。
     BYTE page = 0, column = 0, start = 0, on = 0;
+    /// 表示 RAM の行 row（0〜63）・桁 column のドットが点いているか（表示の ON/OFF は見ない）。
+    bool dot(int row, int column) const { return (ram[(row / 8) * 64 + column] >> (row % 8)) & 1; }
+    /// データの読み出しが返す値：今の桁の1つ前のバイト（読み出しでは桁が先に進んでいる）。桁は動かさない。
+    BYTE dataOut() const { return ram[page * 64 + ((column + 63) & 63)]; }
     /// コマンドかデータを1つ処理する。
     /// @param cmd 下位8ビットが値。0x100：データの書き込み、0x200：状態の読み出し、0x300：データの読み出し、
     ///            それ以外はコマンド（ページ・桁・開始行・表示の ON/OFF）
@@ -31,6 +35,12 @@ struct Lcd {
 /// 11ピンにつながる CE-140F と CE-126P、音声（XOUT から作る 48kHz の波形）を持つ。
 class Machine {
 public:
+    // The memory map: the RAM card (CE1) at 40000-7FFFF, the internal RAM (CE0)
+    // below C0000, and the main ROM from C0000.
+    // メモリの配置：RAM カード（CE1）は 40000〜7FFFF、内蔵 RAM（CE0）は C0000 の下、本体の ROM は C0000 から。
+    static constexpr UINT32 CardStart = 0x40000, InternalStart = 0x80000, InternalEnd = 0xc0000;
+    /// ウォッチなどの「番地なし」。
+    static constexpr UINT32 NoAddress = 0xffffffff;
     /// メモリ空間（20ビット）。RAM と ROM の中身をそのまま持つ。
     std::array<BYTE, 0x100000> mem;
     /// キーボードの行列（12行×8ビット）。押されているキーのビットが 1。
@@ -60,7 +70,7 @@ public:
     /// 今の XOUT 信号。
     bool xout = false;
     /// デバッガのウォッチ：このアドレスを読んだ回数を数える。
-    UINT32 watchAddr = 0xffffffff;
+    UINT32 watchAddr = NoAddress;
     UINT32 watchHits = 0;
     // The debugger API (e500_debug_*, used by the VS Code debug server) only:
     // the emulator's own run (e500_run) never looks at these, so it costs it nothing.
@@ -75,10 +85,10 @@ public:
     /// 読み出しウォッチ（実際の格納先の番地で 1MB を1ビットずつ）と、最後に引っかかった番地（なければ 0xffffffff）。
     /// BASIC のデバッグで、インタプリタが行の最初のバイトを読んだところで止めるのに使う。
     std::vector<BYTE> readBits;
-    UINT32 readHit = 0xffffffff;
-    /// 読み出しウォッチの絞り込み：読んだ命令のあとの P がこの番地のときだけ止まる（0xffffffff なら絞らない）。
+    UINT32 readHit = NoAddress;
+    /// 読み出しウォッチの絞り込み：読んだ命令のあとの P がこの番地のときだけ止まる（NoAddress なら絞らない）。
     /// BASIC の行は、インタプリタが文を取り出す同じ1か所で読み始めるので、その場所だけに絞る。
-    UINT32 readFilter = 0xffffffff;
+    UINT32 readFilter = NoAddress;
     /// a がブレークポイントか。
     bool isBreak(UINT32 a) const {
         a &= 0xfffff;
@@ -87,25 +97,31 @@ public:
     /// デバッガの1命令（プリフィクスとその命令は1つ）。呼び出しの記録も更新する。budget は HALT 中に進めてよいサイクル数。
     void debugStep(uint64_t budget = 3);
     Machine() : cpu(this) { mem.fill(0xff); }
+    /// アドレスが内蔵 RAM の領域（80000〜BFFFF）か。
+    static bool inInternalArea(UINT32 a) { return a >= InternalStart && a < InternalEnd; }
+    /// アドレスが RAM カードの領域（40000〜7FFFF）か（カードの有無は見ない）。
+    static bool inCardArea(UINT32 a) { return a >= CardStart && a < InternalStart; }
+    /// アドレスが LCD の I/O か（00000〜0FFFF のうち 2000h 台。ミラーを含む）。
+    static bool isLcdPort(UINT32 a) { return a < 0x10000 && (a & 0x6000) == 0x2000; }
     /// アドレスが RAM（内蔵 RAM の領域、またはカードがあるならカードの領域）か。
-    bool isRam(UINT32 a) const { return (a >= 0x80000 && a < 0xc0000) || (cardKB && a >= 0x40000 && a < 0x80000); }
-    /// AMC AM5..0 describes CE0 capacity in2KB units; bit6 is reserved.
-    UINT32 amcBase() const { return 0xc0000 - ((UINT32(cpu.imem[IMEM_AMC]) & 63) + 1) * 2048; }
+    bool isRam(UINT32 a) const { return inInternalArea(a) || (cardKB && inCardArea(a)); }
+    /// AMC AM5..0 describes CE0 capacity in 2KB units; bit6 is reserved.
+    UINT32 amcBase() const { return InternalEnd - ((UINT32(cpu.imem[IMEM_AMC]) & 63) + 1) * 2048; }
     /// アドレスを実際の格納先に変換する。RAM の容量より広い領域は、容量ごとに同じ中身が繰り返し見える（ミラー）。
     UINT32 mirror(UINT32 a) {
         a &= 0xfffff;
-        if (a >= 0x80000 && a < 0xc0000) {
+        if (inInternalArea(a)) {
             // Sharp ESR-L Instruction Manual pp.8-9: AME links the end of
             // CE1 to the start of populated CE0. Decode the entire CE0 hole,
             // then apply the card's ordinary physical mirroring. The CPU
             // knows the CE0 size, not the inserted CE1 card's capacity.
             if ((cpu.imem[IMEM_AMC] & 0x80) && a < amcBase())
-                a = 0x40000 + ((a - amcBase()) & 0x3ffff);
+                a = CardStart + ((a - amcBase()) & 0x3ffff);
             else
-                return (a & (internalKB * 1024 - 1)) | (0xc0000 - internalKB * 1024);
+                return (a & (internalKB * 1024 - 1)) | (InternalEnd - internalKB * 1024);
         }
-        if (cardKB && a >= 0x40000 && a < 0x80000)
-            return (a & (cardKB * 1024 - 1)) | 0x40000;
+        if (cardKB && inCardArea(a))
+            return (a & (cardKB * 1024 - 1)) | CardStart;
         return a;
     }
     /// 音のモード（SCR のビット4〜6）から、今の XOUT の値を決める。
@@ -210,4 +226,13 @@ public:
     /// 命令を実行するたびに CPU から呼ばれる。音声のサンプルを作り、11ピンの周辺機器を動かす。
     /// @param cycles その命令にかかったサイクル数
     void peripherals(BYTE cycles);
+    /// カセットの入力（CI）を SSR のビット1に入れる。SCR のビット6が立っているときだけ High になりうる。
+    void updateCassetteInput() {
+        bool high = (cpu.imem[IMEM_SCR] & 0x40) && tape.inputHigh();
+        cpu.imem[IMEM_SSR] = (cpu.imem[IMEM_SSR] & ~2) | (high ? 2 : 0);
+    }
+
+private:
+    /// 割り込みを受け付ける：PC・F・IMR（mask）をスタックに積み、IMR の全体許可を落として割り込みベクタへ飛ぶ。
+    void acceptInterrupt(BYTE mask);
 };

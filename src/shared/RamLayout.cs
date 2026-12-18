@@ -23,22 +23,26 @@ internal sealed record Region(int Start, int End, RegionKind Kind, string Name)
 internal static partial class RamLayout
 {
     const int TableAt = 0xbfcde, TableCount = 21, SystemAt = 0xbfc00;
-    static int Le3(ReadOnlySpan<byte> b) => b[0] | b[1] << 8 | b[2] << 16;
+    /// <summary>内蔵 RAM の上端の次の番地。</summary>
+    const int InternalRamEnd = 0xc0000;
+    static int Le3(ReadOnlySpan<byte> bytes) => bytes[0] | bytes[1] << 8 | bytes[2] << 16;
     /// <summary>内蔵 RAM の並び（読めない所は「不明」の1区画にする）。</summary>
     internal static List<Region> Internal(Core core) {
-        int bottom = 0xc0000 - core.InternalKB * 1024;
+        int bottom = InternalRamEnd - core.InternalKB * 1024;
         var regions = new List<Region>();
         int chainEnd = Chain(core, bottom, SystemAt, regions);
         var table = core.Dump(TableAt, TableCount * 3);
-        var p = Enumerable.Range(0, TableCount).Select(i => Le3(table.AsSpan(i * 3))).ToArray();
-        bool ordered = p[0] >= chainEnd && p[^1] <= SystemAt && p.Zip(p.Skip(1)).All(x => x.First <= x.Second);
+        var pointers = Enumerable.Range(0, TableCount).Select(i => Le3(table.AsSpan(i * 3))).ToArray();
+        bool ordered = pointers[0] >= chainEnd
+            && pointers[^1] <= SystemAt
+            && pointers.Zip(pointers.Skip(1)).All(x => x.First <= x.Second);
         if (!ordered) {
             regions.Add(new(chainEnd, SystemAt, RegionKind.Header, L.T("不明", "Unknown")));
         } else {
-            if (p[0] > chainEnd)
-                regions.Add(new(chainEnd, p[0], RegionKind.Header, L.T("ブロックの終わり", "End of blocks")));
+            if (pointers[0] > chainEnd)
+                regions.Add(new(chainEnd, pointers[0], RegionKind.Header, L.T("ブロックの終わり", "End of blocks")));
             for (int i = 0; i < TableCount - 1; i++) {
-                if (p[i + 1] <= p[i])
+                if (pointers[i + 1] <= pointers[i])
                     continue;
                 var (kind, name) = i switch {
                     0 => (RegionKind.Stack, L.T("U スタック", "U stack")),
@@ -47,11 +51,11 @@ internal static partial class RamLayout
                     19 => (RegionKind.Work, L.T("IOCS 作業域", "IOCS work")),
                     _ => (RegionKind.Work, L.T("作業域", "Work area"))
                 };
-                regions.Add(new(p[i], p[i + 1], kind, name));
+                regions.Add(new(pointers[i], pointers[i + 1], kind, name));
             }
-            regions.Add(new(p[^1], SystemAt, RegionKind.MachineCode, L.T("機械語エリア", "Machine code")));
+            regions.Add(new(pointers[^1], SystemAt, RegionKind.MachineCode, L.T("機械語エリア", "Machine code")));
         }
-        regions.Add(new(SystemAt, 0xc0000, RegionKind.System, L.T("システム", "System")));
+        regions.Add(new(SystemAt, InternalRamEnd, RegionKind.System, L.T("システム", "System")));
         // Empty ones (the machine-code area before any is taken) are not drawn at all.
         return regions.Where(r => r.Size > 0).ToList();
     }
@@ -74,13 +78,13 @@ internal static partial class RamLayout
         regions.Add(new(bottom, bottom + 0x18, RegionKind.Header, L.T("スロットの見出し", "Slot header")));
         int at = bottom + 0x18;
         for (int n = 0; n < 64 && at < limit - 0x22; n++) {
-            var h = core.Dump(at, 0x1c);
-            if (h[0] != 0xfb)
+            var header = core.Dump(at, 0x1c);
+            if (header[0] != 0xfb)
                 break;
-            int size = Le3(h.AsSpan(0x11)), used = Le3(h.AsSpan(0x16));
+            int size = Le3(header.AsSpan(0x11)), used = Le3(header.AsSpan(0x16));
             if (size < used || used < 0x1c || at + size > limit)
                 break;
-            string name = System.Text.Encoding.ASCII.GetString(h, 1, 8).TrimEnd();
+            string name = System.Text.Encoding.ASCII.GetString(header, 1, 8).TrimEnd();
             var (kind, shown) = name switch {
                 "DATA" => (RegionKind.Variables, L.T("変数", "Variables")),
                 "TEXT" => (RegionKind.Program, L.T("プログラム", "Program")),
@@ -101,27 +105,29 @@ internal static partial class RamLayout
     /// <summary>機械語エリアを size にしたあとの並び（空きの上から機械語エリアまでが下へずれる）。</summary>
     internal static List<Region> WithMachineCode(List<Region> regions, int size) {
         // None taken yet: an empty one just below the system bytes, to grow from.
-        if (regions.All(r => r.Kind != RegionKind.MachineCode) && regions.FindIndex(r => r.Kind == RegionKind.System) is int sys and >= 0) {
+        bool noMachineCode = regions.All(r => r.Kind != RegionKind.MachineCode);
+        if (noMachineCode && regions.FindIndex(r => r.Kind == RegionKind.System) is int systemIndex and >= 0) {
             regions = [.. regions];
-            regions.Insert(sys, new(regions[sys].Start, regions[sys].Start, RegionKind.MachineCode, L.T("機械語エリア", "Machine code")));
+            int systemStart = regions[systemIndex].Start;
+            var empty = new Region(systemStart, systemStart, RegionKind.MachineCode, L.T("機械語エリア", "Machine code"));
+            regions.Insert(systemIndex, empty);
         }
-        var ml = regions.FirstOrDefault(r => r.Kind == RegionKind.MachineCode);
-        var free = regions.Where(r => r.Kind == RegionKind.Free).OrderByDescending(r => r.Size).FirstOrDefault();
-        if (ml is null || free is null)
+        var machineCode = regions.FirstOrDefault(r => r.Kind == RegionKind.MachineCode);
+        var largestFree = regions.Where(r => r.Kind == RegionKind.Free).OrderByDescending(r => r.Size).FirstOrDefault();
+        if (machineCode is null || largestFree is null)
             return regions;
-        int delta = size - ml.Size;
-        return regions.Select(r =>
-            r == free ? r with {
-                End = r.End - delta
-            }
-            : r.Kind == RegionKind.MachineCode ? r with {
-                Start = r.Start - delta
-            }
-            : r.Start >= free.End && r.Kind != RegionKind.System ? r with {
-                Start = r.Start - delta,
-                End = r.End - delta
-            }
-            : r).Where(r => r.Size > 0).ToList();
+        Region free = largestFree;
+        int delta = size - machineCode.Size;
+        Region Moved(Region r) {
+            if (r == free)
+                return r with { End = r.End - delta };
+            if (r.Kind == RegionKind.MachineCode)
+                return r with { Start = r.Start - delta };
+            if (r.Start >= free.End && r.Kind != RegionKind.System)
+                return r with { Start = r.Start - delta, End = r.End - delta };
+            return r;
+        }
+        return regions.Select(Moved).Where(r => r.Size > 0).ToList();
     }
     /// <summary>区画の種類の名前（凡例に使う）。</summary>
     internal static string KindName(RegionKind kind) => kind switch {
@@ -137,5 +143,9 @@ internal static partial class RamLayout
         _ => L.T("見出しなど", "Headers")
     };
     /// <summary>大きさを読みやすく（1KB 以上は KB、小数1桁まで）。</summary>
-    internal static string Size(int n) => n >= 1024 ? (n % 1024 == 0 ? $"{n / 1024}KB" : $"{n / 1024.0:0.0}KB") : $"{n}B";
+    internal static string Size(int n) {
+        if (n < 1024)
+            return $"{n}B";
+        return n % 1024 == 0 ? $"{n / 1024}KB" : $"{n / 1024.0:0.0}KB";
+    }
 }

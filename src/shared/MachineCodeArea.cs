@@ -16,10 +16,14 @@ namespace PokeCom;
 internal static class MachineCodeArea
 {
     const int Pointer = 0xbfd1a, Top = 0xbfc00;
+    /// <summary>ROM の確保の処理に渡す、ポインタの番地（3バイト）と大きさ（3バイト）を置く所。</summary>
+    const int RequestAt = 0xbfe03;
+    /// <summary>機械語エリアの大きさを決める ROM の公開入口。</summary>
+    const int ResizeEntry = 0xfffd8;
     /// <summary>今の機械語エリア（大きさが分からなければ null。RAM が初期化されていないときなど）。</summary>
     internal static (int Start, int Size)? Read(Core core) {
-        var b = core.Dump(Pointer, 3);
-        int start = b[0] | b[1] << 8 | b[2] << 16;
+        var pointer = core.Dump(Pointer, 3);
+        int start = pointer[0] | pointer[1] << 8 | pointer[2] << 16;
         int bottom = 0xc0000 - core.InternalKB * 1024;
         if (start < bottom || start > Top)
             return null;
@@ -27,9 +31,15 @@ internal static class MachineCodeArea
     }
     // Room is left for the BASIC program and variables to work in: the ROM stops a
     // request it cannot meet, but one that leaves nothing would stop BASIC instead.
-    /// <summary>機械語エリアにできるいちばん大きい値（今の大きさと空きから、BASIC の分を 200h 残して 100h 単位に）。</summary>
+    /// <summary>
+    /// 機械語エリアにできるいちばん大きい値（今の大きさと空きから、BASIC の分を 200h 残して 100h 単位に）。
+    /// </summary>
     internal static int Largest(int current, int free) => Math.Max(current, (current + free - 0x200) / 0x100 * 0x100);
     // POKE and CALL in decimal: every character of it is on the machine's keys.
     /// <summary>機械語エリアを size バイトにする BASIC の命令（ROM の確保の処理を呼ぶ）。</summary>
-    internal static string Command(int size) => $"POKE {0xbfe03},{Pointer & 0xff},{(Pointer >> 8) & 0xff},{Pointer >> 16},{size & 0xff},{(size >> 8) & 0xff},{size >> 16}:CALL {0xfffd8}";
+    internal static string Command(int size) {
+        string pointerBytes = $"{Pointer & 0xff},{(Pointer >> 8) & 0xff},{Pointer >> 16}";
+        string sizeBytes = $"{size & 0xff},{(size >> 8) & 0xff},{size >> 16}";
+        return $"POKE {RequestAt},{pointerBytes},{sizeBytes}:CALL {ResizeEntry}";
+    }
 }

@@ -20,45 +20,57 @@ internal static class SystemTheme
     internal static ThemeVariant Read() {
         if (!OperatingSystem.IsLinux())
             return ThemeVariant.Default;
-        // The portal, as Avalonia asks it, so every desktop that has one answers: 1 dark, 2 light, 0 no preference.
+        // The portal, as Avalonia asks it, so every desktop that has one answers:
+        // 1 dark, 2 light, 0 no preference.
         // ポータル（Avalonia と同じ問い合わせ）：1 がダーク、2 がライト、0 は指定なし。
-        string? portal = Run("gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop", "--object-path", "/org/freedesktop/portal/desktop",
-            "--method", "org.freedesktop.portal.Settings.ReadOne", "org.freedesktop.appearance", "color-scheme");
-        if (portal is not null && Regex.Match(portal, @"uint32 (\d)") is { Success: true } m) {
-            if (m.Groups[1].Value == "1")
+        string? portal = Run("gdbus", "call", "--session",
+            "--dest", "org.freedesktop.portal.Desktop",
+            "--object-path", "/org/freedesktop/portal/desktop",
+            "--method", "org.freedesktop.portal.Settings.ReadOne",
+            "org.freedesktop.appearance", "color-scheme");
+        if (portal is not null && Regex.Match(portal, @"uint32 (\d)") is { Success: true } match) {
+            string preference = match.Groups[1].Value;
+            if (preference == "1")
                 return ThemeVariant.Dark;
-            if (m.Groups[1].Value == "2")
+            if (preference == "2")
                 return ThemeVariant.Light;
         }
         // GNOME's own setting, for a desktop without the portal.
         string? scheme = Run("gsettings", "get", "org.gnome.desktop.interface", "color-scheme");
         if (scheme is not null) {
-            if (scheme.Contains("dark", StringComparison.OrdinalIgnoreCase))
+            if (SaysDark(scheme))
                 return ThemeVariant.Dark;
-            string? gtk = Run("gsettings", "get", "org.gnome.desktop.interface", "gtk-theme");
-            return gtk is not null && gtk.Contains("dark", StringComparison.OrdinalIgnoreCase) ? ThemeVariant.Dark : ThemeVariant.Light;
+            string? gtkTheme = Run("gsettings", "get", "org.gnome.desktop.interface", "gtk-theme");
+            return gtkTheme is not null && SaysDark(gtkTheme) ? ThemeVariant.Dark : ThemeVariant.Light;
         }
         return portal is not null ? ThemeVariant.Light : ThemeVariant.Default;
     }
 
+    /// <summary>Whether a setting's value names a dark theme (in any case).</summary>
+    static bool SaysDark(string value) => value.Contains("dark", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A command's output, or null when it is missing, fails or takes over a second.</summary>
     static string? Run(string file, params string[] args) {
         try {
-            var info = new ProcessStartInfo(file) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in args)
-                info.ArgumentList.Add(a);
-            using var p = Process.Start(info);
-            if (p is null)
+            var info = new ProcessStartInfo(file) {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            foreach (var arg in args)
+                info.ArgumentList.Add(arg);
+            using var process = Process.Start(info);
+            if (process is null)
                 return null;
-            var output = p.StandardOutput.ReadToEndAsync();
-            _ = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(1000)) {
+            var output = process.StandardOutput.ReadToEndAsync();
+            _ = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(1000)) {
                 try {
-                    p.Kill();
+                    process.Kill();
                 } catch (Exception) { }
                 return null;
             }
-            return p.ExitCode == 0 ? output.Result : null;
+            return process.ExitCode == 0 ? output.Result : null;
         } catch (Exception) { return null; }
     }
 }

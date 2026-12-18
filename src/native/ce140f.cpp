@@ -304,6 +304,13 @@ bool Ce140f::mount(const fs::path::value_type *path, bool protect) {
     restoreCode(saved, saved.lastActivity);
     return true;
 }
+// 名前（拡張子の前）が Windows のデバイス名（CON・PRN・AUX・NUL・COM1〜9・LPT1〜9）か。
+static bool deviceName(const std::string &stem) {
+    // Only the device names: COMP or LPTR is an ordinary name.
+    bool numbered = stem.size() == 4 && (stem.substr(0, 3) == "COM" || stem.substr(0, 3) == "LPT") && stem[3] >= '1' &&
+                    stem[3] <= '9';
+    return stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || numbered;
+}
 // 8.3 形式・使える文字・予約名・リンクを検査し、フォルダの外を指せないようにする。
 fs::path Ce140f::safePath(const std::string &n) const {
     // A name with no extension (SAVE "X:PROG") is a name like any other: refused,
@@ -311,19 +318,20 @@ fs::path Ce140f::safePath(const std::string &n) const {
     // FILES nor INIT could see it.
     // 拡張子のない名前も受け付ける（以前は Windows が点を落として作り、FILES にも INIT にも出なかった）。
     auto dot = n.find('.');
-    if (n.empty() || dot == 0 ||
-        (dot == std::string::npos ? n.size() > 8
-                                  : dot > 8 || n.size() - dot - 1 > 3 || n.size() - dot - 1 == 0 ||
-                                            n.find('.', dot + 1) != std::string::npos))
+    bool fits83;
+    if (dot == std::string::npos)
+        fits83 = !n.empty() && n.size() <= 8;
+    else {
+        size_t extension = n.size() - dot - 1;
+        fits83 = dot != 0 && dot <= 8 && extension >= 1 && extension <= 3 && n.find('.', dot + 1) == std::string::npos;
+    }
+    if (!fits83)
         throw DiskError(BadName, "Invalid 8.3 filename");
     for (unsigned char c : n)
         if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
             throw DiskError(BadName, "Unsafe filename");
     std::string stem = n.substr(0, dot);
-    // Only the device names: COMP or LPTR is an ordinary name.
-    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
-        (stem.size() == 4 && (stem.substr(0, 3) == "COM" || stem.substr(0, 3) == "LPT") && stem[3] >= '1' &&
-         stem[3] <= '9'))
+    if (deviceName(stem))
         throw DiskError(BadName, "Reserved filename");
     auto p = root / fs::path(n);
     if (reparse(p) || reparse(root) || fs::canonical(root) != root)
@@ -411,6 +419,51 @@ void Ce140f::write(const std::string &name, const Bytes &b) {
     if (!replaceFile(tmp, p))
         throw DiskError(IoError, "Disk commit failed");
 }
+// コマンドのパケットが n バイトに満たなければ例外を投げる。
+static void need(const Bytes &b, size_t n) {
+    if (b.size() < n)
+        throw DiskError(IoError, "Truncated command");
+}
+// The plain names in the folder, as FILES shows them, in capitals: prog.bas
+// copied from a PC is PROG.BAS on the disk. An entry that cannot be read or
+// named (a name outside the code page) is left out, not the whole listing.
+// フォルダ内の普通のファイルのうち、ディスクの 8.3 形式の名前になるもの（大文字にして、フォルダの順）。
+std::vector<std::string> Ce140f::diskNames() const {
+    std::vector<std::string> names;
+    for (auto &entry : fs::directory_iterator(root)) {
+        try {
+            if (!entry.is_regular_file() || reparse(entry.path()))
+                continue;
+            auto name = entry.path().filename().string();
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(toupper(c)); });
+            safePath(name);
+            names.push_back(name);
+        } catch (...) {
+        }
+    }
+    return names;
+}
+// パケットの2バイト目のファイル番号（#2〜#7）で開いているファイル。開いていなければ例外。
+Ce140f::File &Ce140f::openFile(const Bytes &b) {
+    need(b, 2);
+    int n = int(b[1]) - 2;
+    if (n < 0 || n >= 6 || !files[n].mode)
+        throw DiskError(IoError, "File not open");
+    return files[n];
+}
+// トレースにコマンドの番号と、パケットの先頭（48 バイトまで）を書く。
+void Ce140f::noteCommand(int cmd, const Bytes &b) {
+    char label[80];
+    snprintf(label, sizeof(label), "CMD %02X (%zu bytes)", cmd, b.size());
+    note(label);
+    std::string hex;
+    for (size_t i = 0; i < std::min(size_t(48), b.size()); i++) {
+        char v[4];
+        snprintf(v, sizeof(v), "%02X ", b[i]);
+        hex += v;
+    }
+    note(hex);
+}
 Bytes Ce140f::command(const Bytes &packet) {
     if (!mounted)
         return {IoError};
@@ -424,393 +477,61 @@ Bytes Ce140f::command(const Bytes &packet) {
     Bytes b(packet.begin(), packet.end() - 1);
     int cmd = continuation ? continuation : b[0];
     continuation = 0;
-    char label[80];
-    snprintf(label, sizeof(label), "CMD %02X (%zu bytes)", cmd, b.size());
-    note(label);
-    std::string hex;
-    for (size_t i = 0; i < std::min(size_t(48), b.size()); i++) {
-        char v[4];
-        snprintf(v, sizeof(v), "%02X ", b[i]);
-        hex += v;
-    }
-    note(hex);
-    auto need = [&](size_t n) {
-        if (b.size() < n)
-            throw DiskError(IoError, "Truncated command");
-    };
-    auto openFile = [&]() -> File & {
-        need(2);
-        int n = int(b[1]) - 2;
-        if (n < 0 || n >= 6 || !files[n].mode)
-            throw DiskError(IoError, "File not open");
-        return files[n];
-    };
+    noteCommand(cmd, b);
     try {
         error = false;
         switch (cmd) {
-            case 0x03: { // OPEN：ファイルを開く（1 読み出し、2 書き込み、3 追記）
-                need(17);
-                int n = int(b[16]) - 2, mode = b[15];
-                if (n < -1 || n >= 6 || mode < 1 || mode > 3)
-                    throw DiskError(WrongMode, "Invalid OPEN");
-                auto name = fileName(b, 3);
-                safePath(name);
-                File f;
-                f.name = name;
-                f.mode = mode;
-                for (auto &other : files)
-                    if (other.mode && other.name == name)
-                        flush(other);
-                // APPEND to a file not there yet starts it, as on a disk.
-                if (mode == 1 || (mode == 3 && fs::exists(safePath(name))))
-                    f.bytes = read(name);
-                // OUTPUT does not empty the file now: a SAVE ,A or PRINT# stopped with BRK
-                // left the old file at 0 bytes. The new contents replace it when written
-                // (1Ah at the end of a text SAVE, CLOSE), through a temporary file.
-                // OUTPUT で開いた時点では空にしない（BRK で止めると元のファイルが 0 バイトになっていた）。
-                // 新しい中身は書くとき（テキストの SAVE の終わり、CLOSE）に一時ファイル経由で置き換える。
-                if (mode != 1) {
-                    requireWrite(name);
-                    if (mode == 3 && !fs::exists(safePath(name)))
-                        write(name, {});
-                    if (mode == 2)
-                        f.dirty = true;
-                    f.position = f.bytes.size();
-                }
-                if (n == -1)
-                    transfer = std::move(f);
-                else
-                    files[n] = std::move(f);
-                return {0};
-            }
-            case 0x04:
-                need(2); // CLOSE：ファイルを閉じる（FFh ならすべて）
-                if (b[1] == 255) {
-                    for (auto &f : files)
-                        flush(f);
-                    files = {};
-                    transfer = {};
-                } else if (b[1] == 1)
-                    transfer = {};
-                else {
-                    int n = b[1] - 2;
-                    if (n < 0 || n >= 6)
-                        throw DiskError(IoError, "Invalid CLOSE");
-                    flush(files[n]);
-                    files[n] = {};
-                }
-                return {0};
-            case 0x05: { // FILES：パターンに合うファイルの一覧を作り、件数を返す
-                listing.clear();
-                listIndex = -1;
-                std::string pattern = b.size() >= 15 ? fileName(b, 3) : "*.*";
-                if (pattern.empty() || pattern == ".")
-                    pattern = "*.*";
-                flushAll();
-                // An entry that cannot be read or named (a name outside the code page)
-                // is left out, not the whole listing.
-                for (auto &entry : fs::directory_iterator(root)) {
-                    try {
-                        if (!entry.is_regular_file() || reparse(entry.path()))
-                            continue;
-                        auto name = entry.path().filename().string();
-                        std::transform(name.begin(), name.end(), name.begin(),
-                                       [](unsigned char c) { return char(toupper(c)); });
-                        safePath(name);
-                        if (wildcard(pattern, name) && listing.size() < 255)
-                            listing.push_back(name);
-                    } catch (...) {
-                    }
-                }
-                std::sort(listing.begin(), listing.end());
-                return checked({0, uint8_t(listing.size())});
-            }
+            case 0x03: return commandOpen(b);
+            case 0x04: return commandClose(b);
+            case 0x05: return commandFiles(b);
             case 0x06:
-            case 0x07: { // FILES の次・前の1件を返す
-                listIndex += cmd == 6 ? 1 : -1;
-                if (listIndex < 0 || listIndex >= int(listing.size()))
-                    return {0xff};
-                auto name = listing[listIndex];
-                auto dot = name.find('.');
-                std::string s = "X:" + name.substr(0, dot);
-                s.resize(10, ' ');
-                s += "." + (dot == std::string::npos ? "" : name.substr(dot + 1));
-                s.resize(15, ' ');
-                Bytes out{0};
-                out.insert(out.end(), s.begin(), s.end());
-                return checked(out);
-            }
+            case 0x07: return commandNextFile(cmd == 0x06);
             // 書き込みできるかの確認
             case 0x08:
                 if (readOnly)
                     throw DiskError(WriteProtected, "Write protected");
                 return {0};
-            case 0x09: { // INIT（フォーマット）：フォルダ内の 8.3 形式のファイルを消す
-                if (readOnly)
-                    throw DiskError(WriteProtected, "Write protected");
-                // Folder-backed virtual disk: format only disk-visible 8.3 files, never recurse.
-                // Names compared as FILES shows them, in capitals: prog.bas copied from a PC is PROG.BAS on the disk.
-                std::vector<std::string> names;
-                for (auto &e : fs::directory_iterator(root)) {
-                    try {
-                        if (!e.is_regular_file() || reparse(e.path()))
-                            continue;
-                        auto n = e.path().filename().string();
-                        std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(toupper(c)); });
-                        safePath(n);
-                        names.push_back(n);
-                    } catch (...) {
-                    }
-                }
-                for (auto &n : names)
-                    requireWrite(n);
-                for (auto &n : names)
-                    fs::remove(safePath(n));
-                for (auto &f : files)
-                    f.dirty = false;
-                files = {};
-                transfer = {};
-                return {0};
-            }
-            // KILL：ファイルを消す
-            case 0x0a: {
-                flushAll();
-                auto n = fileName(b, 3);
-                requireWrite(n);
-                if (!fs::is_regular_file(safePath(n)) || !fs::remove(safePath(n)))
-                    throw DiskError(NotFound, "File not found");
-                return {0};
-            }
+            case 0x09: return commandInit();
+            case 0x0a: return commandKill(b);
             case 0x0b:
-            case 0x0d: { // 0Bh NAME（名前の変更）、0Dh COPY
-                flushAll();
-                auto src = fileName(b, 3);
-                auto dest = fileName(b, 17);
-                // NAME reports a new name it cannot use as a NAME error, COPY as any other command does.
-                if (cmd == 0x0b)
-                    try {
-                        safePath(dest);
-                    } catch (const DiskError &e) {
-                        throw DiskError(NameError, e.what());
-                    }
-                requireWrite(dest);
-                if (cmd == 0x0b) {
-                    requireWrite(src);
-                    if (!fs::is_regular_file(safePath(src)))
-                        throw DiskError(NotFound, "File not found");
-                    if (fs::exists(safePath(dest)))
-                        throw DiskError(NameError, "Destination exists");
-                    fs::rename(safePath(src), safePath(dest));
-                } else
-                    write(dest, read(src));
-                return {0};
-            }
-            case 0x0c: { // SET：読み取り専用の属性を付け外しする
-                need(17);
-                if (readOnly)
-                    throw DiskError(WriteProtected, "Write protected");
-                auto p = safePath(fileName(b, 3));
-                if (!fs::is_regular_file(p))
-                    throw DiskError(NotFound, "File not found");
-                if (!setReadOnly(p, (b[16] & 1) != 0))
-                    throw DiskError(IoError, "Attribute write failed");
-                return {0};
-            }
+            case 0x0d: return commandNameCopy(b, cmd == 0x0b);
+            case 0x0c: return commandSet(b);
             // 0Eh LOAD の開始（サイズを返す）、17h 1バイトずつ、0Fh 残りをまとめて（256バイトごとにチェックサム）
-            case 0x0e: {
-                flushAll();
-                transfer = {};
-                transfer.name = fileName(b, 3);
-                transfer.bytes = read(transfer.name);
-                transfer.mode = 1;
-                auto out = number(uint32_t(transfer.bytes.size()), 3);
-                out.insert(out.begin() + 1, 0x20);
-                out.back() += 0x20;
-                return out;
-            }
+            case 0x0e: return commandLoad(b);
             case 0x17: {
                 if (transfer.position >= transfer.bytes.size())
                     throw DiskError(IoError, "Past the end of the file");
                 return checked({0, transfer.bytes[transfer.position++]});
             }
-            case 0x0f: {
-                Bytes out{0};
-                uint8_t sum = 0;
-                size_t count = 0;
-                while (transfer.position < transfer.bytes.size()) {
-                    auto v = transfer.bytes[transfer.position++];
-                    out.push_back(v);
-                    sum += v;
-                    if (++count % 256 == 0) {
-                        out.push_back(sum);
-                        sum = 0;
-                    }
-                }
-                // A body that ends on a whole block has had its checksum already; sent
-                // again, the ROM took it for the status and left a byte unread.
-                // ちょうど 256 バイトの倍数で終わるときは、チェックサムはもう送ってある（重ねると ROM が1バイト読み残す）。
-                if (count == 0 || count % 256 != 0)
-                    out.push_back(sum);
-                out.push_back(0);
-                transfer.mode = 0;
-                return out;
-            }
-            // A text file may end with a 1Ah (EOF), put there by a PC or another
-            // drive; the file ends there, and whatever follows is not read. Sent as a
-            // character as well as the closing 1Ah, it made the ROM report Disk full.
-            // A last line with no CR (a file from a PC often has none) gets one:
-            // the ROM drops a line that runs into the closing 1Ah.
-            // A file made on Linux, or by an editor that saves that way, ends its lines
-            // with LF alone: each is taken for the CR the ROM wants.
-            case 0x12: { // テキストファイルの LOAD：1行（CR まで）ずつ返す。ファイルの中の 1Ah で終わり、最後に 1Ah。CR のない最後の行には CR を補う。LF だけの行末は CR にする
-                Bytes out{0};
-                bool ended = false;
-                while (transfer.position < transfer.bytes.size()) {
-                    auto v = transfer.bytes[transfer.position++];
-                    if (v == 0x1a) {
-                        transfer.position = transfer.bytes.size();
-                        break;
-                    }
-                    bool alone = v == 10 && (transfer.position < 2 || transfer.bytes[transfer.position - 2] != 13);
-                    if (v == 10 && !alone)
-                        continue;
-                    // A line too long for any BASIC line is cut at MaxLoadLine and the rest
-                    // of it passed over: the ROM still says Line buffer overflow. Sent whole,
-                    // a line of 1300 characters overran the ROM and damaged its RAM (and the
-                    // ROM does not take a line in parts).
-                    // BASIC の行になりえない長い行は MaxLoadLine で切り、残りは読み飛ばす（ROM は Line buffer overflow を出す）。
-                    // まとめて返すと 1300 文字の行で ROM の RAM が壊れていた（ROM は行を分けて受け取れない）。
-                    if (out.size() > MaxLoadLine && v != 13 && !alone)
-                        continue;
-                    out.push_back(alone ? 13 : v);
-                    if (out.back() == 13) {
-                        ended = true;
-                        break;
-                    }
-                }
-                if (!ended && out.size() > 1) {
-                    out.push_back(13);
-                    ended = true;
-                }
-                if (!ended) {
-                    out.push_back(0x1a);
-                    transfer.mode = 0;
-                }
-                out = checked(out);
-                out.push_back(0);
-                return out;
-            }
+            case 0x0f: return commandLoadBody();
+            case 0x12: return commandLoadText();
             // 10h SAVE の開始、11h サイズの通知（続くパケットがデータ）、16h テキストの SAVE の開始
-            case 0x10: {
-                transfer = {};
-                transfer.name = fileName(b, 3);
-                safePath(transfer.name);
-                requireWrite(transfer.name);
-                transfer.mode = 2;
-                return {0};
-            }
-            case 0x11: {
-                need(5);
-                expectedSize = b[2] | (b[3] << 8) | (b[4] << 16);
-                if (expectedSize < 1)
-                    throw DiskError(IoError, "Invalid SAVE size");
-                if (expectedSize > MaxFile)
-                    throw DiskError(DiskFull, "File too large");
-                transfer.bytes.clear();
-                continuation = 0xff;
-                return {0};
-            }
+            case 0x10: return commandSave(b);
+            case 0x11: return commandSaveSize(b);
             case 0x16:
                 if (transfer.name.empty())
                     throw DiskError(IoError, "ASCII file not open");
                 continuation = 0xfe;
                 return {0};
-            case 0xff: { // SAVE のデータの続き。予定のサイズに達したら書き込む
-                transfer.bytes.insert(transfer.bytes.end(), b.begin(), b.end());
-                if (transfer.bytes.size() > size_t(expectedSize))
-                    throw DiskError(IoError, "SAVE overflow");
-                if (transfer.bytes.size() == size_t(expectedSize)) {
-                    write(transfer.name, transfer.bytes);
-                    note("Saved " + transfer.name);
-                    transfer.mode = 0;
-                } else
-                    continuation = 0xff;
-                return {0};
-            }
-            // The 1Ah that ends the text is not written: a hardware CE-140F emulator
-            // (ffxx68's) leaves it out too, and when its LOAD meets one in a file it
-            // sends the end twice and the ROM fails, as this one did before.
-            case 0xfe: { // テキストの SAVE のデータの続き。1Ah で終わり（1Ah はファイルに書かない。ハードの CE-140F エミュレータと同じ）
-                if (b[0] == 0x1a) {
-                    write(transfer.name, transfer.bytes);
-                    note("Saved ASCII " + transfer.name);
-                    transfer.mode = 0;
-                }
-                // Written once, at the end, not again with every line.
-                else {
-                    transfer.bytes.insert(transfer.bytes.end(), b.begin(), b.end());
-                    if (transfer.bytes.size() > MaxFile)
-                        throw DiskError(DiskFull, "File too large");
-                }
-                return {0};
-            }
+            case 0xff: return commandSaveData(b);
+            case 0xfe: return commandSaveText(b);
             // PRINT#：続くパケットを開いたファイルへ書く
-            case 0x15: {
-                auto &f = openFile();
-                if (f.mode == 1)
-                    throw DiskError(WrongMode, "File is input only");
-                printFile = b[1] - 2;
-                continuation = 0xfd;
-                return {0};
-            }
-            case 0xfd: {
-                auto &f = files[printFile];
-                if (f.mode < 2)
-                    throw DiskError(WrongMode, "File not writable");
-                if (!b.empty() && b.back() == 0)
-                    b.pop_back();
-                f.bytes.insert(f.bytes.end(), b.begin(), b.end());
-                if (f.bytes.size() > MaxFile)
-                    throw DiskError(DiskFull, "File too large");
-                f.dirty = true;
-                f.position = f.bytes.size();
-                return {0};
-            }
+            case 0x15: return commandPrint(b);
+            case 0xfd: return commandPrintData(std::move(b));
             case 0x13:
             case 0x14:
-            case 0x20: { // INPUT#・LINE INPUT#（1行）、20h は残りすべて
-                auto &f = openFile();
-                if (f.mode != 1)
-                    throw DiskError(WrongMode, "File not readable");
-                Bytes out{0};
-                // A line ends at LF, or at a CR with no LF after it (a file with CR line ends).
-                // A very long line comes in parts of MaxLine, as LOAD's do (whole, it overran the ROM).
-                // とても長い行は MaxLine ずつ返す（まとめると ROM があふれた）。
-                while (f.position < f.bytes.size()) {
-                    if (cmd != 0x20 && out.size() > MaxLine)
-                        break;
-                    auto v = f.bytes[f.position++];
-                    out.push_back(v);
-                    if (cmd != 0x20 &&
-                        (v == 10 || (v == 13 && (f.position >= f.bytes.size() || f.bytes[f.position] != 10))))
-                        break;
-                }
-                out.push_back(0);
-                out = checked(out);
-                out.push_back(0);
-                return out;
-            }
+            case 0x20: return commandInput(b, cmd == 0x20);
             // 1Ah EOF、1Bh LOF（ファイルの大きさ）、1Ch LOC（位置）、1Dh DSKF（空き容量）
             case 0x1a: {
-                auto &f = openFile();
+                auto &f = openFile(b);
                 return {uint8_t(f.position >= f.bytes.size())};
             }
             case 0x1b: {
-                auto &f = openFile();
+                auto &f = openFile(b);
                 return number(uint32_t(f.bytes.size()), 3);
             }
             case 0x1c: {
-                auto &f = openFile();
+                auto &f = openFile(b);
                 return number(uint32_t((f.position >> 8) + 1), 2);
             }
             case 0x1d: return number(uint32_t(std::min(uintmax_t(0xffffff), fs::space(root).available)), 3);
@@ -828,10 +549,344 @@ Bytes Ce140f::command(const Bytes &packet) {
         return {known ? known->status : uint8_t(IoError)};
     }
 }
-void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
+// 03h OPEN：ファイルを開く（1 読み出し、2 書き込み、3 追記）
+Bytes Ce140f::commandOpen(const Bytes &b) {
+    need(b, 17);
+    int n = int(b[16]) - 2, mode = b[15];
+    if (n < -1 || n >= 6 || mode < 1 || mode > 3)
+        throw DiskError(WrongMode, "Invalid OPEN");
+    auto name = fileName(b, 3);
+    safePath(name);
+    File f;
+    f.name = name;
+    f.mode = mode;
+    for (auto &other : files)
+        if (other.mode && other.name == name)
+            flush(other);
+    // APPEND to a file not there yet starts it, as on a disk.
+    if (mode == 1 || (mode == 3 && fs::exists(safePath(name))))
+        f.bytes = read(name);
+    // OUTPUT does not empty the file now: a SAVE ,A or PRINT# stopped with BRK
+    // left the old file at 0 bytes. The new contents replace it when written
+    // (1Ah at the end of a text SAVE, CLOSE), through a temporary file.
+    // OUTPUT で開いた時点では空にしない（BRK で止めると元のファイルが 0 バイトになっていた）。
+    // 新しい中身は書くとき（テキストの SAVE の終わり、CLOSE）に一時ファイル経由で置き換える。
+    if (mode != 1) {
+        requireWrite(name);
+        if (mode == 3 && !fs::exists(safePath(name)))
+            write(name, {});
+        if (mode == 2)
+            f.dirty = true;
+        f.position = f.bytes.size();
+    }
+    if (n == -1)
+        transfer = std::move(f);
+    else
+        files[n] = std::move(f);
+    return {0};
+}
+// 04h CLOSE：ファイルを閉じる（FFh ならすべて）
+Bytes Ce140f::commandClose(const Bytes &b) {
+    need(b, 2);
+    if (b[1] == 255) {
+        for (auto &f : files)
+            flush(f);
+        files = {};
+        transfer = {};
+    } else if (b[1] == 1)
+        transfer = {};
+    else {
+        int n = b[1] - 2;
+        if (n < 0 || n >= 6)
+            throw DiskError(IoError, "Invalid CLOSE");
+        flush(files[n]);
+        files[n] = {};
+    }
+    return {0};
+}
+// 05h FILES：パターンに合うファイルの一覧を作り、件数を返す
+Bytes Ce140f::commandFiles(const Bytes &b) {
+    listing.clear();
+    listIndex = -1;
+    std::string pattern = b.size() >= 15 ? fileName(b, 3) : "*.*";
+    if (pattern.empty() || pattern == ".")
+        pattern = "*.*";
+    flushAll();
+    for (auto &name : diskNames())
+        if (wildcard(pattern, name) && listing.size() < 255)
+            listing.push_back(name);
+    std::sort(listing.begin(), listing.end());
+    return checked({0, uint8_t(listing.size())});
+}
+// 06h・07h：FILES の次・前の1件を返す
+Bytes Ce140f::commandNextFile(bool forward) {
+    listIndex += forward ? 1 : -1;
+    if (listIndex < 0 || listIndex >= int(listing.size()))
+        return {0xff};
+    auto name = listing[listIndex];
+    auto dot = name.find('.');
+    std::string s = "X:" + name.substr(0, dot);
+    s.resize(10, ' ');
+    s += "." + (dot == std::string::npos ? "" : name.substr(dot + 1));
+    s.resize(15, ' ');
+    Bytes out{0};
+    out.insert(out.end(), s.begin(), s.end());
+    return checked(out);
+}
+// 09h INIT（フォーマット）：フォルダ内の 8.3 形式のファイルを消す
+Bytes Ce140f::commandInit() {
+    if (readOnly)
+        throw DiskError(WriteProtected, "Write protected");
+    // Folder-backed virtual disk: format only disk-visible 8.3 files, never recurse.
+    // Names compared as FILES shows them, in capitals: prog.bas copied from a PC is PROG.BAS on the disk.
+    std::vector<std::string> names = diskNames();
+    for (auto &n : names)
+        requireWrite(n);
+    for (auto &n : names)
+        fs::remove(safePath(n));
+    for (auto &f : files)
+        f.dirty = false;
+    files = {};
+    transfer = {};
+    return {0};
+}
+// 0Ah KILL：ファイルを消す
+Bytes Ce140f::commandKill(const Bytes &b) {
+    flushAll();
+    auto n = fileName(b, 3);
+    requireWrite(n);
+    if (!fs::is_regular_file(safePath(n)) || !fs::remove(safePath(n)))
+        throw DiskError(NotFound, "File not found");
+    return {0};
+}
+// 0Bh NAME（名前の変更、rename）、0Dh COPY
+Bytes Ce140f::commandNameCopy(const Bytes &b, bool rename) {
+    flushAll();
+    auto src = fileName(b, 3);
+    auto dest = fileName(b, 17);
+    // NAME reports a new name it cannot use as a NAME error, COPY as any other command does.
+    if (rename)
+        try {
+            safePath(dest);
+        } catch (const DiskError &e) {
+            throw DiskError(NameError, e.what());
+        }
+    requireWrite(dest);
+    if (rename) {
+        requireWrite(src);
+        if (!fs::is_regular_file(safePath(src)))
+            throw DiskError(NotFound, "File not found");
+        if (fs::exists(safePath(dest)))
+            throw DiskError(NameError, "Destination exists");
+        fs::rename(safePath(src), safePath(dest));
+    } else
+        write(dest, read(src));
+    return {0};
+}
+// 0Ch SET：読み取り専用の属性を付け外しする
+Bytes Ce140f::commandSet(const Bytes &b) {
+    need(b, 17);
+    if (readOnly)
+        throw DiskError(WriteProtected, "Write protected");
+    auto p = safePath(fileName(b, 3));
+    if (!fs::is_regular_file(p))
+        throw DiskError(NotFound, "File not found");
+    if (!setReadOnly(p, (b[16] & 1) != 0))
+        throw DiskError(IoError, "Attribute write failed");
+    return {0};
+}
+// 0Eh LOAD の開始：ファイルを読み、サイズを返す
+Bytes Ce140f::commandLoad(const Bytes &b) {
+    flushAll();
+    transfer = {};
+    transfer.name = fileName(b, 3);
+    transfer.bytes = read(transfer.name);
+    transfer.mode = 1;
+    auto out = number(uint32_t(transfer.bytes.size()), 3);
+    out.insert(out.begin() + 1, 0x20);
+    out.back() += 0x20;
+    return out;
+}
+// 0Fh：LOAD の残りをまとめて返す（256バイトごとにチェックサム）
+Bytes Ce140f::commandLoadBody() {
+    Bytes out{0};
+    uint8_t sum = 0;
+    size_t count = 0;
+    while (transfer.position < transfer.bytes.size()) {
+        auto v = transfer.bytes[transfer.position++];
+        out.push_back(v);
+        sum += v;
+        if (++count % 256 == 0) {
+            out.push_back(sum);
+            sum = 0;
+        }
+    }
+    // A body that ends on a whole block has had its checksum already; sent
+    // again, the ROM took it for the status and left a byte unread.
+    // ちょうど 256 バイトの倍数で終わるときは、チェックサムはもう送ってある（重ねると ROM が1バイト読み残す）。
+    if (count == 0 || count % 256 != 0)
+        out.push_back(sum);
+    out.push_back(0);
+    transfer.mode = 0;
+    return out;
+}
+// A text file may end with a 1Ah (EOF), put there by a PC or another
+// drive; the file ends there, and whatever follows is not read. Sent as a
+// character as well as the closing 1Ah, it made the ROM report Disk full.
+// A last line with no CR (a file from a PC often has none) gets one:
+// the ROM drops a line that runs into the closing 1Ah.
+// A file made on Linux, or by an editor that saves that way, ends its lines
+// with LF alone: each is taken for the CR the ROM wants.
+// 12h テキストファイルの LOAD：1行（CR まで）ずつ返す。ファイルの中の 1Ah で終わり、最後に 1Ah。
+// CR のない最後の行には CR を補う。LF だけの行末は CR にする
+Bytes Ce140f::commandLoadText() {
+    Bytes out{0};
+    bool ended = false;
+    while (transfer.position < transfer.bytes.size()) {
+        auto v = transfer.bytes[transfer.position++];
+        if (v == 0x1a) {
+            transfer.position = transfer.bytes.size();
+            break;
+        }
+        bool alone = v == 10 && (transfer.position < 2 || transfer.bytes[transfer.position - 2] != 13);
+        if (v == 10 && !alone)
+            continue;
+        // A line too long for any BASIC line is cut at MaxLoadLine and the rest
+        // of it passed over: the ROM still says Line buffer overflow. Sent whole,
+        // a line of 1300 characters overran the ROM and damaged its RAM (and the
+        // ROM does not take a line in parts).
+        // BASIC の行になりえない長い行は MaxLoadLine で切り、残りは読み飛ばす（ROM は Line buffer overflow を出す）。
+        // まとめて返すと 1300 文字の行で ROM の RAM が壊れていた（ROM は行を分けて受け取れない）。
+        if (out.size() > MaxLoadLine && v != 13 && !alone)
+            continue;
+        out.push_back(alone ? 13 : v);
+        if (out.back() == 13) {
+            ended = true;
+            break;
+        }
+    }
+    if (!ended && out.size() > 1) {
+        out.push_back(13);
+        ended = true;
+    }
+    if (!ended) {
+        out.push_back(0x1a);
+        transfer.mode = 0;
+    }
+    out = checked(out);
+    out.push_back(0);
+    return out;
+}
+// 10h SAVE の開始
+Bytes Ce140f::commandSave(const Bytes &b) {
+    transfer = {};
+    transfer.name = fileName(b, 3);
+    safePath(transfer.name);
+    requireWrite(transfer.name);
+    transfer.mode = 2;
+    return {0};
+}
+// 11h SAVE のサイズの通知（続くパケットがデータ）
+Bytes Ce140f::commandSaveSize(const Bytes &b) {
+    need(b, 5);
+    expectedSize = b[2] | (b[3] << 8) | (b[4] << 16);
+    if (expectedSize < 1)
+        throw DiskError(IoError, "Invalid SAVE size");
+    if (expectedSize > MaxFile)
+        throw DiskError(DiskFull, "File too large");
+    transfer.bytes.clear();
+    continuation = 0xff;
+    return {0};
+}
+// SAVE のデータの続き。予定のサイズに達したら書き込む
+Bytes Ce140f::commandSaveData(const Bytes &b) {
+    transfer.bytes.insert(transfer.bytes.end(), b.begin(), b.end());
+    if (transfer.bytes.size() > size_t(expectedSize))
+        throw DiskError(IoError, "SAVE overflow");
+    if (transfer.bytes.size() == size_t(expectedSize)) {
+        write(transfer.name, transfer.bytes);
+        note("Saved " + transfer.name);
+        transfer.mode = 0;
+    } else
+        continuation = 0xff;
+    return {0};
+}
+// The 1Ah that ends the text is not written: a hardware CE-140F emulator
+// (ffxx68's) leaves it out too, and when its LOAD meets one in a file it
+// sends the end twice and the ROM fails, as this one did before.
+// テキストの SAVE のデータの続き。1Ah で終わり（1Ah はファイルに書かない。ハードの CE-140F エミュレータと同じ）
+Bytes Ce140f::commandSaveText(const Bytes &b) {
+    if (b[0] == 0x1a) {
+        write(transfer.name, transfer.bytes);
+        note("Saved ASCII " + transfer.name);
+        transfer.mode = 0;
+    }
+    // Written once, at the end, not again with every line.
+    else {
+        transfer.bytes.insert(transfer.bytes.end(), b.begin(), b.end());
+        if (transfer.bytes.size() > MaxFile)
+            throw DiskError(DiskFull, "File too large");
+    }
+    return {0};
+}
+// 15h PRINT# の開始：書き込み先のファイルを決め、続くパケットを待つ
+Bytes Ce140f::commandPrint(const Bytes &b) {
+    auto &f = openFile(b);
+    if (f.mode == 1)
+        throw DiskError(WrongMode, "File is input only");
+    printFile = b[1] - 2;
+    continuation = 0xfd;
+    return {0};
+}
+// PRINT# のデータ：開いたファイルに書き足す（末尾の 0 は除く）
+Bytes Ce140f::commandPrintData(Bytes b) {
+    auto &f = files[printFile];
+    if (f.mode < 2)
+        throw DiskError(WrongMode, "File not writable");
+    if (!b.empty() && b.back() == 0)
+        b.pop_back();
+    f.bytes.insert(f.bytes.end(), b.begin(), b.end());
+    if (f.bytes.size() > MaxFile)
+        throw DiskError(DiskFull, "File too large");
+    f.dirty = true;
+    f.position = f.bytes.size();
+    return {0};
+}
+// 13h・14h INPUT#・LINE INPUT#（1行）、20h（wholeRest）は残りすべて
+Bytes Ce140f::commandInput(const Bytes &b, bool wholeRest) {
+    auto &f = openFile(b);
+    if (f.mode != 1)
+        throw DiskError(WrongMode, "File not readable");
+    Bytes out{0};
+    // A line ends at LF, or at a CR with no LF after it (a file with CR line ends).
+    // A very long line comes in parts of MaxLine, as LOAD's do (whole, it overran the ROM).
+    // とても長い行は MaxLine ずつ返す（まとめると ROM があふれた）。
+    while (f.position < f.bytes.size()) {
+        if (!wholeRest && out.size() > MaxLine)
+            break;
+        auto v = f.bytes[f.position++];
+        out.push_back(v);
+        bool lineEnd = v == 10 || (v == 13 && (f.position >= f.bytes.size() || f.bytes[f.position] != 10));
+        if (!wholeRest && lineEnd)
+            break;
+    }
+    out.push_back(0);
+    out = checked(out);
+    out.push_back(0);
+    return out;
+}
+void Ce140f::finishTransmit(uint64_t now) {
+    ack = false;
+    lines = 0;
+    phase = continuation ? Receive : Idle;
+    rx.clear();
+    nibble = 0;
+    lastByte = now;
+}
+void Ce140f::tick(uint64_t now, bool xout, bool busy, uint8_t data) {
     if (!mounted) {
         oldBusy = busy;
-        oldXout = x;
+        oldXout = xout;
         return;
     }
     bool rise = busy && !oldBusy, fall = !busy && oldBusy;
@@ -852,7 +907,7 @@ void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
     // なったら ACK を上げ、そのコードは8ビットすべてに応答する（ROM はコードを始めると ACK を
     // 長く待つので、途中でやめると止まったようになる）。1ビット目が 0 のコード（プリンタの 20h）
     // には応答しない。こうしないと、プリンタがないとき ROM はデータの段階まで進んで長く待つ。
-    if (x && !oldXout && phase != Device && phase != Selected) {
+    if (xout && !oldXout && phase != Device && phase != Selected) {
         resumeAck = ack;
         code.begin(phase, Device);
         ack = false;
@@ -871,7 +926,7 @@ void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
             // Back to receiving, the packet's 50 ms gap counts from the tone's end:
             // the ROM sent nothing under it, and the half packet is not complete.
             // 受信へ戻るときは、パケットの切れ目（50ms）を音の終わりから数え直す（音の間は何も来ていないため）。
-            if (code.tone(phase, x)) {
+            if (code.tone(phase, xout)) {
                 ack = phase == Receive ? busy : resumeAck;
                 if (phase == Receive)
                     lastByte = now;
@@ -900,7 +955,7 @@ void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
             break;
         case Selected:
             // XOUT と BUSY が下がったら：41h なら受け付けを知らせ、ほかの機器なら転送を打ち切るか待機へ。
-            if (!x && !busy) {
+            if (!xout && !busy) {
                 if (code.value == 0x41) {
                     ack = true;
                     phase = SelectedAck;
@@ -916,9 +971,9 @@ void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
                 // ほかの機器のコードが来たら、自分の転送は終わり。パケットの途中でも、SAVE/LOAD の
                 // パケットの間でも打ち切る（残ると状態保存がずっと断られる）。OPEN したファイルは残す。
                 else if (code.resume != Idle || transfer.mode != 0 || continuation) {
-                    char s[48];
-                    snprintf(s, sizeof(s), "Transfer dropped for device %02X", code.value);
-                    note(s);
+                    char message[48];
+                    snprintf(message, sizeof(message), "Transfer dropped for device %02X", code.value);
+                    note(message);
                     resetBus();
                     transfer = {};
                 } else {
@@ -971,14 +1026,9 @@ void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
         // すべて返したら、続きのパケットを待つコマンドなら受信へ、そうでなければ待機へ戻る。
         case TransmitGap:
             if (!busy && now >= deadline) {
-                if (txNibble >= int(tx.size() * 2)) {
-                    ack = false;
-                    lines = 0;
-                    phase = continuation ? Receive : Idle;
-                    rx.clear();
-                    nibble = 0;
-                    lastByte = now;
-                } else {
+                if (txNibble >= int(tx.size() * 2))
+                    finishTransmit(now);
+                else {
                     lines = (tx[txNibble / 2] >> ((txNibble & 1) * 4)) & 15;
                     ack = true;
                     phase = Transmit;
@@ -994,14 +1044,9 @@ void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
         case TransmitAck:
             if (!busy) {
                 ++txNibble;
-                if (txNibble >= int(tx.size() * 2)) {
-                    ack = false;
-                    lines = 0;
-                    phase = continuation ? Receive : Idle;
-                    rx.clear();
-                    nibble = 0;
-                    lastByte = now;
-                } else {
+                if (txNibble >= int(tx.size() * 2))
+                    finishTransmit(now);
+                else {
                     phase = TransmitGap;
                     deadline = now + 512;
                 }
@@ -1026,5 +1071,5 @@ void Ce140f::tick(uint64_t now, bool x, bool busy, uint8_t data) {
         }
     }
     oldBusy = busy;
-    oldXout = x;
+    oldXout = xout;
 }

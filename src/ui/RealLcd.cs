@@ -34,14 +34,16 @@ internal sealed class RealLcd
     /// <param name="cells">ドット数</param>
     /// <param name="fill">ドットがセルを占める割合</param>
     static (int, float, int, float)[] Spans(int size, int cells, float fill) {
-        static double Overlap(double a, double b, double c, double d) => Math.Max(0, Math.Min(b, d) - Math.Max(a, c));
+        static double Overlap(double from1, double to1, double from2, double to2) =>
+            Math.Max(0, Math.Min(to1, to2) - Math.Max(from1, from2));
         var spans = new (int, float, int, float)[size];
         double step = (double)cells / size;
         for (int i = 0; i < size; i++) {
-            double a = i * step, b = a + step;
-            int k = Math.Min(cells - 1, (int)a);
-            double w0 = Overlap(a, b, k, k + fill), w1 = k + 1 < cells ? Overlap(a, b, k + 1, k + 1 + fill) : 0;
-            spans[i] = (k, (float)(w0 / step), Math.Min(k + 1, cells - 1), (float)(w1 / step));
+            double from = i * step, to = from + step;
+            int cell = Math.Min(cells - 1, (int)from);
+            double weight0 = Overlap(from, to, cell, cell + fill);
+            double weight1 = cell + 1 < cells ? Overlap(from, to, cell + 1, cell + 1 + fill) : 0;
+            spans[i] = (cell, (float)(weight0 / step), Math.Min(cell + 1, cells - 1), (float)(weight1 / step));
         }
         return spans;
     }
@@ -52,7 +54,9 @@ internal sealed class RealLcd
     /// <param name="shade">ドットの濃さ</param>
     /// <param name="slides">滑っているドット</param>
     /// <returns>絵が変わったか</returns>
-    internal bool Update(int width, int height, Color lit, Color unlit, bool showDotLines, byte[] shade, List<(int Index, float X, float Y)> slides) {
+    internal bool Update(
+        int width, int height, Color lit, Color unlit, bool showDotLines, byte[] shade,
+        List<(int Index, float X, float Y)> slides) {
         var want = (width, height, lit.ToArgb(), unlit.ToArgb(), showDotLines);
         float fillX = showDotLines ? DotFillX : 1, fillY = showDotLines ? DotFillY : 1;
         // Only the screen rows over dot rows that changed are worked out again: a
@@ -77,15 +81,7 @@ internal sealed class RealLcd
                 any = true;
             }
         if (any) {
-            if (realFor.Width != width || realFor.Height != height || realFor.Gaps != showDotLines) {
-                if (realFor.Width != width || realFor.Height != height) {
-                    realArgb = new int[width * height];
-                    realMotion = new float[width * height];
-                    realRedo = new bool[height];
-                }
-                realColumns = Spans(width, 240, fillX);
-                realRows = Spans(height, 32, fillY);
-            }
+            Resize(width, height, showDotLines, fillX, fillY);
             realFor = want;
             shade.CopyTo(realPixels, 0);
             Array.Clear(realSliding);
@@ -94,65 +90,90 @@ internal sealed class RealLcd
             realSlides.Clear();
             realSlides.AddRange(slides);
             // Premultiplied, so the shares of an opaque dot and a faint one simply add.
-            float ua = unlit.A / 255f;
-            float[] on = [255, lit.R, lit.G, lit.B], off = [unlit.A, unlit.R * ua, unlit.G * ua, unlit.B * ua];
+            float unlitAlpha = unlit.A / 255f;
+            float[] on = [255, lit.R, lit.G, lit.B];
+            float[] off = [unlit.A, unlit.R * unlitAlpha, unlit.G * unlitAlpha, unlit.B * unlitAlpha];
             for (int y = 0; y < height; y++) {
                 var (r0, v0, r1, v1) = realRows[y];
                 realRedo[y] = whole || (v0 > 0 && changed[r0]) || (v1 > 0 && changed[r1]);
                 if (realRedo[y])
                     Array.Clear(realMotion, y * width, width);
             }
-            // A sliding dot is a whole cell's square laid on the screen where it is
-            // on its way; the gaps between the cells stay where they are, and it
-            // shows through the dot areas it passes, as a picture behind a mesh.
-            // 滑っているドットは、セル1つ分の四角を途中の位置に置く。ドットの間の線は動かさず、通り過ぎる
-            // ドットの部分にだけ見える（網の向こうの絵のように）。
-            float stepX = 240f / width, stepY = 32f / height;
-            foreach (var (index, dx, dy) in slides) {
-                float left = index % 240 + dx, top = index / 240 + dy;
-                int x0 = Math.Max(0, (int)(left / stepX)), x1 = Math.Min(width - 1, (int)MathF.Ceiling((left + 1) / stepX) - 1);
-                int y0 = Math.Max(0, (int)(top / stepY)), y1 = Math.Min(height - 1, (int)MathF.Ceiling((top + 1) / stepY) - 1);
-                for (int y = y0; y <= y1; y++) {
-                    if (!realRedo[y])
-                        continue;
-                    float cy = (Math.Min((y + 1) * stepY, top + 1) - Math.Max(y * stepY, top)) / stepY;
-                    if (cy <= 0)
-                        continue;
-                    for (int x = x0; x <= x1; x++) {
-                        float cx = (Math.Min((x + 1) * stepX, left + 1) - Math.Max(x * stepX, left)) / stepX;
-                        if (cx > 0)
-                            realMotion[y * width + x] += cx * cy;
-                    }
-                }
-            }
-            for (int y = 0; y < height; y++) {
+            AddSlides(slides, width, height);
+            Compose(width, height, on, off);
+        }
+        return any;
+    }
+    /// <summary>大きさか隙間の有無が変わったら、作業用の配列とピクセルごとの割合を作り直す。</summary>
+    void Resize(int width, int height, bool showDotLines, float fillX, float fillY) {
+        if (realFor.Width == width && realFor.Height == height && realFor.Gaps == showDotLines)
+            return;
+        if (realFor.Width != width || realFor.Height != height) {
+            realArgb = new int[width * height];
+            realMotion = new float[width * height];
+            realRedo = new bool[height];
+        }
+        realColumns = Spans(width, 240, fillX);
+        realRows = Spans(height, 32, fillY);
+    }
+    // A sliding dot is a whole cell's square laid on the screen where it is
+    // on its way; the gaps between the cells stay where they are, and it
+    // shows through the dot areas it passes, as a picture behind a mesh.
+    // 滑っているドットは、セル1つ分の四角を途中の位置に置く。ドットの間の線は動かさず、通り過ぎる
+    // ドットの部分にだけ見える（網の向こうの絵のように）。
+    /// <summary>滑っているドットが覆う割合を、計算し直す行の realMotion に足す。</summary>
+    void AddSlides(List<(int Index, float X, float Y)> slides, int width, int height) {
+        float stepX = 240f / width, stepY = 32f / height;
+        foreach (var (index, dx, dy) in slides) {
+            float left = index % 240 + dx, top = index / 240 + dy;
+            int x0 = Math.Max(0, (int)(left / stepX));
+            int x1 = Math.Min(width - 1, (int)MathF.Ceiling((left + 1) / stepX) - 1);
+            int y0 = Math.Max(0, (int)(top / stepY));
+            int y1 = Math.Min(height - 1, (int)MathF.Ceiling((top + 1) / stepY) - 1);
+            for (int y = y0; y <= y1; y++) {
                 if (!realRedo[y])
                     continue;
-                var (r0, v0, r1, v1) = realRows[y];
-                int row0 = r0 * 240, row1 = r1 * 240, line = y * width;
-                for (int x = 0; x < width; x++) {
-                    var (c0, u0, c1, u1) = realColumns[x];
-                    float a = 0, red = 0, green = 0, blue = 0, moving = Math.Min(1, realMotion[line + x]);
-                    // A dot on its way between off and on mixes the two (the afterimage).
-                    // A sliding dot is not in its cell but where it is on its way.
-                    void Add(int index, float weight) {
-                        if (weight <= 0)
-                            return;
-                        float s = Math.Max(realSliding[index] ? 0 : realPixels[index] / 255f, moving);
-                        a += (off[0] + (on[0] - off[0]) * s) * weight;
-                        red += (off[1] + (on[1] - off[1]) * s) * weight;
-                        green += (off[2] + (on[2] - off[2]) * s) * weight;
-                        blue += (off[3] + (on[3] - off[3]) * s) * weight;
-                    }
-                    Add(row0 + c0, u0 * v0);
-                    Add(row0 + c1, u1 * v0);
-                    Add(row1 + c0, u0 * v1);
-                    Add(row1 + c1, u1 * v1);
-                    realArgb[line + x] = Channel(a) << 24 | Channel(red) << 16 | Channel(green) << 8 | Channel(blue);
+                float coverY = (Math.Min((y + 1) * stepY, top + 1) - Math.Max(y * stepY, top)) / stepY;
+                if (coverY <= 0)
+                    continue;
+                for (int x = x0; x <= x1; x++) {
+                    float coverX = (Math.Min((x + 1) * stepX, left + 1) - Math.Max(x * stepX, left)) / stepX;
+                    if (coverX > 0)
+                        realMotion[y * width + x] += coverX * coverY;
                 }
             }
         }
-        return any;
+    }
+    /// <summary>計算し直す行の画面のピクセルに、覆うドットの色を割合で混ぜて書く。</summary>
+    /// <param name="on">点灯したドットの乗算済みの色（A, R, G, B）</param>
+    /// <param name="off">消えたドットの乗算済みの色（A, R, G, B）</param>
+    void Compose(int width, int height, float[] on, float[] off) {
+        for (int y = 0; y < height; y++) {
+            if (!realRedo[y])
+                continue;
+            var (r0, v0, r1, v1) = realRows[y];
+            int row0 = r0 * 240, row1 = r1 * 240, line = y * width;
+            for (int x = 0; x < width; x++) {
+                var (c0, u0, c1, u1) = realColumns[x];
+                float alpha = 0, red = 0, green = 0, blue = 0, moving = Math.Min(1, realMotion[line + x]);
+                // A dot on its way between off and on mixes the two (the afterimage).
+                // A sliding dot is not in its cell but where it is on its way.
+                void Add(int index, float weight) {
+                    if (weight <= 0)
+                        return;
+                    float s = Math.Max(realSliding[index] ? 0 : realPixels[index] / 255f, moving);
+                    alpha += (off[0] + (on[0] - off[0]) * s) * weight;
+                    red += (off[1] + (on[1] - off[1]) * s) * weight;
+                    green += (off[2] + (on[2] - off[2]) * s) * weight;
+                    blue += (off[3] + (on[3] - off[3]) * s) * weight;
+                }
+                Add(row0 + c0, u0 * v0);
+                Add(row0 + c1, u1 * v0);
+                Add(row1 + c0, u0 * v1);
+                Add(row1 + c1, u1 * v1);
+                realArgb[line + x] = Channel(alpha) << 24 | Channel(red) << 16 | Channel(green) << 8 | Channel(blue);
+            }
+        }
     }
     /// <summary>0〜255 に丸めた色の成分。</summary>
     static int Channel(float v) => Math.Min(255, (int)(v + 0.5f));

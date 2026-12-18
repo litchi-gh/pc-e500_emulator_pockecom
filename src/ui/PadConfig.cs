@@ -36,21 +36,36 @@ internal sealed class PadConfig
 
     /// <summary>今使うプリセット（名前が見つからなければ最初のもの）。</summary>
     internal PadPreset Current => Presets.FirstOrDefault(p => p.Name == Active) ?? Presets[0];
-    internal PadConfig Copy() => new() { Enabled = Enabled, Device = Device, Active = Active, Presets = Presets.Select(p => p.Copy()).ToList(), Layouts = Layouts.ToDictionary(x => x.Key, x => new Dictionary<string, int>(x.Value)) };
+    internal PadConfig Copy() => new() {
+        Enabled = Enabled,
+        Device = Device,
+        Active = Active,
+        Presets = Presets.Select(p => p.Copy()).ToList(),
+        Layouts = Layouts.ToDictionary(x => x.Key, x => new Dictionary<string, int>(x.Value))
+    };
     /// <summary>ボタンの位置を覚える名前（joy:VID:PID[:番号] の VID:PID。XInput は null）。</summary>
-    internal static string? LayoutKey(PadDevice? d) => d is { Kind: PadKind.DirectInput } && d.Id.Split(':') is { Length: >= 3 } p ? $"{p[1]}:{p[2]}" : null;
+    internal static string? LayoutKey(PadDevice? device) =>
+        device is { Kind: PadKind.DirectInput } && device.Id.Split(':') is { Length: >= 3 } idParts
+            ? $"{idParts[1]}:{idParts[2]}"
+            : null;
     // Most DirectInput pads number the face buttons left, bottom, right, top and the
     // shoulders LB, RB, LT, RT. ELECOM's go X, Y, A, B: left, top, bottom, right.
     /// <summary>よくある並び（1 左・2 下・3 右・4 上、5〜8 肩、9・10 中央、11・12 スティック押し込み、13 中央下）。</summary>
-    internal static Dictionary<string, int> StandardLayout() => new() { ["Left"] = 1, ["Bottom"] = 2, ["Right"] = 3, ["Top"] = 4, ["LB"] = 5, ["RB"] = 6, ["LT"] = 7, ["RT"] = 8, ["Back"] = 9, ["Start"] = 10, ["LS"] = 11, ["RS"] = 12, ["Home"] = 13 };
+    internal static Dictionary<string, int> StandardLayout() => new() {
+        ["Left"] = 1, ["Bottom"] = 2, ["Right"] = 3, ["Top"] = 4,
+        ["LB"] = 5, ["RB"] = 6, ["LT"] = 7, ["RT"] = 8,
+        ["Back"] = 9, ["Start"] = 10, ["LS"] = 11, ["RS"] = 12, ["Home"] = 13
+    };
+    /// <summary>ELECOM の USB ベンダー ID（レイアウトの名前 VID:PID の頭）。</summary>
+    const string ElecomVendorPrefix = "056E:";
     /// <summary>パッドのボタンの位置：位置合わせしたもの、なければメーカーの並び、なければよくある並び。</summary>
-    internal Dictionary<string, int> LayoutFor(PadDevice? d) {
-        if (LayoutKey(d) is not string key)
+    internal Dictionary<string, int> LayoutFor(PadDevice? device) {
+        if (LayoutKey(device) is not string key)
             return StandardLayout();
         if (Layouts.TryGetValue(key, out var learned))
             return learned;
         var layout = StandardLayout();
-        if (key.StartsWith("056E:", StringComparison.OrdinalIgnoreCase)) {
+        if (key.StartsWith(ElecomVendorPrefix, StringComparison.OrdinalIgnoreCase)) {
             layout["Left"] = 1;
             layout["Top"] = 2;
             layout["Bottom"] = 3;
@@ -82,13 +97,16 @@ internal sealed class PadConfig
     // get SPACE and ENTER, as A and B do.
     /// <summary>最初に用意するプリセット（テンキー・カーソルキー。最初のものが既定）。</summary>
     internal static List<PadPreset> Builtin() {
-        static PadPreset Make(string name, string up, string down, string left, string right, params (string, string)[] rest) {
+        static PadPreset Make(
+            string name, string up, string down, string left, string right, params (string, string)[] rest) {
             var map = new Dictionary<string, string> {
-                ["Up"] = up, ["Down"] = down, ["Left"] = left, ["Right"] = right, ["LStickUp"] = up, ["LStickDown"] = down, ["LStickLeft"] = left, ["LStickRight"] = right,
-                ["A"] = "SPACE", ["B"] = "ENTER", ["Start"] = "ENTER", ["Back"] = "ON/BRK", ["Button1"] = "SPACE", ["Button2"] = "ENTER"
+                ["Up"] = up, ["Down"] = down, ["Left"] = left, ["Right"] = right,
+                ["LStickUp"] = up, ["LStickDown"] = down, ["LStickLeft"] = left, ["LStickRight"] = right,
+                ["A"] = "SPACE", ["B"] = "ENTER", ["Start"] = "ENTER", ["Back"] = "ON/BRK",
+                ["Button1"] = "SPACE", ["Button2"] = "ENTER"
             };
-            foreach (var (k, v) in rest)
-                map[k] = v;
+            foreach (var (control, key) in rest)
+                map[control] = key;
             return new() {
                 Name = name, Map = map
             };
@@ -100,7 +118,9 @@ internal sealed class PadConfig
         ];
     }
     /// <summary>最初に用意するプリセットの名前（日本語と英語）。</summary>
-    internal static readonly (string Ja, string En)[] BuiltinNames = [("テンキー 2・4・6・8", "Number keys 2/4/6/8"), ("カーソルキー", "Cursor keys")];
+    internal static readonly (string Ja, string En)[] BuiltinNames = [
+        ("テンキー 2・4・6・8", "Number keys 2/4/6/8"),
+        ("カーソルキー", "Cursor keys")];
     internal static PadConfig Defaults() {
         var list = Builtin();
         return new() {
@@ -115,7 +135,9 @@ internal sealed class PadConfig
     internal PadConfig NameBuiltins() {
         foreach (var (ja, en) in BuiltinNames) {
             string want = L.T(ja, en), other = L.En ? ja : en;
-            if (Presets.Any(p => p.Name == want) || Presets.FirstOrDefault(p => p.Name == other) is not { } preset)
+            if (Presets.Any(p => p.Name == want))
+                continue;
+            if (Presets.FirstOrDefault(p => p.Name == other) is not { } preset)
                 continue;
             preset.Name = want;
             if (Active == other)
@@ -129,14 +151,18 @@ internal sealed class PadConfig
         Presets ??= new();
         Device ??= "";
         Active ??= "";
-        Layouts = (Layouts ?? new()).Where(x => x.Key is not null && x.Value is not null).ToDictionary(x => x.Key, x => x.Value.Where(p => p.Key is not null && p.Value is >= 1 and <= 32).ToDictionary(p => p.Key, p => p.Value));
+        Layouts = (Layouts ?? new())
+            .Where(x => x.Key is not null && x.Value is not null)
+            .ToDictionary(x => x.Key, x => ValidButtons(x.Value));
         var names = new HashSet<string>();
         var kept = new List<PadPreset>();
         foreach (var p in Presets) {
             if (p is null || string.IsNullOrWhiteSpace(p.Name) || !names.Add(p.Name.Trim()))
                 continue;
             p.Name = p.Name.Trim();
-            p.Map = (p.Map ?? new()).Where(x => x.Key is not null && x.Value is not null && Parse(x.Value, out _, out _)).ToDictionary(x => x.Key, x => x.Value);
+            p.Map = (p.Map ?? new())
+                .Where(x => x.Key is not null && x.Value is not null && Parse(x.Value, out _, out _))
+                .ToDictionary(x => x.Key, x => x.Value);
             kept.Add(p);
         }
         Presets = kept.Count > 0 ? kept : Builtin();
@@ -144,6 +170,9 @@ internal sealed class PadConfig
             Active = Presets[0].Name;
         return this;
     }
+    /// <summary>位置ごとのボタンの番号から、名前のないものと 1〜32 の外のものを除く。</summary>
+    static Dictionary<string, int> ValidButtons(Dictionary<string, int> layout) =>
+        layout.Where(p => p.Key is not null && p.Value is >= 1 and <= 32).ToDictionary(p => p.Key, p => p.Value);
     /// <summary>設定ファイルを読む（なければ既定。壊れていれば別名で残して既定）。</summary>
     internal static PadConfig Load(string path) {
         if (!File.Exists(path))
@@ -157,9 +186,16 @@ internal sealed class PadConfig
             return Defaults();
         }
         // A file that cannot be read now (locked, not synced yet) is left as it is; the emulator still starts.
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { var d = Defaults(); d.Unread = true; return d; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            var defaults = Defaults();
+            defaults.Unread = true;
+            return defaults;
+        }
     }
-    static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    static readonly JsonSerializerOptions Indented = new() {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
     internal void Save(string path) => AtomicFile.Write(path, JsonSerializer.SerializeToUtf8Bytes(this, Indented));
     internal string Json => JsonSerializer.Serialize(this, Indented);
 }

@@ -11,18 +11,20 @@ import re
 
 root = Path(__file__).resolve().parents[1]
 # 元のソースを読み、コメントを取り除く（関数の本体を波かっこの対応で切り出すため）。
-s = (root / 'third_party/pockemul/sc62015.cpp').read_text()
-s = re.sub(r'/\*.*?\*/', '', s, flags=re.S)
-s = re.sub(r'//[^\n]*', '', s)
+source = (root / 'third_party/pockemul/sc62015.cpp').read_text()
+source = re.sub(r'/\*.*?\*/', '', source, flags=re.S)
+source = re.sub(r'//[^\n]*', '', source)
 # Csc62015::名前(引数) { ... } をすべて拾い、名前ごとに（戻り値の型、引数、本体）を持つ。
 functions = {}
-for m in re.finditer(r'(?:inline\s+)?(\w+)\s+Csc62015::(\w+)\s*\(([^)]*)\)\s*\{', s):
-    pos = m.end()
+for match in re.finditer(r'(?:inline\s+)?(\w+)\s+Csc62015::(\w+)\s*\(([^)]*)\)\s*\{', source):
+    body_start = match.end()
+    pos = body_start
     depth = 1
     while depth:
-        depth += (s[pos] == '{') - (s[pos] == '}')
+        depth += (source[pos] == '{') - (source[pos] == '}')
         pos += 1
-    functions[m[2]] = (m[1], m[3], s[m.end() : pos - 1])
+    return_type, name, params = match[1], match[2], match[3]
+    functions[name] = (return_type, params, source[body_start : pos - 1])
 # 本体（Machine）とつなぐ関数や、使わない入出力は写さない。
 skip = {
     'init',
@@ -45,10 +47,10 @@ skip = {
     'compute_xout',
     'get_PC',
 }
-selected = {k: v for k, v in functions.items() if k not in skip}
+selected = {name: function for name, function in functions.items() if name not in skip}
 # ヘッダーからは定数・列挙・レジスタの構造体（MAX_MEM から class の手前まで）を写す。
-h = (root / 'third_party/pockemul/sc62015.h').read_text()
-h = h[h.index('#define\t\tMAX_MEM') : h.index('class Csc62015')]
+upstream_header = (root / 'third_party/pockemul/sc62015.h').read_text()
+definitions = upstream_header[upstream_header.index('#define\t\tMAX_MEM') : upstream_header.index('class Csc62015')]
 header = (
     '''// Adapted from PockEmul SC62015, Copyright (C) Matsumo 1998,1999.
 // GPL-2.0-or-later. See ../../third_party/pockemul/COPYING.
@@ -63,7 +65,7 @@ header = (
 #include <cstring>
 using BYTE=uint8_t; using WORD=uint16_t; using UINT32=uint32_t; using UINT8=uint8_t;
 '''
-    + h
+    + definitions
     + '''\nclass Machine;
 /// SC62015 CPU。命令を1つずつ実行し、メモリには本体（Machine）を通してアクセスする。
 class Csc62015 {
@@ -97,8 +99,8 @@ public:
  // Reset はリセット、OpExec はオペコードから命令を選んで実行する。
 '''
 )
-for k, (ret, args, body) in selected.items():
-    header += f' {ret} {k}({args});\n'
+for name, (return_type, params, body) in selected.items():
+    header += f' {return_type} {name}({params});\n'
 header += '};\n'
 # Windows でも UTF-8・LF で書く（.gitattributes で LF に固定しているため）。
 (root / 'src/native/sc62015.h').write_text(header, encoding='utf-8', newline='\n')
@@ -119,10 +121,10 @@ macros = '''#include "machine.h"
 #define Reset_Pre() pre_1=1;pre_2=1
 '''
 out = header[: header.index('#pragma once')] + macros
-for k, (ret, args, body) in selected.items():
+for name, (return_type, params, body) in selected.items():
     # The upstream reset uses ACM/FEh, the typo in the manual's reset table.
     # AMC is EFh (pp.8-9); resetting AME must not clear LCC bit7 at FEh.
-    if k == 'Reset':
+    if name == 'Reset':
         body = body.replace('imem[IMEM_ACM]', 'imem[IMEM_AMC]')
     # 内部メモリの添字があふれないよう、8 ビットで折り返す。
     body = body.replace('imem[adr+1]', 'imem[(adr+1)&255]').replace('imem[adr+2]', 'imem[(adr+2)&255]')
@@ -131,8 +133,8 @@ for k, (ret, args, body) in selected.items():
     # overflowed the stack. It now only marks the prefix; the next step runs the
     # instruction (machine.cpp), with no interrupt in between, as the CPU does.
     # プリフィクスは次の命令を再帰で実行していた（続くとスタックがあふれる）。印を付けるだけにし、次の step で実行する。
-    if k.startswith('Op_') and 'Step_sc62015_();' in body:
+    if name.startswith('Op_') and 'Step_sc62015_();' in body:
         body = body.replace('Step_sc62015_();', 'prefixed=true;')
-    out += f'\n{ret} Csc62015::{k}({args}) {{{body}}}\n'
+    out += f'\n{return_type} Csc62015::{name}({params}) {{{body}}}\n'
 (root / 'src/native/sc62015.cpp').write_text(out, encoding='utf-8', newline='\n')
 print('Extracted', len(selected), 'CPU functions')

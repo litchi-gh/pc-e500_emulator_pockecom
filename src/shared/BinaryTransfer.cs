@@ -17,7 +17,9 @@ internal static class BinaryTransfer
     /// <returns>ヘッダーがあったか</returns>
     internal static bool TryReadHeader(byte[] file, out int start, out int length) {
         start = length = 0;
-        if (file.Length < HeaderLength || file[0] != 0xff || file[1] != 0 || file[2] != 6 || file[3] != 1 || file[4] != 0x10)
+        if (file.Length < HeaderLength)
+            return false;
+        if (file[0] != 0xff || file[1] != 0 || file[2] != 6 || file[3] != 1 || file[4] != 0x10)
             return false;
         length = file[5] | file[6] << 8 | file[7] << 16;
         start = file[8] | file[9] << 8 | file[10] << 16;
@@ -62,7 +64,9 @@ internal static class BinaryTransfer
     /// <param name="withHeader">SAVEM ヘッダーを付けるか</param>
     internal static byte[] Save(Core core, int address, int length, bool withHeader) {
         if (length <= 0 || address < 0 || address > 0xfffff || length > 0x100000 - address)
-            throw new ArgumentOutOfRangeException(nameof(length), L.T("アドレスまたは長さが範囲外です。", "Address or length out of range."));
+            throw new ArgumentOutOfRangeException(nameof(length), L.T(
+                "アドレスまたは長さが範囲外です。",
+                "Address or length out of range."));
         byte[] data = core.Dump(address, length);
         if (!withHeader)
             return data;

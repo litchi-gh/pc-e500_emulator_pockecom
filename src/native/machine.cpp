@@ -10,9 +10,9 @@
 
 BYTE Lcd::command(int cmd) {
     if ((cmd & 0x300) == 0x300) {
-        auto v = ram[page * 64 + ((column + 63) & 63)];
+        auto value = dataOut();
         column = (column + 1) & 63;
-        return v;
+        return value;
     }
     if (cmd & 0x200)
         return on ? 0 : 0x20;
@@ -36,34 +36,35 @@ BYTE Machine::display(int cmd, BYTE d) {
     // A data write changes the dots of its byte; a command that moves the start
     // line or turns the screen on or off changes the whole controller.
     // データを書いたらそのバイトのドット、開始行と表示の ON/OFF が変わったらコントローラ全体のドットを直す。
-    if (cmd == 0 || cmd == 2 || cmd == 4 || cmd == 6 || cmd == 8 || cmd == 10)
+    bool changesDisplay = cmd == 0 || cmd == 2 || cmd == 4 || cmd == 6 || cmd == 8 || cmd == 10;
+    if (changesDisplay)
         scanUntil(cpu.cycles); // 走査が通った行は、変える前の表示で数える
-    auto write = [&](int c) {
-        auto &l = lcd[c];
-        int p = l.page, col = l.column;
-        l.command(0x100 | d);
-        dotsByte(c, p, col);
+    auto writeData = [&](int c) {
+        auto &controller = lcd[c];
+        int page = controller.page, column = controller.column;
+        controller.command(0x100 | d);
+        dotsByte(c, page, column);
     };
-    auto order = [&](int c) {
-        auto &l = lcd[c];
-        BYTE s = l.start, o = l.on;
-        l.command(d);
-        if (l.start != s || l.on != o)
+    auto sendCommand = [&](int c) {
+        auto &controller = lcd[c];
+        BYTE oldStart = controller.start, oldOn = controller.on;
+        controller.command(d);
+        if (controller.start != oldStart || controller.on != oldOn)
             dotsController(c);
     };
     switch (cmd) {
         case 0:
-            order(0);
-            order(1);
+            sendCommand(0);
+            sendCommand(1);
             return 0;
         case 2:
-            write(0);
-            write(1);
+            writeData(0);
+            writeData(1);
             return 0;
-        case 4: order(1); return 0;
-        case 6: write(1); return 0;
-        case 8: order(0); return 0;
-        case 10: write(0); return 0;
+        case 4: sendCommand(1); return 0;
+        case 6: writeData(1); return 0;
+        case 8: sendCommand(0); return 0;
+        case 10: writeData(0); return 0;
         case 5: return lcd[1].command(0x200);
         case 9: return lcd[0].command(0x200);
         case 7: return lcd[1].command(0x300);
@@ -79,13 +80,13 @@ BYTE Machine::Get_8(UINT32 a) {
     a = mirror(a);
     if (!readBits.empty() && (readBits[a >> 3] >> (a & 7) & 1))
         readHit = a;
-    if (a < 0x10000 && (a & 0x6000) == 0x2000)
+    if (isLcdPort(a))
         return display(a & 15, 0);
     return mem[a];
 }
 void Machine::Set_8(UINT32 a, BYTE d) {
     a = mirror(a);
-    if (a < 0x10000 && (a & 0x6000) == 0x2000) {
+    if (isLcdPort(a)) {
         display(a & 15, d);
         return;
     }
@@ -97,9 +98,9 @@ void Machine::Set_8(UINT32 a, BYTE d) {
 void Machine::scanKeys() {
     int strobe = cpu.imem[IMEM_KOL] | (cpu.imem[IMEM_KOH] << 8);
     BYTE input = 0;
-    for (int r = 0; r < 12; r++)
-        if (strobe & (1 << r))
-            input |= keys[r];
+    for (int row = 0; row < 12; row++)
+        if (strobe & (1 << row))
+            input |= keys[row];
     cpu.imem[IMEM_KI] = input;
     if (input)
         cpu.imem[IMEM_ISR] |= 4;
@@ -139,13 +140,13 @@ void Csc62015::AddState(BYTE n) {
     }
     pPC->peripherals(n);
 }
+// The audio the desktop plays: 48 kHz, a tone's halves at ±ToneAmplitude.
+// 音声：48 kHz、波形の High・Low は ±ToneAmplitude。
+static constexpr uint64_t AudioRate = 48000;
+static constexpr int16_t ToneAmplitude = 6000;
 void Machine::peripherals(BYTE n) {
     bool cassetteActive = tape.playing() || tape.recording();
-    auto cassetteInput = [&]() {
-        bool high = (cpu.imem[IMEM_SCR] & 0x40) && tape.inputHigh();
-        cpu.imem[IMEM_SSR] = (cpu.imem[IMEM_SSR] & ~2) | (high ? 2 : 0);
-    };
-    cassetteInput();
+    updateCassetteInput();
     // 音のモードは SCR のビット4〜6。モードが変わったら波形の位相を最初からにする。
     int mode = soundMode();
     if (mode != lastSoundMode) {
@@ -158,18 +159,23 @@ void Machine::peripherals(BYTE n) {
     // half period is exactly six samples, so edges that land on the sample grid flip
     // side to side and detune the occasional beep into 5/7-sample half periods.
     for (BYTE i = 0; i < n; i++) {
+        // The time at the end of this one of the instruction's n cycles.
+        // 命令の n サイクルのうち、このサイクルが終わる時刻。
+        uint64_t cycleEnd = cpu.cycles - n + i + 1;
         if (cassetteActive) {
-            tape.advance(cpu.cycles - n + i + 1);
-            cassetteInput();
+            tape.advance(cycleEnd);
+            updateCassetteInput();
         }
         tonePhase++;
-        samplePhase += 48000;
+        samplePhase += AudioRate;
         if (tape.recording())
-            tape.observeOutput(cpu.cycles - n + i + 1, toneLevel(mode));
+            tape.observeOutput(cycleEnd, toneLevel(mode));
         if (samplePhase >= CpuHz) {
             samplePhase -= CpuHz;
-            if (audio.size() < 48000)
-                audio.push_back(cpu.off ? 0 : (toneLevel(mode) ? 6000 : -6000));
+            // At most a second of samples waits for the desktop.
+            // 取り出されていないサンプルは 1 秒分まで。
+            if (audio.size() < AudioRate)
+                audio.push_back(cpu.off ? 0 : (toneLevel(mode) ? ToneAmplitude : -ToneAmplitude));
         }
     }
     // 11ピンバス：XOUT（音の出力と兼用）、BUSY（EOL のビット6）、データ（EOH）を周辺機器へ渡し、
@@ -180,7 +186,7 @@ void Machine::peripherals(BYTE n) {
     disk.tick(cpu.cycles, xout, busy, cpu.imem[IMEM_EOH] & 15);
     printer.tick(cpu.cycles, xout, busy, (cpu.imem[IMEM_EOH] & 4) != 0);
     tape.setMotor(printer.connected && printer.remoteMotor, cpu.cycles, toneLevel(mode));
-    cassetteInput();
+    updateCassetteInput();
     // ACK is wired-OR: any device holding it high pulls the line high.
     cpu.imem[IMEM_EIL] = (cpu.imem[IMEM_EIL] & 0x7f) | (disk.ack || printer.ack ? 0x80 : 0);
     cpu.imem[IMEM_EIH] = (cpu.imem[IMEM_EIH] & 15) | (disk.lines << 4);
@@ -207,12 +213,12 @@ void Csc62015::step() {
         AddState(3);
         return;
     }
-    bool after = prefixed;
+    bool afterPrefix = prefixed;
     prefixed = false;
     auto pc = reg.x.p;
     reg.r.pc++;
     OpExec(pPC->Get_PC(pc));
-    if (after && !prefixed) {
+    if (afterPrefix && !prefixed) {
         pre_1 = 1;
         pre_2 = 1;
     }
@@ -225,8 +231,8 @@ void Csc62015::step() {
 static constexpr uint64_t IdleChunk = 64;
 void Machine::step(uint64_t budget) {
     if ((cpu.halt || cpu.off) && !cpu.prefixed) {
-        uint64_t n = std::min({budget, SecTimerCycles - cpu.ticks, MsecTimerCycles - cpu.ticks2, IdleChunk});
-        cpu.AddState(BYTE(std::max<uint64_t>(n, 1)));
+        uint64_t idle = std::min({budget, SecTimerCycles - cpu.ticks, MsecTimerCycles - cpu.ticks2, IdleChunk});
+        cpu.AddState(BYTE(std::max<uint64_t>(idle, 1)));
     } else
         cpu.step();
     // Keys change only between runs (e500_key) and the strobe only by an
@@ -237,23 +243,25 @@ void Machine::step(uint64_t budget) {
     // プリフィクスと次の命令は1つの命令：その間には割り込まない。
     if (cpu.prefixed)
         return;
-    // 割り込み要因（ISR）があれば HALT を解き、IMR で許可されていれば割り込む：
-    // PC・F・IMR をスタックに積み、IMR の全体許可を落として割り込みベクタへ飛ぶ。
+    // 割り込み要因（ISR）があれば HALT を解き、IMR で許可されていれば割り込む。
     if (cpu.off)
         return;
     if (cpu.imem[IMEM_ISR])
         cpu.halt = false;
     BYTE mask = cpu.imem[IMEM_IMR];
-    if ((mask & 0x80) && (mask & cpu.imem[IMEM_ISR] & 0x7f)) {
-        cpu.reg.x.s = (cpu.reg.x.s - 5) & 0xfffff;
-        Set_20(cpu.reg.x.s + 2, cpu.reg.x.p);
-        Set_8(cpu.reg.x.s + 1, cpu.reg.x.f);
-        Set_8(cpu.reg.x.s, mask);
-        cpu.imem[IMEM_IMR] &= 0x7f;
-        cpu.reg.x.p = Get_20(VECT_IR);
-        // The RETI at its end counts the level down, as after IR.
-        cpu.CallSubLevel++;
-    }
+    if ((mask & 0x80) && (mask & cpu.imem[IMEM_ISR] & 0x7f))
+        acceptInterrupt(mask);
+}
+// PC・F・IMR をスタックに積み、IMR の全体許可を落として割り込みベクタへ飛ぶ。
+void Machine::acceptInterrupt(BYTE mask) {
+    cpu.reg.x.s = (cpu.reg.x.s - 5) & 0xfffff;
+    Set_20(cpu.reg.x.s + 2, cpu.reg.x.p);
+    Set_8(cpu.reg.x.s + 1, cpu.reg.x.f);
+    Set_8(cpu.reg.x.s, mask);
+    cpu.imem[IMEM_IMR] &= 0x7f;
+    cpu.reg.x.p = Get_20(VECT_IR);
+    // The RETI at its end counts the level down, as after IR.
+    cpu.CallSubLevel++;
 }
 // The debugger's step. The frames are what a call stack view shows: a CALL,
 // CALLF or interrupt (CallSubLevel rose) adds one at the S that holds its return
@@ -276,19 +284,28 @@ void Machine::debugStep(uint64_t budget) {
         // until S passes it; a runaway one is capped, oldest first.
         if (frames.size() >= 4096)
             frames.erase(frames.begin());
-        frames.push_back({site, cpu.reg.x.p & 0xfffff, sp, UINT32(op == 0x04 || op == 0x05 ? 0 : 1)});
+        bool byCall = op == 0x04 || op == 0x05; // CALL, CALLF
+        frames.push_back({site, cpu.reg.x.p & 0xfffff, sp, UINT32(byCall ? 0 : 1)});
     }
 }
 // LCD のドット：左右の端（0-63・176-239）はコントローラ2、中央はコントローラ1。
 // 右半分は桁の向きが逆で、表示開始行（start）だけ上下にずらして読む。
+struct DotSource {
+    int controller, column;
+};
+// 画面の x 列のドットを出しているコントローラ（0 = コントローラ1、1 = コントローラ2）と、その桁。
+static inline DotSource dotSource(int x) {
+    int controller = (x < 64 || x >= 176) ? 1 : 0;
+    int column = x < 64 ? x : x < 120 ? x - 64 : x < 176 ? 175 - x : 239 - x;
+    return {controller, column};
+}
 void Machine::pixels(BYTE *out) {
     for (int y = 0; y < 32; y++)
         for (int x = 0; x < 240; x++) {
-            int controller = (x < 64 || x >= 176) ? 1 : 0;
-            int column = x < 64 ? x : x < 120 ? x - 64 : x < 176 ? 175 - x : 239 - x;
-            auto &l = lcd[controller];
+            auto source = dotSource(x);
+            auto &l = lcd[source.controller];
             int row = (y + l.start + (x >= 120 ? 32 : 0)) & 63;
-            out[y * 240 + x] = l.on && ((l.ram[(row / 8) * 64 + column] >> (row % 8)) & 1);
+            out[y * 240 + x] = l.on && l.dot(row, source.column);
         }
 }
 // Grey by blinking: a program can show a dot on in one frame of three, and
@@ -317,12 +334,14 @@ void Machine::dotsByte(int c, int page, int column) {
     auto &l = lcd[c];
     if (c == 0 && column >= 56)
         return; // controller 1 has 56 columns on the screen
-    int xl = c == 1 ? column : 64 + column, xr = c == 1 ? 239 - column : 175 - column;
-    BYTE v = l.ram[page * 64 + column];
+    // The screen column this byte shows in, in the left half and in the right.
+    // このバイトが出る画面の列（左半分と右半分）。
+    int leftX = c == 1 ? column : 64 + column, rightX = c == 1 ? 239 - column : 175 - column;
+    BYTE dots = l.ram[page * 64 + column];
     for (int b = 0; b < 8; b++) {
         int y = (page * 8 + b - l.start) & 63; // the left half shows lines start.., the right half start+32..
-        int i = y < 32 ? y * 240 + xl : (y - 32) * 240 + xr;
-        setDot(i, l.on && ((v >> b) & 1));
+        int i = y < 32 ? y * 240 + leftX : (y - 32) * 240 + rightX;
+        setDot(i, l.on && ((dots >> b) & 1));
     }
 }
 void Machine::dotsController(int c) {
@@ -357,18 +376,20 @@ void Machine::duty(BYTE *out) {
     uint64_t now = cpu.cycles;
     if (now < dutyFrom)
         dotsResync();
-    uint64_t span = now - dutyFrom, blink = uint64_t(CpuHz * BlinkSeconds);
-    float k = span == 0 ? 0.0f : float(1 - std::exp(-double(span) / (CpuHz * SmoothSeconds)));
+    uint64_t span = now - dutyFrom, blinkWindow = uint64_t(CpuHz * BlinkSeconds);
+    // How far a blinking dot's average moves toward its share over the span.
+    // 点滅しているドットの平均が、この間に今の割合へ近づく度合い。
+    float smoothing = span == 0 ? 0.0f : float(1 - std::exp(-double(span) / (CpuHz * SmoothSeconds)));
     for (int i = 0; i < 240 * 32; i++) {
-        uint64_t a = dotAccum[i];
+        uint64_t onCycles = dotAccum[i];
         if (dotOn[i]) {
-            a += now - dotSince[i];
+            onCycles += now - dotSince[i];
             dotSince[i] = now;
         }
-        float share = span == 0 ? float(dotOn[i]) : float(double(a) / double(span));
-        uint64_t fourth = dotToggles[i][3];
-        if (fourth != 0 && now - fourth < blink)
-            dotAvg[i] += (share - dotAvg[i]) * k;
+        float share = span == 0 ? float(dotOn[i]) : float(double(onCycles) / double(span));
+        uint64_t fourthLastToggle = dotToggles[i][3];
+        if (fourthLastToggle != 0 && now - fourthLastToggle < blinkWindow)
+            dotAvg[i] += (share - dotAvg[i]) * smoothing;
         else
             dotAvg[i] = share;
         out[i] = (BYTE)std::min(255.0f, dotAvg[i] * 255 + 0.5f);
@@ -404,11 +425,10 @@ void Machine::scanUntil(uint64_t cyc) {
         if (counting)
             scanCount[scanRow]++;
         for (int x = half * 120; x < half * 120 + 120; x++) {
-            int controller = (x < 64 || x >= 176) ? 1 : 0;
-            int column = x < 64 ? x : x < 120 ? x - 64 : x < 176 ? 175 - x : 239 - x;
-            auto &l = lcd[controller];
-            int row = (y + scanStart[controller] + half * 32) & 63;
-            BYTE on = l.on && ((l.ram[(row / 8) * 64 + column] >> (row % 8)) & 1);
+            auto source = dotSource(x);
+            auto &l = lcd[source.controller];
+            int row = (y + scanStart[source.controller] + half * 32) & 63;
+            BYTE on = l.on && l.dot(row, source.column);
             int i = y * 240 + x;
             scanLast[i] = on;
             if (counting)
@@ -446,35 +466,45 @@ void Machine::pixelsScan(BYTE *out) {
 #else
 #define API extern "C" __attribute__((visibility("default")))
 #endif
+// The most cycles one e500_run or e500_debug_run may be asked for.
+// e500_run・e500_debug_run の1回で実行できるサイクル数の上限。
+static constexpr int MaxRunCycles = 10240000;
+// The breakpoints and the read watch keep a bit for every address of the 1MB space.
+// ブレークポイントと読み出しウォッチは、1MB の番地ごとに1ビットを持つ。
+static constexpr size_t AddressBitsSize = 0x100000 / 8;
 // 本体を作る。rom：ROM イメージ、size：256KB（PC-E500）か 384KB（PC-E500S・E650・U6000）。失敗したら null。
 API Machine *e500_create(const BYTE *rom, int size) {
     constexpr int MainRomSize = 256 * 1024;
     constexpr int ExtendedRomSize = 128 * 1024;
+    constexpr UINT32 MainRomStart = 0xc0000, ExtendedRomStart = 0x20000;
     if (!rom || (size != MainRomSize && size != MainRomSize + ExtendedRomSize))
         return nullptr;
     auto m = new (std::nothrow) Machine();
     if (!m)
         return nullptr;
     if (size == MainRomSize) {
-        std::copy_n(rom, MainRomSize, m->mem.begin() + 0xc0000);
+        std::copy_n(rom, MainRomSize, m->mem.begin() + MainRomStart);
     } else {
         // Packed PC-E500S / PC-E650 / PC-U6000 image, in ascending memory-map order:
         //   file 00000-1FFFF -> CPU 20000-3FFFF (CE3)
         //   file 20000-5FFFF -> CPU C0000-FFFFF (CE2)
-        std::copy_n(rom, ExtendedRomSize, m->mem.begin() + 0x20000);
-        std::copy_n(rom + ExtendedRomSize, MainRomSize, m->mem.begin() + 0xc0000);
+        std::copy_n(rom, ExtendedRomSize, m->mem.begin() + ExtendedRomStart);
+        std::copy_n(rom + ExtendedRomSize, MainRomSize, m->mem.begin() + MainRomStart);
         m->romKB = 384;
         m->scanCycles = Machine::ScanFrameE650; // PC-E500S・E650・U6000 の液晶（E650 で測った）
         // The model code (FFFF1h, the last image byte but 14) tells them apart: the
         // E500S (3) carries one 62256 like the E500, the E650 (5) and U6000 (4) two.
         // 機種コード（FFFF1h）で分ける。E500S（3）は E500 と同じ 62256 が 1 個、E650（5）・U6000（4）は 2 個。
-        m->standardKB = rom[size - 15] == 3 ? 32 : 64;
+        constexpr BYTE ModelE500S = 3;
+        BYTE modelCode = rom[size - 15];
+        m->standardKB = modelCode == ModelE500S ? 32 : 64;
         m->internalKB = m->standardKB;
     }
     // FNV-1a of the image: a snapshot says which ROM it was taken with.
-    uint32_t sum = 2166136261u;
+    constexpr uint32_t FnvOffsetBasis = 2166136261u, FnvPrime = 16777619u;
+    uint32_t sum = FnvOffsetBasis;
     for (int i = 0; i < size; i++)
-        sum = (sum ^ rom[i]) * 16777619u;
+        sum = (sum ^ rom[i]) * FnvPrime;
     m->romSum = sum;
     m->cpu.Reset();
     return m;
@@ -515,8 +545,10 @@ API void e500_reset(Machine *m, int clearInternal) {
     if (!m)
         return;
     m->tape.resetTimeline(m->cpu.cycles, 0);
-    if (clearInternal)
-        std::fill(m->mem.begin() + 0xc0000 - m->internalKB * 1024, m->mem.begin() + 0xc0000, 0xff);
+    if (clearInternal) {
+        auto internalEnd = m->mem.begin() + Machine::InternalEnd;
+        std::fill(internalEnd - m->internalKB * 1024, internalEnd, 0xff);
+    }
     m->cpu = Csc62015(m);
     m->lcd[0] = {};
     m->lcd[1] = {};
@@ -537,7 +569,7 @@ API int e500_memory(Machine *m, int card, BYTE *data, int size, int write) {
     int length = (card ? m->cardKB : m->internalKB) * 1024;
     if (size != length || !length)
         return 0;
-    auto start = m->mem.data() + (card ? 0x40000 : 0xc0000 - length);
+    auto start = m->mem.data() + (card ? Machine::CardStart : Machine::InternalEnd - length);
     if (write)
         memcpy(start, data, length);
     else
@@ -575,9 +607,9 @@ API void e500_printer_connect(Machine *m, int on) {
         m->printer.resetBus();
         if (!on)
             m->printer.remoteMotor = false;
-        m->tape.setMotor(m->printer.connected && m->printer.remoteMotor, m->cpu.cycles, m->toneLevel(m->soundMode()));
-        bool high = (m->cpu.imem[IMEM_SCR] & 0x40) && m->tape.inputHigh();
-        m->cpu.imem[IMEM_SSR] = (m->cpu.imem[IMEM_SSR] & ~2) | (high ? 2 : 0);
+        bool motor = m->printer.connected && m->printer.remoteMotor;
+        m->tape.setMotor(motor, m->cpu.cycles, m->toneLevel(m->soundMode()));
+        m->updateCassetteInput();
     }
 }
 API int e500_printer_status(Machine *m) {
@@ -608,14 +640,13 @@ API void e500_serial_clear(Machine *m) {
     if (m)
         m->serial.clearInput();
 }
-// Physical cassette host endpoint: durations are CPU cycles and levels0/1.
+// Physical cassette host endpoint: durations are CPU cycles and levels 0/1.
 // No tape bytes, headers or checksums are decoded on the emulator side.
 static void tapeInput(Machine *m) {
     if (!m)
         return;
     m->tape.advance(m->cpu.cycles);
-    bool high = (m->cpu.imem[IMEM_SCR] & 0x40) && m->tape.inputHigh();
-    m->cpu.imem[IMEM_SSR] = (m->cpu.imem[IMEM_SSR] & ~2) | (high ? 2 : 0);
+    m->updateCassetteInput();
 }
 API int e500_tape_connect(Machine *m, int on) {
     if (!m)
@@ -705,7 +736,7 @@ API void e500_destroy(Machine *m) {
 }
 // cycles サイクル分（最大 10 秒分）実行する。戻り値：0 正常、1 CPU のエラーで停止、-1 引数の誤り。
 API int e500_run(Machine *m, int cycles) {
-    if (!m || cycles < 0 || cycles > 10240000)
+    if (!m || cycles < 0 || cycles > MaxRunCycles)
         return -1;
     auto target = m->cpu.cycles + cycles;
     m->scanKeys();
@@ -778,13 +809,15 @@ API int e500_peek(Machine *m, int address) {
     if (!m)
         return 0;
     UINT32 a = m->mirror(UINT32(address) & 0xfffff);
-    if (a < 0x10000 && (a & 0x6000) == 0x2000) {
+    if (Machine::isLcdPort(a)) {
+        // The ports as Machine::display has them: 5 and 9 the status, 7 and 11 the data.
+        // ポートは Machine::display と同じ：5・9 が状態、7・11 がデータ（5・7 はコントローラ2）。
         int port = a & 15;
         auto &l = m->lcd[port == 5 || port == 7 ? 1 : 0];
         if (port == 5 || port == 9)
             return l.on ? 0 : 0x20;
         if (port == 7 || port == 11)
-            return l.ram[l.page * 64 + ((l.column + 63) & 63)];
+            return l.dataOut();
         return 0;
     }
     return m->mem[a];
@@ -818,8 +851,7 @@ API int e500_write(Machine *m, int address, const BYTE *data, int length) {
             // A joined logical range may cross CE1 -> CE0 once. This is
             // distinct RAM, not a card/internal mirror wrapping onto itself.
             bool joinedBoundary = (m->cpu.imem[IMEM_AMC] & 0x80) && UINT32(address + i) == m->amcBase() &&
-                                  previous >= 0x40000 && previous < 0x80000 && physical >= 0x80000 &&
-                                  physical < 0xc0000;
+                                  Machine::inCardArea(previous) && Machine::inInternalArea(physical);
             if (!joinedBoundary)
                 return 0;
         }
@@ -857,6 +889,10 @@ API void e500_set_reg(Machine *m, int id, UINT32 value) {
     }
     m->cpu.set_reg(REGNAME(id), value);
 }
+// 番地ごとに1ビットの表（breakBits・readBits）で、番地 a のビットを立てる。
+static void markAddress(std::vector<BYTE> &bits, UINT32 a) {
+    bits[a >> 3] |= BYTE(1 << (a & 7));
+}
 // ブレークポイントを list の count 個にする（0 個で全部外す）。
 API void e500_debug_breakpoints(Machine *m, const uint32_t *list, int count) {
     if (!m)
@@ -866,11 +902,9 @@ API void e500_debug_breakpoints(Machine *m, const uint32_t *list, int count) {
         m->breakBits.shrink_to_fit();
         return;
     }
-    m->breakBits.assign(0x100000 / 8, 0);
-    for (int i = 0; i < count; i++) {
-        UINT32 a = list[i] & 0xfffff;
-        m->breakBits[a >> 3] |= BYTE(1 << (a & 7));
-    }
+    m->breakBits.assign(AddressBitsSize, 0);
+    for (int i = 0; i < count; i++)
+        markAddress(m->breakBits, list[i] & 0xfffff);
 }
 // Runs like e500_run, but looks for a breakpoint before every instruction
 // (flags bit 0: not before the first, to go on from one) and keeps the frames.
@@ -883,12 +917,12 @@ API void e500_debug_breakpoints(Machine *m, const uint32_t *list, int count) {
 // 戻り値 0：サイクルを実行した、1：未定義命令、2：ブレークポイント（その命令はまだ）、3：depth に戻った、
 // 4：命令が読み出しウォッチの番地を読んだ（その命令は実行済み。番地は e500_debug_read_hit）、-1：引数が違う。
 API int e500_debug_run(Machine *m, int cycles, int flags, int depth) {
-    if (!m || cycles < 0 || cycles > 10240000)
+    if (!m || cycles < 0 || cycles > MaxRunCycles)
         return -1;
     auto target = m->cpu.cycles + cycles;
     m->scanKeys();
     bool first = true;
-    m->readHit = 0xffffffff;
+    m->readHit = Machine::NoAddress;
     while (m->cpu.cycles < target) {
         if (m->cpu.fault)
             return 1;
@@ -897,11 +931,11 @@ API int e500_debug_run(Machine *m, int cycles, int flags, int depth) {
             return 2;
         first = false;
         m->debugStep(target - m->cpu.cycles);
-        if (m->readHit != 0xffffffff) {
+        if (m->readHit != Machine::NoAddress) {
             // A read from elsewhere than the filter's place goes by unseen.
-            if (m->readFilter == 0xffffffff || (m->cpu.reg.x.p & 0xfffff) == m->readFilter)
+            if (m->readFilter == Machine::NoAddress || (m->cpu.reg.x.p & 0xfffff) == m->readFilter)
                 return m->cpu.fault ? 1 : 4;
-            m->readHit = 0xffffffff;
+            m->readHit = Machine::NoAddress;
         }
         if (depth >= 0 && int(m->frames.size()) < depth)
             return m->cpu.fault ? 1 : 3;
@@ -962,22 +996,20 @@ API void e500_debug_clear_frames(Machine *m) {
 API void e500_debug_watch_reads(Machine *m, const uint32_t *list, int count, int after) {
     if (!m)
         return;
-    m->readHit = 0xffffffff;
-    m->readFilter = after < 0 ? 0xffffffff : UINT32(after) & 0xfffff;
+    m->readHit = Machine::NoAddress;
+    m->readFilter = after < 0 ? Machine::NoAddress : UINT32(after) & 0xfffff;
     if (!list || count <= 0) {
         m->readBits.clear();
         m->readBits.shrink_to_fit();
         return;
     }
-    m->readBits.assign(0x100000 / 8, 0);
-    for (int i = 0; i < count; i++) {
-        UINT32 a = m->mirror(list[i] & 0xfffff);
-        m->readBits[a >> 3] |= BYTE(1 << (a & 7));
-    }
+    m->readBits.assign(AddressBitsSize, 0);
+    for (int i = 0; i < count; i++)
+        markAddress(m->readBits, m->mirror(list[i] & 0xfffff));
 }
 // 最後の e500_debug_run を止めた読み出しの番地（実際の格納先。なければ -1）。
 API int e500_debug_read_hit(Machine *m) {
-    return m && m->readHit != 0xffffffff ? int(m->readHit) : -1;
+    return m && m->readHit != Machine::NoAddress ? int(m->readHit) : -1;
 }
 // Debugger writes to the internal RAM: 00h-EEh, the plain bytes and BP, PX, PY. The
 // AMC (EFh) and the I/O from F0h act when written, so they are refused.
@@ -1097,7 +1129,7 @@ API int e500_save(Machine *m, BYTE *out, int size) {
     s.cardKB = m->cardKB;
     s.reg = m->cpu.reg;
     memcpy(s.imem, m->cpu.imem, 256);
-    memcpy(s.memory, m->mem.data() + 0x40000, 0x80000);
+    memcpy(s.memory, m->mem.data() + Machine::CardStart, sizeof(s.memory));
     s.lcd[0] = m->lcd[0];
     s.lcd[1] = m->lcd[1];
     s.pre1 = m->cpu.pre_1;
@@ -1112,13 +1144,10 @@ API int e500_save(Machine *m, BYTE *out, int size) {
     memcpy(out, &s, sizeof(s));
     return 1;
 }
-// 状態を読み込む。古い形式（ST01・ST02）は今の形式に直してから読む。
-// すべて検査してから書き換えるので、不正なデータなら何も変えずに 0 を返す。
-API int e500_load(Machine *m, const BYTE *data, int size) {
-    if (!data || !e500_can_load(m))
-        return 0;
-    auto holder = std::make_unique<SnapshotV5>();
-    auto &s = *holder;
+// Reads data in any layout this build knows into s, an older one brought up to
+// the current layout; false for a size or magic it does not know.
+// 状態のデータを今の形式の s に読む。古い形式（ST01・ST02・ST04）は今の形式に直す。知らない形式なら false。
+static bool readSnapshot(const Machine *m, const BYTE *data, int size, SnapshotV5 &s) {
     // Older formats have no ROM to compare (the desktop's file checks it) and no prefix pending.
     s.romKB = uint32_t(m->romKB);
     s.romSum = m->romSum;
@@ -1131,14 +1160,17 @@ API int e500_load(Machine *m, const BYTE *data, int size) {
         LegacySnapshot old;
         memcpy(&old, data, sizeof(old));
         if (memcmp(old.magic, "E500ST01", 8))
-            return 0;
+            return false;
+        // The 32KB of internal RAM ends at C0000, as it does now.
+        // 32KB の内蔵 RAM は、今と同じく C0000 の手前で終わる。
+        constexpr size_t LegacyRamOffset = Machine::InternalEnd - sizeof(old.ram) - Machine::CardStart;
         memcpy(s.magic, "E500ST05", 8);
         s.internalKB = 32;
         s.cardKB = 0;
         s.reg = old.reg;
         memcpy(s.imem, old.imem, 256);
         memset(s.memory, 0xff, sizeof(s.memory));
-        memcpy(s.memory + 0x78000, old.ram, 32768);
+        memcpy(s.memory + LegacyRamOffset, old.ram, 32768);
         s.lcd[0] = old.lcd[0];
         s.lcd[1] = old.lcd[1];
         s.pre1 = old.pre1;
@@ -1151,17 +1183,23 @@ API int e500_load(Machine *m, const BYTE *data, int size) {
     } else if (size == sizeof(SnapshotV2)) {
         memcpy(static_cast<SnapshotV2 *>(&s), data, sizeof(SnapshotV2));
         if (memcmp(s.magic, "E500ST02", 8))
-            return 0;
+            return false;
         memcpy(s.magic, "E500ST05", 8);
     } else if (size == sizeof(Snapshot)) {
         memcpy(static_cast<Snapshot *>(&s), data, sizeof(Snapshot));
         if (memcmp(s.magic, "E500ST04", 8))
-            return 0;
+            return false;
         memcpy(s.magic, "E500ST05", 8);
     } else if (size == sizeof(s))
         memcpy(&s, data, sizeof(s));
     else
-        return 0;
+        return false;
+    return true;
+}
+// Whether s is a state this machine can be in: its ROM, its RAM, and every
+// field in range, so that the restore that follows cannot fail.
+// s がこの本体のありうる状態か（同じ ROM、使える RAM の容量、各項目の範囲、2つの機器の線の一致）。
+static bool snapshotFits(const Machine *m, const SnapshotV5 &s) {
     // Between steps the addressing is normal unless a prefix's instruction is
     // still to run; any other value would send every later access astray.
     // 状態は、プリフィクスの途中でなければアドレッシングは通常（1）。ほかの値ならあとの読み書きがずれる。
@@ -1171,25 +1209,26 @@ API int e500_load(Machine *m, const BYTE *data, int size) {
         std::any_of(std::begin(s.reserved), std::end(s.reserved), [](BYTE b) { return b != 0; }) ||
         !validInternal(s.internalKB, m->standardKB) || !validCapacity(s.cardKB, true) || s.halt > 1 || s.off > 1 ||
         s.reg.x.p > 0xfffff || s.ticks >= OldSecTimerCycles || s.ticks2 >= OldMsecTimerCycles ||
-        s.cycles > UINT64_MAX - 10240000)
-        return 0;
+        s.cycles > UINT64_MAX - MaxRunCycles)
+        return false;
     for (auto &l : s.lcd)
         if (l.page > 7 || l.column > 63 || l.start > 63 || l.on > 1)
-            return 0;
-    // Checked before anything changes, so a bad one leaves the machine as it was;
-    // the restores below then cannot fail.
+            return false;
     // The two devices see the same lines, so their levels agree (an older
     // snapshot has none, all zero).
     // 2つの機器は同じ線を見ているので、線の状態は一致していなければならない。
-    if (!Ce126p::valid(s.printer, s.cycles) || !Ce140f::validCode(s.disk, s.cycles) ||
-        s.printer.oldXout != s.disk.oldXout || s.printer.oldBusy != s.disk.oldBusy)
-        return 0;
+    return Ce126p::valid(s.printer, s.cycles) && Ce140f::validCode(s.disk, s.cycles) &&
+           s.printer.oldXout == s.disk.oldXout && s.printer.oldBusy == s.disk.oldBusy;
+}
+// Puts the machine in state s, which snapshotFits has passed.
+// snapshotFits を通った状態 s に本体を戻す。hasLineLevels：s が線の状態を持つ形式（ST04・ST05）か。
+static void restoreSnapshot(Machine *m, SnapshotV5 &s, bool hasLineLevels) {
     m->tape.resetTimeline(m->cpu.cycles, s.cycles);
     m->internalKB = s.internalKB;
     m->cardKB = s.cardKB;
     m->cpu.reg = s.reg;
     memcpy(m->cpu.imem, s.imem, 256);
-    memcpy(m->mem.data() + 0x40000, s.memory, 0x80000);
+    memcpy(m->mem.data() + Machine::CardStart, s.memory, sizeof(s.memory));
     m->lcd[0] = s.lcd[0];
     m->lcd[1] = s.lcd[1];
     m->cpu.pre_1 = s.pre1;
@@ -1211,7 +1250,7 @@ API int e500_load(Machine *m, const BYTE *data, int size) {
     // goes on from the saved level.
     // 古い形式には線の状態がないので、音は最初から始め、線の状態は読み込んだポートから決める。
     // 今の形式では、保存した XOUT の値から音を続ける（どちらも、偽の立ち上がりを作らないため）。
-    if (size != int(sizeof(Snapshot)) && size != int(sizeof(SnapshotV5))) {
+    if (!hasLineLevels) {
         m->lastSoundMode = m->soundMode();
         m->tonePhase = 0;
         auto bus = m->busLevels(m->lastSoundMode);
@@ -1223,5 +1262,19 @@ API int e500_load(Machine *m, const BYTE *data, int size) {
     m->printer.restore(s.printer, s.cycles);
     m->scanKeys();
     m->dotsResync();
+}
+// 状態を読み込む。古い形式（ST01・ST02）は今の形式に直してから読む。
+// すべて検査してから書き換えるので、不正なデータなら何も変えずに 0 を返す。
+API int e500_load(Machine *m, const BYTE *data, int size) {
+    if (!data || !e500_can_load(m))
+        return 0;
+    auto holder = std::make_unique<SnapshotV5>();
+    auto &s = *holder;
+    // Checked before anything changes, so a bad one leaves the machine as it was;
+    // the restores below then cannot fail.
+    if (!readSnapshot(m, data, size, s) || !snapshotFits(m, s))
+        return 0;
+    bool hasLineLevels = size == int(sizeof(Snapshot)) || size == int(sizeof(SnapshotV5));
+    restoreSnapshot(m, s, hasLineLevels);
     return 1;
 }

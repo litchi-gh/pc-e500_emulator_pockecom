@@ -18,10 +18,11 @@ internal static class FileDialogs
     /// <param name="checkText">チェックボックスの文字</param>
     /// <param name="check">チェックの初めの状態。閉じたときの状態が返る</param>
     /// <returns>選んだファイル（やめたら null）</returns>
-    internal static string? OpenWithCheck(IntPtr owner, (string Name, string Pattern)[] filters, string folder, string checkText, ref bool check) {
+    internal static string? OpenWithCheck(
+        IntPtr owner, (string Name, string Pattern)[] filters, string folder, string checkText, ref bool check) {
         var dialog = (IFileDialog)new FileOpenDialogClass();
         try {
-            dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR);
+            dialog.SetOptions(OpenOptions);
             var specs = filters.Select(f => new FilterSpec { Name = f.Name, Spec = f.Pattern }).ToArray();
             dialog.SetFileTypes((uint)specs.Length, specs);
             dialog.SetFileTypeIndex(1);
@@ -53,15 +54,19 @@ internal static class FileDialogs
     internal static bool TestPrepare(string folder, bool check) {
         var dialog = (IFileDialog)new FileOpenDialogClass();
         try {
-            dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR);
-            dialog.SetFileTypes(2, [new FilterSpec { Name = "BASIC", Spec = "*.bas" }, new FilterSpec { Name = "All", Spec = "*.*" }]);
+            dialog.SetOptions(OpenOptions);
+            dialog.SetFileTypes(2, [
+                new FilterSpec { Name = "BASIC", Spec = "*.bas" },
+                new FilterSpec { Name = "All", Spec = "*.*" }]);
             dialog.SetFileTypeIndex(1);
             var iid = typeof(IShellItem).GUID;
             if (SHCreateItemFromParsingName(folder, IntPtr.Zero, ref iid, out var item) != 0)
                 throw new IOException("No shell item for " + folder);
             item.GetDisplayName(SIGDN_FILESYSPATH, out var name);
             try {
-                if (!string.Equals(Marshal.PtrToStringUni(name), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                string? named = Marshal.PtrToStringUni(name);
+                string expected = Path.GetFullPath(folder).TrimEnd('\\');
+                if (!string.Equals(named, expected, StringComparison.OrdinalIgnoreCase))
                     throw new IOException("The shell item names another folder");
             } finally { Marshal.FreeCoTaskMem(name); }
             dialog.SetFolder(item);
@@ -73,7 +78,9 @@ internal static class FileDialogs
         } finally { Marshal.ReleaseComObject(dialog); }
     }
     const uint CheckId = 1;
-    const uint FOS_NOCHANGEDIR = 0x8, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800, FOS_FILEMUSTEXIST = 0x1000;
+    const uint FOS_NOCHANGEDIR = 0x8, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800;
+    const uint FOS_FILEMUSTEXIST = 0x1000;
+    const uint OpenOptions = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR;
     const uint SIGDN_FILESYSPATH = 0x80058000;
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
@@ -87,7 +94,8 @@ internal static class FileDialogs
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct FilterSpec
     {
-        [MarshalAs(UnmanagedType.LPWStr)] public string Name; [MarshalAs(UnmanagedType.LPWStr)] public string Spec;
+        [MarshalAs(UnmanagedType.LPWStr)] public string Name;
+        [MarshalAs(UnmanagedType.LPWStr)] public string Spec;
     }
 
     // The methods in their vtable order, up to the last one used.
@@ -121,7 +129,8 @@ internal static class FileDialogs
         void AddPushButton(uint id, [MarshalAs(UnmanagedType.LPWStr)] string label);
         void AddComboBox(uint id);
         void AddRadioButtonList(uint id);
-        void AddCheckButton(uint id, [MarshalAs(UnmanagedType.LPWStr)] string label, [MarshalAs(UnmanagedType.Bool)] bool check);
+        void AddCheckButton(
+            uint id, [MarshalAs(UnmanagedType.LPWStr)] string label, [MarshalAs(UnmanagedType.Bool)] bool check);
         void AddEditBox(uint id, [MarshalAs(UnmanagedType.LPWStr)] string text);
         void AddSeparator(uint id);
         void AddText(uint id, [MarshalAs(UnmanagedType.LPWStr)] string text);

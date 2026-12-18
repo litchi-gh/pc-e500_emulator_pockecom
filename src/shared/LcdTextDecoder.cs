@@ -91,7 +91,9 @@ internal sealed class LcdTextDecoder
         }
         return string.Join(Environment.NewLine, lines).TrimEnd('\r', '\n');
     }
-    /// <summary>1文字分（6×8ドット）を読み取る。完全に一致（反転も可）しなければ、差が2ドット以内の最も近い文字。なければ □。</summary>
+    /// <summary>
+    /// 1文字分（6×8ドット）を読み取る。完全に一致（反転も可）しなければ、差が2ドット以内の最も近い文字。なければ □。
+    /// </summary>
     char DecodeCell(byte[] pixels, int row, int col) {
         ulong pattern = 0;
         for (int x = 0; x < 6; x++) {
@@ -109,7 +111,9 @@ internal sealed class LcdTextDecoder
         int best = 49;
         char nearest = '□';
         foreach (var glyph in candidates) {
-            int distance = Math.Min(BitOperations.PopCount(pattern ^ glyph.Pattern), BitOperations.PopCount(inverse ^ glyph.Pattern));
+            int distance = Math.Min(
+                BitOperations.PopCount(pattern ^ glyph.Pattern),
+                BitOperations.PopCount(inverse ^ glyph.Pattern));
             if (distance < best) {
                 best = distance;
                 nearest = glyph.Character;

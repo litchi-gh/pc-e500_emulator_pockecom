@@ -24,7 +24,9 @@ internal static class SmokeTest
 {
     /// <summary>窓の絵（見えている大きさ、画面の実際のピクセル）。</summary>
     internal static RenderTargetBitmap Picture(TopLevel w) {
-        var size = new PixelSize(Math.Max(1, (int)(w.ClientSize.Width * w.RenderScaling)), Math.Max(1, (int)(w.ClientSize.Height * w.RenderScaling)));
+        int width = Math.Max(1, (int)(w.ClientSize.Width * w.RenderScaling));
+        int height = Math.Max(1, (int)(w.ClientSize.Height * w.RenderScaling));
+        var size = new PixelSize(width, height);
         var bitmap = new RenderTargetBitmap(size, new Vector(96 * w.RenderScaling, 96 * w.RenderScaling));
         bitmap.Render(w);
         return bitmap;
@@ -52,13 +54,25 @@ internal static class SmokeTest
         double s = w.RenderScaling;
         return (x, y) => {
             var at = c.TranslatePoint(new Point(x, y), w) ?? new Point(x, y);
-            int px = Math.Clamp((int)(at.X * s), 0, width - 1), py = Math.Clamp((int)(at.Y * s), 0, height - 1), i = (py * width + px) * 4;
+            int px = Math.Clamp((int)(at.X * s), 0, width - 1), py = Math.Clamp((int)(at.Y * s), 0, height - 1);
+            int i = (py * width + px) * 4;
             return bytes[i] + bytes[i + 1] + bytes[i + 2];
         };
     }
+    /// <summary>RAM の容量 kb の大きさの、容量ごとに違う試験用の並び（i×17＋kb の下位 8 ビット）。</summary>
+    static byte[] RamPattern(int kb) => Enumerable.Range(0, kb * 1024).Select(i => (byte)(i * 17 + kb)).ToArray();
     /// <summary>窓の中の文字（TextBlock の文字とボタンの文字）。</summary>
-    static IEnumerable<string> Texts(Window w) => w.GetLogicalDescendants().Select(c => c switch { TextBlock t => t.Text, Button { Content: string s } => s, _ => null }).OfType<string>();
-    static IEnumerable<string> Buttons(Window w) => w.GetLogicalDescendants().OfType<Button>().Select(b => b.Content as string).OfType<string>();
+    static IEnumerable<string> Texts(Window w) =>
+        w.GetLogicalDescendants()
+            .Select(c => c switch {
+                TextBlock t => t.Text,
+                Button { Content: string s } => s,
+                _ => null
+            })
+            .OfType<string>();
+    /// <summary>窓の中のボタンの文字。</summary>
+    static IEnumerable<string> Buttons(Window w) =>
+        w.GetLogicalDescendants().OfType<Button>().Select(b => b.Content as string).OfType<string>();
 
     /// <summary>テストを実行する。終わったらメインウィンドウを閉じる。</summary>
     /// <param name="form">試験の起動のメインウィンドウ（ROM を開いたもの）</param>
@@ -75,24 +89,15 @@ internal static class SmokeTest
             byte[] loadedRom = File.ReadAllBytes(rom);
             string expectedRomVersion = $"{loadedRom[^16]}.{loadedRom[^15]}";
             form.TestRefresh();
-            if (core.RomVersion != expectedRomVersion || !form.TestStatus.Contains("ROM Ver." + expectedRomVersion, StringComparison.Ordinal))
+            if (core.RomVersion != expectedRomVersion
+                || !form.TestStatus.Contains("ROM Ver." + expectedRomVersion, StringComparison.Ordinal))
                 throw new Exception("ROM trailer version was not shown in the bottom status line");
-            void Key(string key) {
-                int code = Keyboard.Codes[key];
-                core.Key(code, true);
-                core.Run(100000);
-                core.Key(code, false);
-                core.Run(100000);
-            }
-            void Type(string text) => form.TestText(text);
-            void Type2(string text) => form.TestTypeOnly(text);
-            void ExpectThree() {
-                core.Refresh();
-                string lcd = core.ScreenText();
-                if (!lcd.Contains('3'))
-                    throw new Exception($"Expected result digit 3 missing from LCD (ROM {core.RomKB}KB, RAM {core.InternalKB}KB, PC={Native.e500_reg(core.Handle, 9):X5}, LCD={lcd.Replace(Environment.NewLine, " / ")})");
-            }
-            void Shot(TopLevel w, string name) => Save(w, Path.Combine(output, name));
+            var steps = new Steps(form, core, output);
+            void Key(string key) => steps.Key(key);
+            void Type(string text) => steps.Type(text);
+            void Type2(string text) => steps.Type2(text);
+            void ExpectThree() => steps.ExpectThree();
+            void Shot(TopLevel w, string name) => steps.Shot(w, name);
             Key("F1");
             core.Run(1024000);
             Key("BASIC");
@@ -109,331 +114,10 @@ internal static class SmokeTest
             Shot(form, "desktop-dot-lines.png");
             form.TestDotLines(false);
             // The title names the running version.
-            if (!(form.Title ?? "").Contains("v" + UpdateCheck.Current, StringComparison.Ordinal) || form.Title != MainWindow.TitleOf(form.TestShown))
+            if (!(form.Title ?? "").Contains("v" + UpdateCheck.Current, StringComparison.Ordinal)
+                || form.Title != MainWindow.TitleOf(form.TestShown))
                 throw new Exception("The window title lacks the version: " + form.Title);
-            {
-                // The right-click menu carries every toolbar command, the speeds and the views.
-                var surface = form.TestSurface;
-                var menu = form.TestMenu();
-                var menuTexts = menu.Items.OfType<MenuItem>().Select(i => i.Header as string ?? "").ToList();
-                var missing = form.TestToolbar.Where(t => !t.StartsWith(L.T("速度", "Speed"), StringComparison.Ordinal) && !menuTexts.Contains(t)).ToList();
-                if (missing.Count > 0)
-                    throw new Exception("Context menu lacks toolbar commands: " + string.Join(", ", missing));
-                var speeds = menu.Items.OfType<MenuItem>().First(i => i.Header as string == L.T("速度", "Speed"));
-                if (speeds.Items.Count != 4 || menuTexts.All(t => t != L.T("ウィンドウの表示", "Window")))
-                    throw new Exception("Context menu lacks the speeds or the views");
-                if (form.TestMenuOwners.Any(c => c.ContextMenu is null))
-                    throw new Exception("Right-click does not open the menu");
-                // The zip keeps its data beside the program; an installed copy (the
-                // installer's marker beside it) keeps it per user, folders made up front.
-                {
-                    // Outside the output folder, which a sync client may hold on to.
-                    string scratch = Path.Combine(Path.GetTempPath(), "pce500-folders-" + Guid.NewGuid().ToString("N"));
-                    string program = Path.Combine(scratch, "program"), local = Path.Combine(scratch, "local");
-                    Directory.CreateDirectory(program);
-                    if (AppFolders.IsInstalled(program) || AppFolders.Data(program, local) != program)
-                        throw new Exception("A zip copy does not keep its data beside itself");
-                    File.WriteAllText(Path.Combine(program, AppFolders.Marker), "");
-                    string data = AppFolders.Data(program, local);
-                    if (!AppFolders.IsInstalled(program) || data != Path.Combine(local, "PockeComE500"))
-                        throw new Exception("An installed copy's data is not per user: " + data);
-                    AppFolders.Prepare(data);
-                    if (!AppFolders.Folders.All(f => Directory.Exists(Path.Combine(data, f))))
-                        throw new Exception("The data folders were not made");
-                    // This build itself: run from an installed copy, its data is per user.
-                    string dataRoot = AppFolders.Installed ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PockeComE500") : AppFolders.Program();
-                    if (form.TestRoot != Path.TrimEndingDirectorySeparator(dataRoot))
-                        throw new Exception($"Data in {form.TestRoot}, not {dataRoot} (installed: {AppFolders.Installed})");
-                    try {
-                        Directory.Delete(scratch, true);
-                    } catch (IOException) { }
-                }
-                // New versions: GitHub's answer read offline, and the checks on what an update downloads.
-                {
-                    string Answer(string tag, string url = "https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases/tag/TAG", bool pre = false) =>
-                        $$"""{"tag_name":"{{tag}}","name":"PC-E500 Emulator","html_url":"{{url.Replace("TAG", tag)}}","prerelease":{{(pre ? "true" : "false")}},"draft":false,"body":"## Changes\n- one"}""";
-                    var newer = UpdateCheck.Parse(Answer("v99.1.2"));
-                    // The notes come with Windows line breaks, for the text box.
-                    if (newer is null || newer.Version != new Version(99, 1, 2) || !UpdateCheck.IsNewer(newer) || !newer.Notes.Contains("## Changes\r\n- one", StringComparison.Ordinal) || !newer.Url.EndsWith("/v99.1.2", StringComparison.Ordinal))
-                        throw new Exception("A newer release was not read: " + newer);
-                    var same = UpdateCheck.Parse(Answer("v" + UpdateCheck.Current));
-                    if (same is null || UpdateCheck.IsNewer(same) || UpdateCheck.Parse(Answer("v99.0.0", pre: true)) is not null || UpdateCheck.Parse(Answer("nightly")) is not null)
-                        throw new Exception("The running version, a prerelease or a tag that is no version was taken for an update");
-                    if (UpdateCheck.Parse(Answer("v99.0.0", "https://example.com/TAG"))!.Url != UpdateCheck.Releases)
-                        throw new Exception("A release page off this repository would be opened");
-                    // Dot segments are no way out of the repository either.
-                    if (UpdateCheck.Parse(Answer("v99.0.0", UpdateCheck.Releases + "/../../../other/repo/releases"))!.Url != UpdateCheck.Releases)
-                        throw new Exception("A page of another repository, reached through ../, would be opened");
-                    if (form.TestUpdateNotice.Visible)
-                        throw new Exception("An update is announced before any check");
-                    form.TestShowUpdate(newer);
-                    await Task.Delay(50);
-                    var notice = form.TestUpdateNotice;
-                    if (!notice.Visible || !notice.InMenu || !notice.Text.Contains("v99.1.2", StringComparison.Ordinal))
-                        throw new Exception($"Update not announced: {notice}");
-                    {
-                        var installed = new UpdateWindow(newer, UpdateWay.Installer);
-                        installed.Show(form);
-                        await Task.Delay(300);
-                        try {
-                            if (OperatingSystem.IsWindows() && !Texts(installed).Any(t => t.Contains("setup.exe", StringComparison.Ordinal)))
-                                throw new Exception("The installed copy is told to unpack the zip");
-                            if (!Buttons(installed).Contains(L.T("インストール", "Install")))
-                                throw new Exception("The installed copy has no Install button");
-                            Shot(installed, "update-install.png");
-                        } finally { installed.Close(); }
-                    }
-                    {
-                        var zip = new UpdateWindow(newer);
-                        zip.Show(form);
-                        await Task.Delay(300);
-                        try {
-                            if (Buttons(zip).Contains(L.T("インストール", "Install")))
-                                throw new Exception("The zip copy offers to install");
-                            Shot(zip, "update.png");
-                        } finally { zip.Close(); }
-                    }
-                    // Release files: only this repository's downloads, with GitHub's SHA-256.
-                    {
-                        string hash = new('a', 64);
-                        string Asset(string name, string url, string digest) => $$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":5,"digest":"{{digest}}"}""";
-                        string withFiles = Answer("v99.1.2").TrimEnd('}') + ",\"assets\":[" + string.Join(",",
-                            Asset("PC-E500-Emulator-99.1.2-win-x64-setup.exe", UpdateCheck.Releases + "/download/v99.1.2/PC-E500-Emulator-99.1.2-win-x64-setup.exe", "sha256:" + hash.ToUpperInvariant()),
-                            Asset("PC-E500-Emulator-99.1.2-linux-x64.tar.gz", UpdateCheck.Releases + "/download/v99.1.2/PC-E500-Emulator-99.1.2-linux-x64.tar.gz", ""),
-                            Asset("evil-win-x64-setup.exe", "https://example.com/evil-win-x64-setup.exe", "sha256:" + hash),
-                            Asset("dots-win-x64-setup.exe", UpdateCheck.Releases + "/download/../../../../other/repo/releases/download/x/dots-win-x64-setup.exe", "sha256:" + hash)) + "]}";
-                        var r = UpdateCheck.Parse(withFiles)!;
-                        if (r.Files is not { Count: 2 } || r.File(UpdateCheck.WindowsSetup) is not { Sha256: var setupSha, Size: 5 } || setupSha != hash || r.File(UpdateCheck.LinuxArchive)?.Sha256 is not null)
-                            throw new Exception("Release files were not read, or a file off this repository was kept: " + string.Join(", ", r.Files?.Select(f => f.Url) ?? []));
-                        // A tag that is not a plain version is not taken: it also names the install.sh fetched.
-                        if (UpdateCheck.Parse(Answer("v1.2.3/../../main")) is not null)
-                            throw new Exception("A tag with a path in it was taken");
-                        string sums = $"{hash} *PC-E500-Emulator-99.1.2-win-x64.zip\n{new string('b', 64)} *PC-E500-Emulator-99.1.2-linux-x64.tar.gz\n";
-                        if (UpdateCheck.HashIn("PC-E500-Emulator-99.1.2-linux-x64.tar.gz", sums) != new string('b', 64) || UpdateCheck.HashIn("other.zip", sums) is not null)
-                            throw new Exception("The SHA-256 list was not read");
-                        // A download is kept only when its size and SHA-256 match.
-                        string folder = Path.Combine(Path.GetTempPath(), $"pce500-update-test-{Environment.ProcessId}");
-                        Directory.CreateDirectory(folder);
-                        try {
-                            byte[] content = "hello"u8.ToArray();
-                            string good = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content)).ToLowerInvariant();
-                            string target = Path.Combine(folder, "x.bin");
-                            await UpdateCheck.SaveVerified(new MemoryStream(content), content.Length, good, target, null, CancellationToken.None);
-                            if (!File.Exists(target) || !File.ReadAllBytes(target).SequenceEqual(content))
-                                throw new Exception("A matching download was not kept");
-                            foreach (var (size, sha) in new[] { (5L, new string('0', 64)), (6L, good) }) {
-                                string bad = Path.Combine(folder, "bad.bin");
-                                try {
-                                    await UpdateCheck.SaveVerified(new MemoryStream(content), size, sha, bad, null, CancellationToken.None);
-                                    throw new Exception("A download that does not match was kept");
-                                } catch (InvalidDataException) { }
-                                if (File.Exists(bad) || File.Exists(bad + ".part"))
-                                    throw new Exception("A download that does not match was left on disk");
-                            }
-                            // Installer only for the installed copy that is this program; a source build never updates itself.
-                            string program = Path.Combine(folder, "program");
-                            Directory.CreateDirectory(program);
-                            if (UpdateCheck.Way(r, program, program) != UpdateWay.Page)
-                                throw new Exception("The zip copy would be updated in place");
-                            File.WriteAllText(Path.Combine(program, AppFolders.Marker), "");
-                            if (OperatingSystem.IsWindows() && (UpdateCheck.Way(r, program, program) != UpdateWay.Installer || UpdateCheck.Way(r, program, folder) != UpdateWay.Page || UpdateCheck.Way(newer, program, program) != UpdateWay.Page))
-                                throw new Exception("The way to update is wrong");
-                        } finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
-                    }
-                    // Skipped, it stays quiet on the next automatic check.
-                    form.TestSkipUpdate();
-                    if (form.TestUpdateNotice.Visible || form.TestUpdateNotice.InMenu || form.TestSettings.SkippedUpdate != "v99.1.2")
-                        throw new Exception("Skipped update still announced");
-                    form.TestShowUpdate(newer);
-                    if (form.TestUpdateNotice.Visible)
-                        throw new Exception("A skipped version was announced again");
-                    if (!menuTexts.Contains(L.T("新しいバージョンを確認...", "Check for a new version...")))
-                        throw new Exception("No way to check for a new version from the menu");
-                }
-                // A double-click on a key is two keystrokes, not a change of window.
-                var five = surface.Keys.First(k => k.Id == "5").Bounds;
-                var fiveAt = surface.ToView(five.X + five.Width / 2, five.Y + five.Height / 2);
-                Key("ON/BRK");
-                core.Run(1024000);
-                form.TestClickAt(fiveAt, 1);
-                form.TestClickAt(fiveAt, 2);
-                form.TestSettle();
-                if (form.TestView != WindowView.Normal)
-                    throw new Exception("A double-click on a key changed the window");
-                if (!core.ScreenText().Contains("55", StringComparison.Ordinal))
-                    throw new Exception("A double-click on a key did not type it twice: " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                Key("ON/BRK");
-                core.Run(1024000);
-                // Normal, case only, screen only, normal: the LCD stays where it is on the screen.
-                var normalAt = form.Position;
-                var normalSize = form.ClientSize;
-                // Only Windows puts the window back where it was asked; a window manager elsewhere may place it itself (WSLg).
-                // 頼んだ位置に窓を戻すのは Windows だけ。ほかでは窓の管理役が自分で置くことがある（WSLg）。
-                bool At(PixelPoint want) => !OperatingSystem.IsWindows() || form.Position == want;
-                PixelPoint Lcd() => surface.PointToScreen(surface.LcdArea.TopLeft);
-                var lcd = Lcd();
-                static bool Near(PixelPoint a, PixelPoint b) => Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2;
-                var caseAt = surface.ToView(400, 30);
-                form.TestClickAt(caseAt, 1);
-                form.TestClickAt(caseAt, 2);
-                await Task.Delay(1000);
-                if (form.TestView != WindowView.Body || form.WindowDecorations != WindowDecorations.None || !form.TransparencyLevelHint.Contains(WindowTransparencyLevel.Transparent) || surface.ScreenOnly || !Near(Lcd(), lcd))
-                    throw new Exception($"Case-only window: {form.TestView} {form.WindowDecorations} LCD at {Lcd()} from {lcd}");
-                if (Math.Abs(form.ClientSize.Width - (surface.ShownSize.Width * surface.Zoom + 12)) > 3)
-                    throw new Exception($"Case-only window {form.ClientSize} does not fit the case");
-                Shot(form, "window-body.png");
-                // The case's own outline is the sizing edge; inside it, and off it, is not.
-                var caseArea = surface.PictureArea;
-                if (!surface.Resizable || surface.EdgeAt(new Point(caseArea.Right - 2, caseArea.Top + caseArea.Height / 2)) != WindowEdge.East ||
-                   surface.EdgeAt(new Point(caseArea.Right - 2, caseArea.Bottom - 2)) != WindowEdge.SouthEast || surface.EdgeAt(new Point(caseArea.Left + caseArea.Width / 2, caseArea.Top + caseArea.Height / 2)) is not null ||
-                   surface.EdgeAt(new Point(1, 1)) is not null)
-                    throw new Exception($"Case-only window sizing edges at {caseArea}");
-                if (form.TestSettings.View != WindowView.Body || Math.Abs(form.TestSettings.ViewZoom - surface.Zoom) > 0.01 || form.TestSettings.ViewLeft != form.Position.X)
-                    throw new Exception("Case-only view not kept in the settings");
-                // Another case in the case-only view: the window fits it at the same zoom.
-                {
-                    double zoom = surface.Zoom;
-                    bool Fits(double width) => Math.Abs(form.ClientSize.Width - (width * zoom + 12)) <= 2 && Math.Abs(form.ClientSize.Height - (400 * zoom + 12)) <= 2 && Math.Abs(surface.Zoom - zoom) < 0.01;
-                    form.TestAppearance("PC-E650");
-                    await Task.Delay(1000);
-                    if (!Fits(809))
-                        throw new Exception($"Case-only window {form.ClientSize} not refitted to the E650 case at zoom {zoom}");
-                    form.TestAppearance("PC-E500");
-                    await Task.Delay(1000);
-                    if (!Fits(775))
-                        throw new Exception($"Case-only window {form.ClientSize} not refitted to the E500 case at zoom {zoom}");
-                    lcd = Lcd();
-                }
-                form.TestDoubleClick();
-                await Task.Delay(1000);
-                if (form.TestView != WindowView.Screen || !surface.ScreenOnly || form.TransparencyLevelHint.Count != 0 || !Near(Lcd(), lcd) || Math.Abs(form.ClientSize.Width - surface.LcdArea.Width) > 3)
-                    throw new Exception($"Screen-only window: {form.TestView} {form.ClientSize} LCD at {Lcd()} from {lcd}");
-                Shot(form, "window-screen.png");
-                // Sizing by an edge of the picture keeps the glass's proportions, and the side opposite the edge dragged.
-                // 絵の端で大きさを変えても、ガラスの縦横の比と、つかんだ端の反対側は変わらない。
-                // Windows only: elsewhere the window manager places the window in its own time, and may not move it at all (WSLg).
-                // Windows だけ：ほかでは窓の位置は窓の管理役が自分の都合で決め、動かさないこともある（WSLg）。
-                if (OperatingSystem.IsWindows()) {
-                    var glass = surface.ShownSize;
-                    double s = form.RenderScaling;
-                    bool Fits() => Math.Abs(form.ClientSize.Height - glass.Height * form.ClientSize.Width / glass.Width) <= 2;
-                    int Right() => form.Position.X + (int)Math.Round(form.ClientSize.Width * s);
-                    int Bottom() => form.Position.Y + (int)Math.Round(form.ClientSize.Height * s);
-                    async Task Drag(Point from, int dx, int dy) {
-                        var start = surface.PointToScreen(from);
-                        form.TestPointerDown(from);
-                        form.TestPointerMove(new PixelPoint(start.X + dx, start.Y + dy));
-                        await Task.Delay(400);
-                        form.TestPointerUp(new PixelPoint(start.X + dx, start.Y + dy));
-                        await Task.Delay(100);
-                    }
-                    if (surface.EdgeAt(new Point(surface.Bounds.Width - 2, surface.Bounds.Height - 2)) != WindowEdge.SouthEast || surface.EdgeAt(new Point(surface.Bounds.Width / 2, 2)) != WindowEdge.North)
-                        throw new Exception("Screen-only window sizing edges");
-                    var b = (At: form.Position, Size: form.ClientSize);
-                    await Drag(new Point(surface.Bounds.Width - 2, surface.Bounds.Height / 2), (int)(180 * s), 0);
-                    if (!Fits() || form.Position.X != b.At.X || Math.Abs(form.ClientSize.Width - (b.Size.Width + 180)) > 2)
-                        throw new Exception($"Screen-only sizing to the right: {form.Position} {form.ClientSize} from {b}");
-                    b = (form.Position, form.ClientSize);
-                    int bottom = Bottom();
-                    await Drag(new Point(surface.Bounds.Width / 2, 2), 0, (int)(-48 * s));
-                    if (!Fits() || Math.Abs(Bottom() - bottom) > 2 || form.ClientSize.Height < b.Size.Height + 40)
-                        throw new Exception($"Screen-only sizing upwards: {form.Position} {form.ClientSize} from {b}");
-                    b = (form.Position, form.ClientSize);
-                    int right = Right();
-                    await Drag(new Point(2, surface.Bounds.Height / 2), (int)((b.Size.Width - 20) * s), 0);
-                    if (!Fits() || Math.Abs(Right() - right) > 2 || form.ClientSize.Width < glass.Width * 0.75 - 1)
-                        throw new Exception($"Screen-only sizing from the left: {form.Position} {form.ClientSize} from {b}");
-                }
-                // The real display leaves a gap between two lit dots; packed, there is none.
-                // Large, so that the gap is a whole pixel wide.
-                {
-                    double wide = 1440;
-                    if (form.Screens.ScreenFromWindow(form) is { } screen)
-                        wide = Math.Min(wide, Math.Floor(screen.WorkingArea.Width / screen.Scaling) - 40);
-                    form.Width = wide;
-                    form.Height = wide * 384 / 1440;
-                    await Task.Delay(400);
-                }
-                core.Refresh();
-                int pair = Enumerable.Range(0, 240 * 32).First(i => i % 240 < 239 && core.Pixels[i] != 0 && core.Pixels[i + 1] != 0);
-                async Task<(int Center, int Gap)> Sample() {
-                    await Task.Delay(50);
-                    var light = Lights(form, surface);
-                    var dots = surface.DotArea;
-                    double w = dots.Width / 240, h = dots.Height / 32, y = dots.Y + (pair / 240 + 0.43) * h;
-                    return (light(dots.X + (pair % 240 + 0.41) * w, y), light(dots.X + (pair % 240 + 0.91) * w, y));
-                }
-                var display = (DisplayWindow)form.TestWindow("display");
-                await Task.Delay(300);
-                display.TestSet(false, LcdGlass.DefaultContrast);
-                var packed = await Sample();
-                display.TestSet(true, LcdGlass.DefaultContrast);
-                var real = await Sample();
-                Shot(form, "lcd-real.png");
-                if (!surface.RealLcd || !form.TestSettings.LcdDotLines)
-                    throw new Exception("Display window did not turn the real LCD on");
-                if (Math.Abs(packed.Gap - packed.Center) > 30 || real.Gap < real.Center + 100)
-                    throw new Exception($"LCD gap: packed {packed}, real {real}");
-                // The legends that are off share the knob: faded out at the bottom, the
-                // usual shade at 50, and at 100 the glass is black, off dots and all.
-                static int Sum(System.Drawing.Color c) => c.R + c.G + c.B;
-                var normalOff = LcdGlass.Colors(surface.Contrast, surface.RealLcd).Off;
-                display.TestSet(false, 5);
-                var fadedOff = LcdGlass.Colors(surface.Contrast, surface.RealLcd).Off;
-                display.TestSet(false, 100);
-                var black = LcdGlass.Colors(surface.Contrast, surface.RealLcd);
-                if (surface.Contrast != 100 || Sum(fadedOff) < Sum(normalOff) + 80 || Sum(black.Lit) > 60 || black.Unlit.A != 255 || black.Off != black.Lit)
-                    throw new Exception($"Contrast for the legends: off {fadedOff} at 5, {normalOff} at 50; at 100 {black}");
-                {
-                    int dark0 = Enumerable.Range(0, 240 * 32).First(i => core.Pixels[i] == 0);
-                    await Task.Delay(50);
-                    var dots = surface.DotArea;
-                    int c = Lights(form, surface)(dots.X + (dark0 % 240 + 0.5) * dots.Width / 240, dots.Y + (dark0 / 240 + 0.5) * dots.Height / 32);
-                    if (c > 80)
-                        throw new Exception($"A dot that is off is {c} bright at contrast 100, not black");
-                }
-                display.TestSet(true, 100);
-                var dark = await Sample();
-                display.TestSet(true, 0);
-                var faint = await Sample();
-                if (form.TestSettings.LcdContrast != 0 || !(dark.Center < real.Center - 20 && faint.Center > real.Center + 100))
-                    throw new Exception($"LCD contrast: 0 {faint}, 50 {real}, 100 {dark}");
-                display.TestSet(false, LcdGlass.DefaultContrast);
-                if (surface.RealLcd || form.TestSettings.LcdContrast != LcdGlass.DefaultContrast)
-                    throw new Exception("Display window did not go back to the default LCD");
-                display.TestView(WindowView.Normal);
-                await Task.Delay(500);
-                if (form.TestView != WindowView.Normal || !At(normalAt) || Math.Abs(form.ClientSize.Width - normalSize.Width) > 1 || Math.Abs(form.ClientSize.Height - normalSize.Height) > 1 || form.WindowDecorations != WindowDecorations.Full || surface.ScreenOnly)
-                    throw new Exception($"Back to normal: {form.TestView} {form.Position} {form.ClientSize} from {normalAt} {normalSize}");
-                if (surface.Resizable || form.TestSettings.View != WindowView.Normal)
-                    throw new Exception("Normal view still sized by the picture, or not kept in the settings");
-                display.Close();
-                // At start-up the saved view comes back at its zoom and place; a place
-                // off every screen is not used, the view and zoom still are.
-                var work = (form.Screens.Primary ?? form.Screens.All[0]).WorkingArea;
-                await form.TestRestoreView(form.TestSettings with {
-                    View = WindowView.Screen,
-                    ViewZoom = 2,
-                    ViewLeft = work.X + 10,
-                    ViewTop = work.Y + 10
-                });
-                await Task.Delay(100);
-                if (form.TestView != WindowView.Screen || Math.Abs(surface.Zoom - 2) > 0.02 || !At(new PixelPoint(work.X + 10, work.Y + 10)))
-                    throw new Exception($"Saved view not restored: {form.TestView} zoom {surface.Zoom} at {form.Position}");
-                await form.TestRestoreView(form.TestSettings with {
-                    View = WindowView.Screen,
-                    ViewZoom = 1.5f,
-                    ViewLeft = -100000,
-                    ViewTop = -100000
-                });
-                await Task.Delay(100);
-                if ((OperatingSystem.IsWindows() && form.Position.X <= -100000 / 2) || Math.Abs(surface.Zoom - 1.5) > 0.02)
-                    throw new Exception($"Saved view restored off the screens: {form.Position} zoom {surface.Zoom}");
-                form.TestSetView(WindowView.Normal);
-                await Task.Delay(500);
-                if (!At(normalAt) || Math.Abs(form.ClientSize.Width - normalSize.Width) > 1 || Math.Abs(form.ClientSize.Height - normalSize.Height) > 1)
-                    throw new Exception("Normal window not back after a restored view");
-            }
+            await steps.WindowViews();
             Key("ON/BRK");
             core.Run(1024000);
             Type("1+2");
@@ -468,7 +152,8 @@ internal static class SmokeTest
                 try {
                     core.Load(newer);
                     throw new Exception("A newer state file was loaded");
-                } catch (InvalidDataException ex) when (ex.Message.Contains(L.T("新しいバージョン", "newer version"), StringComparison.Ordinal)) { }
+                } catch (InvalidDataException ex)
+                    when (ex.Message.Contains(L.T("新しいバージョン", "newer version"), StringComparison.Ordinal)) { }
             }
             if (!form.TestPaste("2+3\r\n").Contains("4文字"))
                 throw new Exception("Clipboard-style paste queue failed");
@@ -488,7 +173,9 @@ internal static class SmokeTest
                 // The line wraps at 40 columns, so join the rows before looking.
                 string screen = core.ScreenText().Replace(Environment.NewLine, "");
                 if (!screen.Contains(shifted, StringComparison.Ordinal))
-                    throw new Exception($"Shifted keys lost their SHIFT ({how}): want [{shifted}] got [{screen.Replace(Environment.NewLine, " / ")}]");
+                    throw new Exception(
+                        $"Shifted keys lost their SHIFT ({how}): want [{shifted}] "
+                            + $"got [{screen.Replace(Environment.NewLine, " / ")}]");
             }
             ExpectShifted(() => Type2(shifted), "typed");
             ExpectShifted(() => form.TestPaste(shifted), "pasted");
@@ -500,496 +187,22 @@ internal static class SmokeTest
                 throw new Exception("¥ and ¦ did not type 5Ch and 7Ch, or SHIFT+M not `: " + core.ScreenText());
             // "Load program": a BASIC text through the CE-140F, under a name the drive takes;
             // a BIN with the SAVE M header straight into memory; a bare BIN refused.
-            {
-                foreach (var (pc, drive) in new[] { ("my prog.bas", "MYPROG.BAS"), ("長い名前.txt", "LOAD.TXT"), ("con.bas", "_CON.BAS"), ("abcdefghijk.basic", "ABCDEFGH.BAS"), ("game", "GAME.BAS") })
-                    if (ProgramLoader.DriveName(pc) != drive)
-                        throw new Exception($"{pc} became {ProgramLoader.DriveName(pc)} on the CE-140F, not {drive}");
-                string drivePath = Path.Combine(output, "load-drive");
-                // Emptied, not removed: OneDrive can hold the folder itself for a while.
-                Directory.CreateDirectory(drivePath);
-                foreach (var file in Directory.GetFiles(drivePath))
-                    File.Delete(file);
-                form.TestApplyHardware(form.TestSettings with {
-                    DiskEnabled = true,
-                    DiskReadOnly = false,
-                    DiskFolder = drivePath
-                });
-                string source = Path.Combine(output, "my prog.bas");
-                File.WriteAllText(source, "10 PRINT 4321*2\r\n");
-                Key("ON/BRK");
-                core.Run(1024000);
-                Type2("JUNK");
-                string said = await form.TestLoadFile(source);
-                core.Run(768000 * 3);
-                if (!File.Exists(Path.Combine(drivePath, "MYPROG.BAS")))
-                    throw new Exception("The BAS file was not put in the CE-140F folder: " + said);
-                Type("RUN");
-                core.Run(768000);
-                if (!core.ScreenText().Contains("8642", StringComparison.Ordinal))
-                    throw new Exception("The loaded BASIC program did not run: " + said + " / " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                // The file window's check box: Windows' dialog takes it and gives it back as set.
-                if (OperatingSystem.IsWindows() && (!FileDialogs.TestPrepare(drivePath, true) || FileDialogs.TestPrepare(drivePath, false)))
-                    throw new Exception("The file window's check box did not read back as it was set");
-                // "Run after loading" types LOAD ...,R: the program runs with no RUN typed.
-                string runSource = Path.Combine(output, "run me.bas");
-                File.WriteAllText(runSource, "10 PRINT 1357*3\r\n");
-                said = await form.TestLoadFile(runSource, true);
-                core.Run(768000 * 4);
-                if (!said.Contains(",R", StringComparison.Ordinal) || !core.ScreenText().Contains("4071", StringComparison.Ordinal))
-                    throw new Exception("Load and run did not run the program: " + said + " / " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                // The 15-pin serial port (COM:): what PRINT #1 sends reaches the PC with the end of line and
-                // the end-of-file code, the window shows it, and a program sent from the PC goes in with LOAD "COM:".
-                // 15 ピンのシリアル：PRINT #1 が行末と EOF 付きで PC に届き、窓に出る。PC から送ったプログラムを LOAD "COM:" で読める。
-                {
-                    form.TestSio(true);
-                    if (!core.SioConnected)
-                        throw new Exception("Serial: the PC did not plug in");
-                    Type("OPEN \"COM:\":PRINT #1,\"HELLO SERIAL\";CHR$(182);CHR$(92):CLOSE");
-                    form.TestRunCycles(768000);
-                    string sent = System.Text.Encoding.Latin1.GetString(form.TestSioReceived.ToArray());
-                    if (!sent.Contains("HELLO SERIAL\xb6\x5c\r\x1a", StringComparison.Ordinal))
-                        throw new Exception("Serial: PRINT #1 did not reach the PC: " + sent.Replace("\r", "\\r"));
-                    var sio = (SioWindow)form.TestWindow("sio");
-                    await Task.Delay(300);
-                    try {
-                        sio.TestRefresh();
-                        if (!sio.TestReceived.Contains("HELLO SERIALｶ¥", StringComparison.Ordinal))
-                            throw new Exception("Serial: the window does not show what came: " + sio.TestReceived);
-                    } finally { sio.Close(); }
-                    if (core.SioSend(SioText.ForMachine(core, "10 PRINT 2468*2\n20 END\n")) == 0)
-                        throw new Exception("Serial: nothing queued for the machine");
-                    Type("LOAD \"COM:\"");
-                    form.TestRunCycles(768000 * 2);
-                    if (core.SioPending != 0)
-                        throw new Exception($"Serial: LOAD \"COM:\" left {core.SioPending} bytes untaken");
-                    Type("RUN");
-                    core.Run(768000);
-                    if (!core.ScreenText().Contains("4936", StringComparison.Ordinal))
-                        throw new Exception("Serial: the program sent with LOAD \"COM:\" did not run: " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                    if (form.TestMenu().Items.OfType<MenuItem>().All(i => i.Header as string != L.T("15ピン通信（シリアル）...", "15-pin serial...")))
-                        throw new Exception("Serial: the menu lacks the 15-pin serial window");
-                    form.TestSio(false);
-                    form.TestSioReceived.Clear();
-                    if (core.SioConnected)
-                        throw new Exception("Serial: the PC did not unplug");
-                    // Back to the program the steps below expect (4071).
-                    // 下のテストが前提にするプログラム（4071）に戻す。
-                    await form.TestLoadFile(runSource, true);
-                    core.Run(768000 * 4);
-                }
-                // A program the machine saved goes straight into RAM: with the CE-140F
-                // taken away and the machine at its menu, nothing typed, it is the
-                // program RUN finds. The one in memory before (8642) is replaced.
-                Type("SAVE \"X:SAVED.BAS\"");
-                core.Run(768000 * 4);
-                string saved = Path.Combine(drivePath, "SAVED.BAS");
-                if (!File.Exists(saved) || !BasicImage.IsSaved(File.ReadAllBytes(saved)))
-                    throw new Exception("SAVE did not give a file in the machine's own form");
-                await form.TestLoadFile(source);
-                core.Run(768000 * 3);
-                // Byte for byte what LOAD typed at the prompt gives: the blocks and the pointer in internal RAM.
-                {
-                    string pre = Path.Combine(output, "before-direct.e500state");
-                    core.Save(pre);
-                    Type("LOAD \"X:SAVED.BAS\"");
-                    core.Run(768000 * 4);
-                    byte[] viaRom = BasicImage.TestImage(core);
-                    core.Load(pre);
-                    if (!BasicImage.Load(core, File.ReadAllBytes(saved)))
-                        throw new Exception("The saved program was not put straight into RAM");
-                    if (!BasicImage.TestImage(core).AsSpan().SequenceEqual(viaRom))
-                        throw new Exception("Straight into RAM differs from LOAD in the blocks or the program pointer");
-                    core.Load(pre);
-                }
-                form.TestApplyHardware(form.TestSettings with {
-                    DiskEnabled = false
-                });
-                Key("MENU");
-                core.Run(1024000);
-                said = await form.TestLoadFile(saved);
-                if (!said.Contains(L.T("直接", "straight"), StringComparison.Ordinal))
-                    throw new Exception("A saved program did not go straight into RAM: " + said);
-                Key("BASIC");
-                core.Run(1024000);
-                Type("RUN");
-                core.Run(768000);
-                if (!core.ScreenText().Contains("4071", StringComparison.Ordinal))
-                    throw new Exception("The program put straight into RAM did not run: " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                // Run after loading types RUN itself; a text file without the CE-140F is refused as before.
-                Type("CLS");
-                said = await form.TestLoadFile(saved, true);
-                core.Run(768000 * 2);
-                if (!core.ScreenText().Contains("4071", StringComparison.Ordinal))
-                    throw new Exception("Loading straight into RAM with run did not run it: " + said + " / " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                try {
-                    await form.TestLoadFile(source);
-                    throw new Exception("A text BAS loaded with no CE-140F");
-                } catch (InvalidOperationException) { }
-                form.TestApplyHardware(form.TestSettings with {
-                    DiskEnabled = true
-                });
-                int ramTop = 0xc0000 - core.InternalKB * 1024;
-                string bin = Path.Combine(output, "poke.bin");
-                void Bin(int to) => File.WriteAllBytes(bin, [0xff, 0x00, 0x06, 0x01, 0x10, 4, 0, 0, (byte)to, (byte)(to >> 8), (byte)(to >> 16), 0xff, 0xff, 0xff, 0x00, 0x0f, 0xde, 0xad, 0xbe, 0xef]);
-                // Over the slot header and the variables (in use): refused, nothing written.
-                int used = ramTop + 0x80;
-                byte[] untouched = core.Dump(used, 4);
-                Bin(used);
-                try {
-                    await form.TestLoadFile(bin);
-                    throw new Exception("A BIN over the BASIC blocks in use was written");
-                } catch (InvalidDataException) { }
-                if (!core.Dump(used, 4).AsSpan().SequenceEqual(untouched))
-                    throw new Exception("A refused BIN changed the RAM");
-                // Below the RAM there is (a mirror of it): refused.
-                if (core.InternalKB < 256) {
-                    Bin(ramTop - 0x100);
-                    try {
-                        await form.TestLoadFile(bin);
-                        throw new Exception("A BIN below the RAM was written onto its mirror");
-                    } catch (InvalidDataException) { }
-                }
-                // Into the free space: written (the question answered "load as it is").
-                var gap = RamLayout.Internal(core).First(r => r.Kind == RegionKind.Free && r.Size >= 0x100);
-                int at = gap.Start + 0x40;
-                byte[] keep = core.Dump(at, 4);
-                Bin(at);
-                said = await form.TestLoadFile(bin);
-                if (core.Dump(at, 4) is not [0xde, 0xad, 0xbe, 0xef])
-                    throw new Exception("A BIN with the SAVE M header was not written to its address: " + said);
-                core.Write(at, keep);
-                // Where to CALL a BIN. The code: a data byte, then MV A,5Ah / MV [data],A /
-                // RC / RETF, entered one byte in. With "run after loading", the run address
-                // in the header is CALLed at once; with none, a guess from the bytes is asked
-                // about first (Yes in a test) and CALLed; without it, only said. The one
-                // CALL &H... into it in the BASIC program is taken as sure.
-                {
-                    int code = at, entry = code + 1;
-                    byte[] keepCode = core.Dump(code, 9);
-                    byte[] body = [0x00, 0x08, 0x5a, 0xa8, (byte)code, (byte)(code >> 8), (byte)(code >> 16), 0x9f, 0x07];
-                    void Ml(int exec) => File.WriteAllBytes(bin, [0xff,0x00,0x06,0x01,0x10,(byte)body.Length,0,0,(byte)code,(byte)(code>>8),(byte)(code>>16),
-                        (byte)exec,(byte)(exec>>8),(byte)(exec>>16),0x00,0x0f,..body]);
-                    string call = $"CALL &H{entry:X5}";
-                    Ml(entry);
-                    Type("CLS");
-                    said = await form.TestLoadFile(bin, true);
-                    core.Run(768000 * 2);
-                    if (core.Dump(code, 1)[0] != 0x5a || !said.Contains(call, StringComparison.Ordinal))
-                        throw new Exception("The run address in the header was not CALLed: " + said + " / " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                    Ml(0xffffff);
-                    said = await form.TestLoadFile(bin);
-                    core.Run(768000);
-                    if (core.Dump(code, 1)[0] != 0 || !said.Contains($"{entry:X5}h", StringComparison.Ordinal))
-                        throw new Exception("Without run after loading, a BIN was run, or where to CALL it was not said: " + said);
-                    said = await form.TestLoadFile(bin, true);
-                    core.Run(768000 * 2);
-                    if (core.Dump(code, 1)[0] != 0x5a || !said.Contains(call, StringComparison.Ordinal))
-                        throw new Exception("The guessed entry was not CALLed: " + said);
-                    string caller = Path.Combine(output, "caller.bas");
-                    File.WriteAllText(caller, $"10 POKE &HBFE03,0:{call}\r\n");
-                    await form.TestLoadFile(caller);
-                    core.Run(768000 * 3);
-                    if (!BasicImage.CallAddresses(core).Contains(entry))
-                        throw new Exception("CALL &H... was not found in the BASIC program");
-                    said = await form.TestLoadFile(bin);
-                    if (!said.Contains(call + L.T("（BASIC のプログラムの CALL）", " (the CALL in the BASIC program)"), StringComparison.Ordinal))
-                        throw new Exception("The CALL in the BASIC program was not taken: " + said);
-                    core.Write(code, keepCode);
-                }
-                File.WriteAllBytes(bin, [1, 2, 3, 4]);
-                try {
-                    await form.TestLoadFile(bin);
-                    throw new Exception("A BIN without a header was written somewhere");
-                } catch (InvalidDataException) { }
-                Key("ON/BRK");
-                core.Run(1024000);
-            }
+            await steps.LoadPrograms();
             // With the auto power off held off, the machine left alone for longer than
             // its ten minutes stays on; with it on (the default), it switches itself off.
-            {
-                bool Off() => (Native.e500_status(core.Handle) & 1) != 0;
-                int SecondsToOff(int limit) {
-                    for (int s = 1; s <= limit; s++) {
-                        form.TestRunCycles(768000);
-                        form.TestKeepPowerOn();
-                        if (Off())
-                            return s;
-                    }
-                    return -1;
-                }
-                form.TestApplyHardware(form.TestSettings with {
-                    AutoPowerOff = false
-                });
-                Key("ON/BRK");
-                core.Run(1024000);
-                if (SecondsToOff(700) is int held and >= 0)
-                    throw new Exception($"The machine switched off after {held} s with the auto power off held off");
-                form.TestApplyHardware(form.TestSettings with {
-                    AutoPowerOff = true
-                });
-                if (SecondsToOff(700) is int gone and < 0)
-                    throw new Exception("The machine never switched itself off with the auto power off on");
-                Key("ON/BRK");
-                core.Run(1024000);
-                if (Off())
-                    throw new Exception("ON did not wake the machine after its auto power off");
-                Key("ON/BRK");
-                core.Run(1024000);
-            }
+            steps.AutoPowerOff();
             // The status bar: the state, then the machine's parts in fields; the state
             // pauses and resumes, the CE-140F and CE-126P fields open their windows,
             // and the bar is gone with the window's frame.
-            {
-                var bar = form.TestStatusBar;
-                form.TestRefresh();
-                var fields = bar.TestParts.ToList();
-                string[] wanted = [L.T("実行中", "Running"), "ROM Ver.", "CE-140F", "CE-126P"];
-                foreach (var w in wanted)
-                    if (!fields.Any(f => f.Text.Contains(w, StringComparison.Ordinal)))
-                        throw new Exception($"The status bar has no field with {w}: " + bar.Text);
-                if (fields.First(f => f.Text.Contains("CE-140F", StringComparison.Ordinal)).Click is null)
-                    throw new Exception("The CE-140F field does nothing when clicked");
-                bar.TestClick(L.T("実行中", "Running"));
-                form.TestRefresh();
-                if (!form.TestPaused || !bar.Text.Contains(L.T("一時停止", "Paused"), StringComparison.Ordinal))
-                    throw new Exception("Clicking the state did not pause: " + bar.Text);
-                bar.TestClick(L.T("一時停止", "Paused"));
-                form.TestRefresh();
-                if (form.TestPaused)
-                    throw new Exception("Clicking the paused state did not resume");
-                foreach (var (field, key) in new[] { ("CE-140F", "disk"), ("CE-126P", "printer") }) {
-                    bar.TestClick(field);
-                    if (!form.TestHasWindow(key))
-                        throw new Exception($"Clicking {field} in the status bar did not open its window");
-                    await Task.Delay(200);
-                    form.TestWindow(key).Close();
-                }
-                // The speed lives in the status bar now: clicked, it goes round 0.5x, 1x, 2x, 4x.
-                string Speed() {
-                    form.TestRefresh();
-                    return bar.TestParts.Select(f => f.Text).FirstOrDefault(t => t.StartsWith(L.T("速度", "Speed"), StringComparison.Ordinal)) ?? "";
-                }
-                if (Speed() != L.T("速度 1x", "Speed 1x"))
-                    throw new Exception("The status bar does not show the speed: " + bar.Text);
-                if (form.TestToolbar.Any(t => t.StartsWith(L.T("速度", "Speed"), StringComparison.Ordinal)))
-                    throw new Exception("The speed is still on the toolbar");
-                bar.TestClick(L.T("速度", "Speed"));
-                if (Speed() != L.T("速度 2x", "Speed 2x"))
-                    throw new Exception("Clicking the speed did not go to 2x: " + Speed());
-                bar.TestClick(L.T("速度", "Speed"));
-                Speed();
-                bar.TestClick(L.T("速度", "Speed"));
-                Speed();
-                bar.TestClick(L.T("速度", "Speed"));
-                if (Speed() != L.T("速度 1x", "Speed 1x"))
-                    throw new Exception("Four clicks did not bring the speed back to 1x: " + Speed());
-                // Always on top follows the setting at once.
-                form.TestApplyHardware(form.TestSettings with {
-                    TopMost = true
-                });
-                if (!form.Topmost)
-                    throw new Exception("Always on top was not applied");
-                form.TestApplyHardware(form.TestSettings with {
-                    TopMost = false
-                });
-                if (form.Topmost)
-                    throw new Exception("Always on top stayed after it was cleared");
-                form.TestSetView(WindowView.Screen);
-                if (bar.IsVisible)
-                    throw new Exception("The status bar stayed in the screen-only view");
-                await Task.Delay(800);
-                form.TestSetView(WindowView.Normal);
-                if (!bar.IsVisible)
-                    throw new Exception("The status bar did not come back with the normal view");
-                await Task.Delay(500);
-            }
+            await steps.StatusBar();
             // The machine-code area: sized through the ROM's own routine, back at the
             // BASIC prompt afterwards, shown in the status bar, given back with 0,
             // and a size larger than the free RAM refused.
-            {
-                Key("ON/BRK");
-                core.Run(1024000);
-                if ((Native.e500_symbols(core.Handle, 0) & 6) == 0) {
-                    Key("BASIC");
-                    core.Run(1024000);
-                }
-                if (MachineCodeArea.Read(core) is not { Size: 0 })
-                    throw new Exception("A machine-code area was reserved before the test");
-                // Its window shows the map and closes with its Close button (it once stayed open).
-                {
-                    var mlWindow = new MachineCodeWindow(RamLayout.Internal(core), 0, 0x1000);
-                    mlWindow.Show(form);
-                    await Task.Delay(200);
-                    var closeButton = mlWindow.GetLogicalDescendants().OfType<Button>().FirstOrDefault(b => b.Content as string == L.T("閉じる", "Close"))
-                        ?? throw new Exception("The machine-code area window has no Close button");
-                    closeButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-                    await Task.Delay(100);
-                    if (mlWindow.IsVisible)
-                        throw new Exception("The machine-code area window did not close with its Close button");
-                }
-                string said = form.TestReserveMachineCode(0x1000);
-                if (MachineCodeArea.Read(core) is not { Start: 0xbec00, Size: 0x1000 })
-                    throw new Exception("The machine-code area did not become 1000h bytes: " + said + " / " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                if ((Native.e500_symbols(core.Handle, 0) & 6) == 0)
-                    throw new Exception("Not back at BASIC after reserving the machine-code area: " + core.ScreenText().Replace(Environment.NewLine, " / "));
-                form.TestRefresh();
-                if (!form.TestStatus.Contains(L.T("機械語 4KB", "ML 4KB"), StringComparison.Ordinal))
-                    throw new Exception("The status bar does not show the machine-code area: " + form.TestStatus);
-                Type("1+2");
-                ExpectThree();
-                form.TestReserveMachineCode(0);
-                if (MachineCodeArea.Read(core) is not { Size: 0 })
-                    throw new Exception("Size 0 did not give the machine-code area back");
-                try {
-                    form.TestReserveMachineCode(0x7ffff);
-                    throw new Exception("A machine-code area larger than the RAM was accepted");
-                } catch (InvalidOperationException) { }
-                // A machine-code BIN outside the area: asked; Yes reserves from its start
-                // up and writes it once that is done, No writes it as it is, Cancel writes
-                // nothing; inside the area, nothing is asked.
-                {
-                    const int at = 0xbec00;
-                    byte[] payload = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
-                    string mlBin = Path.Combine(output, "ml-offer.bin");
-                    File.WriteAllBytes(mlBin, [0xff, 0x00, 0x06, 0x01, 0x10, 8, 0, 0, at & 0xff, (at >> 8) & 0xff, at >> 16, 0xff, 0xff, 0xff, 0x00, 0x0f, .. payload]);
-                    string? asked = null;
-                    var answer = ProgramLoader.Answer.Cancel;
-                    form.AskMachineCode = q => { asked = q; return answer; };
-                    core.Write(at, new byte[8]);
-                    try {
-                        await form.TestLoadFile(mlBin);
-                        throw new Exception("Cancel still loaded the BIN");
-                    } catch (OperationCanceledException) { }
-                    if (asked is null || core.Dump(at, 8).Any(v => v != 0))
-                        throw new Exception("A BIN outside the machine-code area was written without asking, or after Cancel");
-                    asked = null;
-                    answer = ProgramLoader.Answer.Yes;
-                    string said2 = await form.TestLoadFile(mlBin);
-                    if (asked is null || MachineCodeArea.Read(core) is not { Start: at, Size: 0x1000 } || !core.Dump(at, 8).SequenceEqual(payload))
-                        throw new Exception("Yes did not reserve the area and then load the BIN: " + said2 + " / " + form.TestStatus);
-                    if ((Native.e500_symbols(core.Handle, 0) & 6) == 0)
-                        throw new Exception("Not back at BASIC after reserving for a BIN");
-                    asked = null;
-                    core.Write(at, new byte[8]);
-                    await form.TestLoadFile(mlBin);
-                    if (asked is not null || !core.Dump(at, 8).SequenceEqual(payload))
-                        throw new Exception("A BIN inside the machine-code area asked, or was not written");
-                    form.TestReserveMachineCode(0);
-                    asked = null;
-                    answer = ProgramLoader.Answer.No;
-                    core.Write(at, new byte[8]);
-                    await form.TestLoadFile(mlBin);
-                    if (asked is null || MachineCodeArea.Read(core) is not { Size: 0 } || !core.Dump(at, 8).SequenceEqual(payload))
-                        throw new Exception("No did not load the BIN as it is");
-                    core.Write(at, new byte[8]);
-                    form.AskMachineCode = null;
-                }
-                Key("ON/BRK");
-                core.Run(1024000);
-            }
+            await steps.ReserveMachineCode();
             // The afterimage: a dot that goes off fades over a few frames, then is off.
             // Nothing is awaited in here, so no frame of the window's own comes in between.
             // ここでは待たない（ウィンドウ自身の描画が途中に入らないように）。
-            {
-                var lcd = form.TestSurface;
-                string blankState = Path.Combine(output, "afterimage.e500state");
-                Key("ON/BRK");
-                core.Run(1024000);
-                core.Save(blankState);
-                Type2("8888");
-                core.Refresh();
-                lcd.SetAfterimage(true);
-                lcd.UpdateLcd(1000);
-                core.Load(blankState);
-                core.Refresh();
-                lcd.UpdateLcd(1000.016);
-                int fading = -1;
-                for (int i = 0; i < 240 * 32; i++)
-                    if (core.Pixels[i] == 0 && lcd.TestShade(i) is > 0 and < 255) {
-                        fading = i;
-                        break;
-                    }
-                if (fading < 0)
-                    throw new Exception("No dot was on its way off one frame after it went off");
-                lcd.UpdateLcd(1001);
-                for (int i = 0; i < 240 * 32; i++)
-                    if (lcd.TestShade(i) != (core.Pixels[i] != 0 ? 255 : 0))
-                        throw new Exception($"Dot {i} still between on and off a second later");
-                // Motion: a dot stepping left beside letters that stay put, and a band
-                // of every other dot stepping a dot, slide over as long as the last step took.
-                // (The surface draws the share of time each dot was on, Core.Duty.)
-                var dots = core.Duty;
-                void Picture(int star, int band) {
-                    Array.Clear(dots);
-                    for (int y = 8; y < 16; y++)
-                        dots[y * 240 + 96] = 255;
-                    dots[12 * 240 + star] = 255;
-                    for (int x = 0; x < 160; x++)
-                        if ((x + band) % 2 == 0)
-                            dots[28 * 240 + x] = 255;
-                }
-                Picture(100, 0);
-                lcd.UpdateLcd(2000);
-                lcd.UpdateLcd(2001);
-                Picture(99, 1);
-                lcd.UpdateLcd(2001.2);
-                if (lcd.TestSliding != 0)
-                    throw new Exception($"{lcd.TestSliding} dots slid on the first step after a still");
-                Picture(98, 0);
-                if (!lcd.UpdateLcd(2001.4))
-                    throw new Exception("Nothing on its way after a step");
-                int sliding = lcd.TestSliding;
-                if (sliding < 80)
-                    throw new Exception($"Only {sliding} dots slid on the second step (star and band of 80)");
-                lcd.UpdateLcd(2001.5);
-                if (lcd.TestSliding != sliding)
-                    throw new Exception("Dots stopped sliding half way through the step");
-                lcd.UpdateLcd(2001.61);
-                if (lcd.TestSliding != 0)
-                    throw new Exception($"{lcd.TestSliding} dots still sliding after the step's time");
-                // A whole line of text at once is not a move.
-                Array.Clear(dots);
-                for (int x = 0; x < 60; x++)
-                    dots[2 * 240 + x] = 255;
-                lcd.UpdateLcd(2001.7);
-                if (lcd.TestSliding != 0)
-                    throw new Exception("Text slid");
-                core.Refresh();
-                lcd.UpdateLcd(2002);
-                // The real-like afterimage: the dots the LCD's scan took on fade out as
-                // the filmed glass does, still part way a frame after, gone a second after.
-                // 実機に近い残像：走査が点けたドットは、1 フレーム後はまだ途中、1 秒後には消えている。
-                lcd.SetAfterimage(true, true);
-                core.Load(blankState);
-                Type2("8888");
-                core.Refresh();
-                core.Run(100000);
-                core.Refresh();
-                lcd.UpdateLcd(3000);
-                var lit = Enumerable.Range(0, 240 * 32).Where(i => core.Scan[i] == 255).ToArray();
-                if (lit.Length == 0 || lit.Any(i => lcd.TestShade(i) != 255))
-                    throw new Exception("The real-like afterimage did not start from the dots on");
-                core.Load(blankState);
-                core.Refresh();
-                lcd.UpdateLcd(3000.016);
-                var gone = lit.Where(i => core.Pixels[i] == 0).ToArray();
-                if (!gone.Any(i => lcd.TestShade(i) is > 0 and < 255))
-                    throw new Exception("No dot was on its way off one frame after it went off (real-like)");
-                core.Refresh();
-                lcd.UpdateLcd(3001);
-                core.Refresh();
-                lcd.UpdateLcd(3002);
-                var settled = Enumerable.Range(0, 240 * 32).Select(i => lcd.TestShade(i)).ToArray();
-                lcd.SetAfterimage(false);
-                lcd.SetAfterimage(true, true);
-                core.Refresh();
-                lcd.UpdateLcd(3003);
-                for (int i = 0; i < 240 * 32; i++)
-                    if (settled[i] != lcd.TestShade(i))
-                        throw new Exception($"Dot {i} still fading two seconds later (real-like)");
-                lcd.SetAfterimage(false);
-                form.TestRefresh();
-            }
+            steps.Afterimage();
             // Text a face has no ink for outlines to nothing, which cannot be stretched
             // to a span; it is drawn as plain text instead of an endless scale.
             using (var blank = new RenderTargetBitmap(new PixelSize(40, 20)))
@@ -1039,7 +252,15 @@ internal static class SmokeTest
             core.Run(1024000);
             Type2("ABCDEFGH");
             bool pressed = false;
-            HoldFor(2000, () => { if (!pressed) { form.TestRepeatKey(PcKey.Left); pressed = true; } }, () => form.TestRelease(PcKey.Left));
+            HoldFor(
+                2000,
+                () => {
+                    if (!pressed) {
+                        form.TestRepeatKey(PcKey.Left);
+                        pressed = true;
+                    }
+                },
+                () => form.TestRelease(PcKey.Left));
             Type2("Z");
             // The cell the cursor sits on reads back as neither letter, so check the
             // two ends: Z landed where A was, and CDEFGH never moved.
@@ -1050,7 +271,8 @@ internal static class SmokeTest
             // behind it: 18000+42000 cycles, or 78 ms. What matters is that it is a
             // constant - the old queue passed 1400 ms by the end of the same hold.
             if (worst > 90)
-                throw new Exception($"Held keys queued {worst} ms of backlog; the cap is one keystroke behind one in hand (78 ms)");
+                throw new Exception(
+                    $"Held keys queued {worst} ms of backlog; the cap is one keystroke behind one in hand (78 ms)");
             Key("ON/BRK");
             core.Run(1024000);
             // A controller button holds its key as a PC key does, read again on every
@@ -1061,7 +283,9 @@ internal static class SmokeTest
                 foreach (var (control, binding) in preset.Map)
                     if (!PadConfig.Parse(binding, out _, out _))
                         throw new Exception($"Preset {preset.Name} binds {control} to an unknown key {binding}");
-            if (!PadConfig.Parse("SHIFT+A", out int padCode, out int padModifier) || padCode != Keyboard.Codes["A"] || padModifier != Keyboard.Codes["SHIFT"])
+            if (!PadConfig.Parse("SHIFT+A", out int padCode, out int padModifier)
+                || padCode != Keyboard.Codes["A"]
+                || padModifier != Keyboard.Codes["SHIFT"])
                 throw new Exception("SHIFT+A did not parse to A with SHIFT");
             if (pads.Current.Map["Up"] != "8")
                 throw new Exception("The default preset is not the number keys 2/4/6/8");
@@ -1070,45 +294,37 @@ internal static class SmokeTest
             form.TestSetPadConfig(pads);
             Type2("ABCDEFGH");
             int padTicks = 0;
-            HoldFor(2000, () => { form.TestPad(padTicks++ < 30 ? ["Left", "LStickLeft"] : ["LStickLeft"]); if (form.TestPadHeld != 1) throw new Exception($"The D-pad and the stick on LEFT held {form.TestPadHeld} keys; one was expected"); }, () => form.TestPad());
+            HoldFor(
+                2000,
+                () => {
+                    form.TestPad(padTicks++ < 30 ? ["Left", "LStickLeft"] : ["LStickLeft"]);
+                    if (form.TestPadHeld != 1)
+                        throw new Exception(
+                            $"The D-pad and the stick on LEFT held {form.TestPadHeld} keys; one was expected");
+                },
+                () => form.TestPad());
             if (form.TestPadHeld != 0)
                 throw new Exception("A controller key stayed held after every button was let go");
             Type2("Z");
             tail = Joined().Length >= 8 ? Joined()[^8..] : Joined();
             if (tail.Length != 8 || tail[0] != 'Z' || tail[2..] != "CDEFGH")
-                throw new Exception($"LEFT held on the controller for 2 s did not repeat to the start of the line: [{Joined()}]");
+                throw new Exception(
+                    $"LEFT held on the controller for 2 s did not repeat to the start of the line: [{Joined()}]");
             Key("ON/BRK");
             core.Run(1024000);
             // Settings read back: a broken binding and a second preset of one name are dropped.
             var stored = System.Text.Json.JsonSerializer.Deserialize<PadConfig>(pads.Json)!.Repair();
             if (stored.Presets.Count != pads.Presets.Count || stored.Current.Map.Count != pads.Current.Map.Count)
                 throw new Exception("The controller settings did not read back as written");
-            var badPads = new PadConfig { Active = "none", Presets = [new() { Name = "P", Map = new() { ["A"] = "NOKEY", ["B"] = "ENTER" } }, new() { Name = "P" }] }.Repair();
+            var badPads = new PadConfig {
+                Active = "none",
+                Presets = [new() { Name = "P", Map = new() { ["A"] = "NOKEY", ["B"] = "ENTER" } }, new() { Name = "P" }]
+            }.Repair();
             if (badPads.Presets.Count != 1 || badPads.Active != "P" || badPads.Current.Map.Count != 1)
                 throw new Exception("Repair kept a broken binding or a second preset of one name");
             // The presets that come with the emulator are named in the language shown, whatever language the file
             // was written in; one the user has already given that name keeps it, and the built-in one keeps its own.
-            {
-                var names = PadConfig.BuiltinNames;
-                try {
-                    L.Set("en");
-                    var english = PadConfig.Defaults();
-                    L.Set("ja");
-                    english.NameBuiltins();
-                    if (english.Presets[0].Name != names[0].Ja || english.Presets[1].Name != names[1].Ja || english.Active != names[0].Ja)
-                        throw new Exception($"English preset names not shown in Japanese: {string.Join(", ", english.Presets.Select(p => p.Name))}, active {english.Active}");
-                    var mine = PadConfig.Defaults();
-                    mine.Presets.Add(new() {
-                        Name = names[1].En, Map = new() {
-                            ["A"] = "SPACE"
-                        }
-                    });
-                    L.Set("en");
-                    mine.NameBuiltins();
-                    if (mine.Presets[0].Name != names[0].En || mine.Active != names[0].En || mine.Presets[1].Name != names[1].Ja || mine.Presets[2].Map.Count != 1)
-                        throw new Exception($"Japanese preset names not shown in English: {string.Join(", ", mine.Presets.Select(p => p.Name))}, active {mine.Active}");
-                } finally { L.Set("ja"); }
-            }
+            steps.PresetNames();
             // The window lists the controls a DirectInput pad has, lights a pressed one and stores a binding.
             // What this PC has plugged in, written down only (the tests pass with none).
             var padLines = new List<string>();
@@ -1117,7 +333,9 @@ internal static class SmokeTest
             var scanned = GamePad.Scan();
             padLines.Add($"scan {scanClock.ElapsedMilliseconds} ms");
             foreach (var d in scanned)
-                padLines.Add($"{d.Id}\t{d.Name}\tbuttons={d.Buttons} pov={d.Pov}\tread={GamePad.Read(d, padNow)} pressed=[{string.Join(",", padNow)}]\tcontrols={string.Join(",", GamePad.Controls(d))}");
+                padLines.Add(
+                    $"{d.Id}\t{d.Name}\tbuttons={d.Buttons} pov={d.Pov}\tread={GamePad.Read(d, padNow)} "
+                        + $"pressed=[{string.Join(",", padNow)}]\tcontrols={string.Join(",", GamePad.Controls(d))}");
             File.WriteAllLines(Path.Combine(output, "controllers.txt"), padLines.Count > 0 ? padLines : ["(none)"]);
             // Timings of what runs on the window's thread, written down with the scan.
             var padTime = System.Diagnostics.Stopwatch.StartNew();
@@ -1138,21 +356,42 @@ internal static class SmokeTest
             }
             File.WriteAllLines(Path.Combine(output, "controllers.txt"), padLines);
             try {
-                var testPad = new PadDevice("joy:1234:5678", "Test pad", PadKind.DirectInput, 15, Buttons: 4, Pov: true, Axes: [(0, 65535), (0, 65535), null, (0, 65535), null, null]);
+                var testPad = new PadDevice(
+                    "joy:1234:5678",
+                    "Test pad",
+                    PadKind.DirectInput,
+                    15,
+                    Buttons: 4,
+                    Pov: true,
+                    Axes: [(0, 65535), (0, 65535), null, (0, 65535), null, null]);
                 padWindow.TestShow(testPad);
                 // Every control the pad has is somewhere in the picture, and nothing it has not.
                 var drawn = padWindow.TestView.TestDrawn.ToHashSet();
                 if (!drawn.SetEquals(GamePad.Controls(testPad)))
-                    throw new Exception($"The controller picture for a DirectInput pad drew [{string.Join(",", drawn)}], not its controls");
+                    throw new Exception(
+                        $"The controller picture for a DirectInput pad drew [{string.Join(",", drawn)}], "
+                            + "not its controls");
                 // ELECOM numbers the face buttons X, Y, A, B: 1 left, 2 top, 3 bottom, 4 right.
-                var elecom = PadConfig.Defaults().LayoutFor(new PadDevice("joy:056E:2010", "ELECOM", PadKind.DirectInput, 0, Buttons: 13));
-                if (elecom["Left"] != 1 || elecom["Top"] != 2 || elecom["Bottom"] != 3 || elecom["Right"] != 4 || elecom["LB"] != 5)
+                var elecomPad = new PadDevice("joy:056E:2010", "ELECOM", PadKind.DirectInput, 0, Buttons: 13);
+                var elecom = PadConfig.Defaults().LayoutFor(elecomPad);
+                if (elecom["Left"] != 1
+                    || elecom["Top"] != 2
+                    || elecom["Bottom"] != 3
+                    || elecom["Right"] != 4
+                    || elecom["LB"] != 5)
                     throw new Exception("The ELECOM face-button places are not X Y A B");
                 // Matching places: asked top, right, bottom, left, then the rest (skipped here).
                 padWindow.TestLearn([2, 4, 3, 1, .. Enumerable.Repeat(0, PadLayout.Positions.Length - 4)]);
                 var learned = padWindow.TestConfig.Layouts.GetValueOrDefault("1234:5678");
-                if (padWindow.TestLearning || learned is null || learned["Top"] != 2 || learned["Right"] != 4 || learned["Bottom"] != 3 || learned["Left"] != 1 || learned.Count != 4)
-                    throw new Exception($"Matching button places kept [{(learned is null ? "nothing" : string.Join(",", learned))}]");
+                if (padWindow.TestLearning
+                    || learned is null
+                    || learned["Top"] != 2
+                    || learned["Right"] != 4
+                    || learned["Bottom"] != 3
+                    || learned["Left"] != 1
+                    || learned.Count != 4)
+                    throw new Exception(
+                        $"Matching button places kept [{(learned is null ? "nothing" : string.Join(",", learned))}]");
                 if (padWindow.TestView.TestLabelAt("Top") != "2" || padWindow.TestView.TestLabelAt("Right") != "4")
                     throw new Exception("The picture did not move the numbers to the matched places");
                 if (!padWindow.TestView.TestDrawn.ToHashSet().SetEquals(GamePad.Controls(testPad)))
@@ -1160,7 +399,9 @@ internal static class SmokeTest
                 string[] padRows = padWindow.TestRows;
                 foreach (var want in new[] { "Up", "LStickLeft", "AxisR-", "Button4" })
                     if (!padRows.Contains(want))
-                        throw new Exception($"The controller window did not list {want} for a DirectInput pad: {string.Join(",", padRows)}");
+                        throw new Exception(
+                            $"The controller window did not list {want} for a DirectInput pad: "
+                                + string.Join(",", padRows));
                 if (padRows.Contains("A") || padRows.Contains("Button5") || padRows.Contains("AxisZ+"))
                     throw new Exception("The controller window listed a control the pad has not");
                 padWindow.TestPress("Button2");
@@ -1181,7 +422,12 @@ internal static class SmokeTest
                 padWindow.TestShow(new PadDevice("xinput:0", "Xbox", PadKind.XInput, 0));
                 padWindow.TestPress(new PadAxes { LX = -0.9f, LY = 0.1f, RT = 0.6f }, "LStickLeft", "A");
                 var shownMap = padWindow.TestConfig.Current.Map;
-                if (padWindow.TestPressedLine != L.T("押しているボタン: ", "Pressed: ") + string.Join(L.T("、", ", "), $"A → {shownMap["A"]}", $"{GamePad.ControlName("LStickLeft")} → {shownMap["LStickLeft"]}"))
+                string pressedLine = L.T("押しているボタン: ", "Pressed: ")
+                    + string.Join(
+                        L.T("、", ", "),
+                        $"A → {shownMap["A"]}",
+                        $"{GamePad.ControlName("LStickLeft")} → {shownMap["LStickLeft"]}");
+                if (padWindow.TestPressedLine != pressedLine)
                     throw new Exception($"The pressed line read [{padWindow.TestPressedLine}]");
                 await Task.Delay(200);
                 Shot(padWindow, "controller.png");
@@ -1215,7 +461,9 @@ internal static class SmokeTest
                 var surface = new PocketView();
                 foreach (string model in HardwareSettings.Appearances) {
                     surface.SetModel(model);
-                    if (surface.Keys.Select(k => k.Id).Distinct().Count() != Keyboard.Codes.Count + 1 || surface.Keys.Any(k => k.Id != "RESET" && !Keyboard.Codes.ContainsKey(k.Id)) || surface.Keys.Count(k => k.Id == "RESET") != 1)
+                    if (surface.Keys.Select(k => k.Id).Distinct().Count() != Keyboard.Codes.Count + 1
+                        || surface.Keys.Any(k => k.Id != "RESET" && !Keyboard.Codes.ContainsKey(k.Id))
+                        || surface.Keys.Count(k => k.Id == "RESET") != 1)
                         throw new Exception("Physical keyboard mapping mismatch: " + model);
                     for (int i = 0; i < surface.Keys.Count; i++)
                         for (int j = i + 1; j < surface.Keys.Count; j++)
@@ -1237,7 +485,7 @@ internal static class SmokeTest
                         throw new Exception($"Card image {kb}KB was not attached");
                     for (int slot = 0; slot < 2; slot++) {
                         int slotKB = slot == 0 ? first.InternalKB : first.CardKB;
-                        byte[] pattern = Enumerable.Range(0, slotKB * 1024).Select(i => (byte)(i * 17 + slotKB)).ToArray();
+                        byte[] pattern = RamPattern(slotKB);
                         if (Native.e500_memory(first.Handle, slot, pattern, pattern.Length, 1) == 0)
                             throw new Exception("RAM import failed");
                     }
@@ -1248,13 +496,14 @@ internal static class SmokeTest
                 restored.MemoryFiles(banks, true);
                 for (int slot = 0; slot < 2; slot++) {
                     int slotKB = slot == 0 ? restored.InternalKB : restored.CardKB;
-                    byte[] pattern = Enumerable.Range(0, slotKB * 1024).Select(i => (byte)(i * 17 + slotKB)).ToArray();
+                    byte[] pattern = RamPattern(slotKB);
                     var actual = new byte[pattern.Length];
                     Native.e500_memory(restored.Handle, slot, actual, actual.Length, 0);
                     if (!actual.SequenceEqual(pattern))
                         throw new Exception($"RAM file roundtrip failed: {kb}KB slot {slot}");
                 }
-                if (Native.e500_peek(restored.Handle, 0x40000) != (byte)kb || Native.e500_peek(restored.Handle, 0x7ffff) != (byte)((kb * 1024 - 1) * 17 + kb))
+                if (Native.e500_peek(restored.Handle, 0x40000) != (byte)kb
+                    || Native.e500_peek(restored.Handle, 0x7ffff) != (byte)((kb * 1024 - 1) * 17 + kb))
                     throw new Exception($"Card image {kb}KB is not mapped at 40000 with its mirror");
             }
             string cardPath = Path.Combine(output, "memory-roundtrip", "card-64KB.ram");
@@ -1318,7 +567,8 @@ internal static class SmokeTest
                         throw new Exception($"E650/U6000 internal RAM expansion to {kb}KB was not applied");
                 }
             }
-            var settings = new HardwareSettings(128, cardPath, true, true, Path.Combine(output, "disk"), false, 70, false, "PC-E650", L.Default);
+            var settings = new HardwareSettings(
+                128, cardPath, true, true, Path.Combine(output, "disk"), false, 70, false, "PC-E650", L.Default);
             using (var diskCore = new Core(rom)) {
                 diskCore.MountDisk(settings.DiskFolder, false);
                 if ((Native.e500_disk_status(diskCore.Handle) & 1) == 0)
@@ -1344,8 +594,13 @@ internal static class SmokeTest
             if (MainWindow.StartRom(emptyData, HardwareSettings.Defaults) != null)
                 throw new Exception("An empty rom folder gave a ROM to start");
             // A settings file from before the contrast setting reads with the default contrast.
-            File.WriteAllText(config, File.ReadAllText(config).Replace("\"LcdContrast\": 50,", "").Replace(",\n  \"LcdContrast\": 50", "").Replace(",\r\n  \"LcdContrast\": 50", ""));
-            if (File.ReadAllText(config).Contains("LcdContrast", StringComparison.Ordinal) || HardwareSettings.Load(config).LcdContrast != LcdGlass.DefaultContrast)
+            string withoutContrast = File.ReadAllText(config)
+                .Replace("\"LcdContrast\": 50,", "")
+                .Replace(",\n  \"LcdContrast\": 50", "")
+                .Replace(",\r\n  \"LcdContrast\": 50", "");
+            File.WriteAllText(config, withoutContrast);
+            if (File.ReadAllText(config).Contains("LcdContrast", StringComparison.Ordinal)
+                || HardwareSettings.Load(config).LcdContrast != LcdGlass.DefaultContrast)
                 throw new Exception("Settings without a contrast do not read the default");
             // The first start (no file yet) follows the system's language; a check time in the future is dropped.
             if (HardwareSettings.Load(Path.Combine(output, "no-such-settings.json")).Language != L.Default)
@@ -1370,18 +625,42 @@ internal static class SmokeTest
                 } finally { Directory.Delete(folder, true); }
             }
             // A value this build does not take goes back to its default alone; the rest stays.
-            File.WriteAllText(config, File.ReadAllText(config).Replace($"\"InternalKB\": {settings.InternalKB}", "\"InternalKB\": 7").Replace($"\"Appearance\": \"{settings.Appearance}\"", "\"Appearance\": \"PC-9999\""));
-            if (!File.ReadAllText(config).Contains("\"InternalKB\": 7", StringComparison.Ordinal) || !File.ReadAllText(config).Contains("PC-9999", StringComparison.Ordinal))
+            string badValues = File.ReadAllText(config)
+                .Replace($"\"InternalKB\": {settings.InternalKB}", "\"InternalKB\": 7")
+                .Replace($"\"Appearance\": \"{settings.Appearance}\"", "\"Appearance\": \"PC-9999\"");
+            File.WriteAllText(config, badValues);
+            if (!File.ReadAllText(config).Contains("\"InternalKB\": 7", StringComparison.Ordinal)
+                || !File.ReadAllText(config).Contains("PC-9999", StringComparison.Ordinal))
                 throw new Exception("The settings test file did not take the bad values");
             var coerced = HardwareSettings.LoadOrReset(config, out string? fine, out _);
-            if (fine is not null || coerced.InternalKB != 32 || coerced.Appearance != HardwareSettings.Auto || coerced.DiskFolder != settings.DiskFolder || coerced.CardPath != settings.CardPath)
+            if (fine is not null
+                || coerced.InternalKB != 32
+                || coerced.Appearance != HardwareSettings.Auto
+                || coerced.DiskFolder != settings.DiskFolder
+                || coerced.CardPath != settings.CardPath)
                 throw new Exception("A settings file with one bad value was not kept with that value at its default");
-            // The case follows the ROM: by its file name when that fits the ROM, else by its version, else by its model code.
+            // The case follows the ROM: by its file name when that fits the ROM,
+            // else by its version, else by its model code.
             // ケースは ROM に合わせる：ファイル名が ROM の中身に合えばそれ、なければ版、知らない版なら機種コードから。
-            foreach (var (file, kb, code, version, want) in new[]{("PC-E500PJ(6.2)",256,2,"6.2","PC-E500BL(PJ)"),("PC-E500BL",256,2,"6.2","PC-E500BL(PJ)"),("rom",256,2,"6.2","PC-E500BL(PJ)"),
-                ("rom",256,2,"7.2","PC-E500"),("PC-E500(6.2)",256,2,"6.2","PC-E500"),("rom",256,3,"7.3","PC-E500"),("PC-E500S",256,5,"7.5","PC-E550"),("rom",256,1,"2.1","PC-1480U"),
-                ("rom",256,4,"6.4","PC-1490UII"),("PC-1490U",256,4,"6.4","PC-1490U"),("PC-1490UII(6.4)",256,4,"6.4","PC-1490UII"),("rom",256,9,"9.9","PC-E500"),
-                ("rom",384,3,"8.3","PC-E500S"),("PC-E650",384,4,"8.4","PC-U6000"),("rom",384,5,"8.5","PC-E650"),("rom",384,9,"9.9","PC-E650")})
+            var looks = new[] {
+                ("PC-E500PJ(6.2)", 256, 2, "6.2", "PC-E500BL(PJ)"),
+                ("PC-E500BL", 256, 2, "6.2", "PC-E500BL(PJ)"),
+                ("rom", 256, 2, "6.2", "PC-E500BL(PJ)"),
+                ("rom", 256, 2, "7.2", "PC-E500"),
+                ("PC-E500(6.2)", 256, 2, "6.2", "PC-E500"),
+                ("rom", 256, 3, "7.3", "PC-E500"),
+                ("PC-E500S", 256, 5, "7.5", "PC-E550"),
+                ("rom", 256, 1, "2.1", "PC-1480U"),
+                ("rom", 256, 4, "6.4", "PC-1490UII"),
+                ("PC-1490U", 256, 4, "6.4", "PC-1490U"),
+                ("PC-1490UII(6.4)", 256, 4, "6.4", "PC-1490UII"),
+                ("rom", 256, 9, "9.9", "PC-E500"),
+                ("rom", 384, 3, "8.3", "PC-E500S"),
+                ("PC-E650", 384, 4, "8.4", "PC-U6000"),
+                ("rom", 384, 5, "8.5", "PC-E650"),
+                ("rom", 384, 9, "9.9", "PC-E650"),
+            };
+            foreach (var (file, kb, code, version, want) in looks)
                 if (PocketLayout.LookOfRom(file, kb, code, version) != want)
                     throw new Exception($"The case for the ROM {file} ({version}) is not {want}");
             {
@@ -1392,58 +671,7 @@ internal static class SmokeTest
                     throw new Exception("A stored PC-E500PJ appearance did not become PC-E500BL(PJ)");
                 File.Delete(old);
             }
-            {
-                var dialog = new SettingsWindow(settings, core.StandardRamKB, Path.Combine(output, "memory-roundtrip"));
-                dialog.Show(form);
-                await Task.Delay(300);
-                try {
-                    if (dialog.TestOver(settings) != settings)
-                        throw new Exception("Hardware dialog values mismatch");
-                    // Settings the dialog does not show come through an apply as they are.
-                    if (dialog.TestOver(settings with {
-                        PrinterConnected = false
-                    }).PrinterConnected)
-                        throw new Exception("Hardware dialog reset the CE-126P connection");
-                    // A folder that cannot be opened refuses the settings and leaves the
-                    // drive on the folder it had.
-                    {
-                        string good = Path.Combine(output, "apply-disk"), bad = Path.Combine(output, "apply-disk.txt");
-                        Directory.CreateDirectory(good);
-                        File.WriteAllText(bad, "not a folder");
-                        core.MountDisk(good, false);
-                        try {
-                            form.TestApplyHardware(form.TestSettings with {
-                                DiskEnabled = true,
-                                DiskFolder = bad
-                            });
-                            throw new Exception("Settings with a file as the CE-140F folder were applied");
-                        } catch (IOException) { }
-                        if ((Native.e500_disk_status(core.Handle) & 1) == 0 || form.TestSettings.DiskFolder == bad)
-                            throw new Exception("A refused CE-140F folder unmounted the drive or was kept");
-                        // The same with a new memory layout: refused before anything is switched.
-                        int internalKB = form.TestSettings.InternalKB;
-                        try {
-                            form.TestApplyHardware(form.TestSettings with {
-                                InternalKB = internalKB == 64 ? 32 : 64,
-                                DiskEnabled = true,
-                                DiskFolder = bad
-                            });
-                            throw new Exception("A new RAM size with a file as the CE-140F folder was applied");
-                        } catch (IOException) { }
-                        if ((Native.e500_disk_status(core.Handle) & 1) == 0 || form.TestSettings.DiskFolder == bad || form.TestSettings.InternalKB != internalKB || form.TestCore != core)
-                            throw new Exception("A refused CE-140F folder with a new RAM size changed the machine");
-                        core.MountDisk(null, false);
-                    }
-                    // The LCD's look belongs to the display window now.
-                    var look = dialog.TestOver(settings with {
-                        LcdDotLines = true,
-                        LcdContrast = 80
-                    });
-                    if (!look.LcdDotLines || look.LcdContrast != 80)
-                        throw new Exception("Hardware dialog reset the LCD display settings");
-                    Shot(dialog, "hardware-settings.png");
-                } finally { dialog.Close(); }
-            }
+            await steps.SettingsDialog(settings);
             short[] tone = Enumerable.Range(0, 6144).Select(i => (short)(i % 12 < 6 ? 6000 : -6000)).ToArray();
             // Windows' own audio output (waveOut); the Linux one is ALSA's, not tested here.
             // Windows の音声出力（waveOut）。Linux の ALSA はここでは試さない。
@@ -1455,32 +683,12 @@ internal static class SmokeTest
                     for (int i = 0; i < 300; i++)
                         backlog.Submit(tone, 384);
                     if (backlog.BufferedSamples > 4096)
-                        throw new Exception($"Audio backlog grew to {backlog.BufferedSamples} samples ({backlog.BufferedSamples / 48}ms of delay)");
+                        throw new Exception(
+                            $"Audio backlog grew to {backlog.BufferedSamples} samples "
+                                + $"({backlog.BufferedSamples / 48}ms of delay)");
                 }
             }
-            {
-                // A queue left full by a start stayed full, because the machine makes
-                // sound exactly as fast as the device plays it, and every frame a
-                // little long then cut samples - a click in any tone that went on.
-                // The pace has to bring it back to its target and keep it there,
-                // with frames that wobble, without going near the cap again.
-                // 起動で満杯になった待ち行列が、ぶれるコマの中でも目標に戻り、上限に近づかないこと。
-                // A frame that runs long hands over more, and the next one less.
-                var pace = new AudioPace();
-                double level = 4096, highest = 0, late = 0;
-                var wobble = new Random(1);
-                for (int frame = 0; frame < 64 * 30; frame++) {
-                    double now = wobble.Next(-300, 301), made = 750 * pace.Rate((int)level, 2560) + now - late;
-                    late = now;
-                    level = Math.Max(0, level + made - 750);
-                    if (frame >= 64 * 3)
-                        highest = Math.Max(highest, level);
-                }
-                if (Math.Abs(level - 2560) > 400 || highest > 3600)
-                    throw new Exception($"The audio pace left {level:F0} samples queued (highest {highest:F0} after 3 s); it should hold about 2560, well under the 4096 cap");
-                if (new AudioPace().Rate(100000, 2560) < 0.98 || new AudioPace().Rate(0, 2560) > 1.02)
-                    throw new Exception("The audio pace moved the machine by more than 2%");
-            }
+            steps.AudioPace();
             // The two things that made a keystroke take a second to arrive. First:
             // waveOutWrite blocks its caller - 91 ms on average here, 1.4 s at worst -
             // so it must not run on the thread that steps the CPU and reads the
@@ -1511,9 +719,15 @@ internal static class SmokeTest
                     Thread.Sleep(15);
                 }
                 Thread.Sleep(100);
-                string? problem = slowest > 25 ? $"Handing audio over blocked the caller for {slowest:F0} ms; the device must only be touched from the audio thread"
-                    : pipeline.Delivered * 2 < sent ? $"Only {pipeline.Delivered} of {sent} samples reached the device; it is starving and every write is restarting the stream"
-                    : pipeline.Restarts > 2 ? $"The device ran dry {pipeline.Restarts} times in a second of steady frames; the cushion is too shallow"
+                string? problem = slowest > 25
+                    ? $"Handing audio over blocked the caller for {slowest:F0} ms; "
+                        + "the device must only be touched from the audio thread"
+                    : pipeline.Delivered * 2 < sent
+                        ? $"Only {pipeline.Delivered} of {sent} samples reached the device; "
+                            + "it is starving and every write is restarting the stream"
+                    : pipeline.Restarts > 2
+                        ? $"The device ran dry {pipeline.Restarts} times in a second of steady frames; "
+                            + "the cushion is too shallow"
                     : pipeline.Error;
                 if (problem is not null) {
                     if (attempt < 3)
@@ -1582,16 +796,20 @@ internal static class SmokeTest
             // back as the PC-E500 codes and print with the ROM's glyphs.
             Type("LPRINT CHR$(232);CHR$(241)");
             var symbolsLine = form.TestPaper.Lines[^1];
-            if (!symbolsLine.SequenceEqual(new byte[] { 0xe8, 0xf1 }) || !form.TestPaper.Text().EndsWith("♠円\r\n", StringComparison.Ordinal))
+            if (!symbolsLine.SequenceEqual(new byte[] { 0xe8, 0xf1 })
+                || !form.TestPaper.Text().EndsWith("♠円\r\n", StringComparison.Ordinal))
                 throw new Exception("CE-126P symbols: " + Convert.ToHexString(symbolsLine));
             {
                 var symbols = new int[PrinterPaper.Width * 8];
-                form.TestPaper.Pixels(symbols, form.TestCore.Font, PrinterPaper.Margin + (form.TestPaper.Count - 1) * PrinterPaper.LineHeight, 8);
+                int lastLineY = PrinterPaper.Margin + (form.TestPaper.Count - 1) * PrinterPaper.LineHeight;
+                form.TestPaper.Pixels(symbols, form.TestCore.Font, lastLineY, 8);
                 for (int col = 0; col < 2; col++) {
                     bool ink = false;
                     for (int x = 0; x < PrinterPaper.CellWidth; x++)
-                        for (int y = 0; y < 8; y++)
-                            ink |= symbols[y * PrinterPaper.Width + PrinterPaper.Margin + col * PrinterPaper.CellWidth + x] != unchecked((int)0xffffffff);
+                        for (int y = 0; y < 8; y++) {
+                            int dot = y * PrinterPaper.Width + PrinterPaper.Margin + col * PrinterPaper.CellWidth + x;
+                            ink |= symbols[dot] != unchecked((int)0xffffffff);
+                        }
                     if (!ink)
                         throw new Exception($"CE-126P printed column {col} of the symbols blank");
                 }
@@ -1600,62 +818,10 @@ internal static class SmokeTest
             Type("LPRINT CHR$(92);CHR$(124)");
             if (!form.TestPaper.Text().EndsWith("¥¦\r\n", StringComparison.Ordinal))
                 throw new Exception("CE-126P text of 5Ch and 7Ch: " + form.TestPaper.Text()[^8..]);
-            if (PrinterPaper.Columns != 24 || PrinterPaper.Width != PrinterPaper.Margin * 2 + 24 * PrinterPaper.CellWidth)
+            if (PrinterPaper.Columns != 24
+                || PrinterPaper.Width != PrinterPaper.Margin * 2 + 24 * PrinterPaper.CellWidth)
                 throw new Exception("CE-126P columns not taken from the core: " + PrinterPaper.Columns);
-            {
-                // The lines go on to a printer as well: a USB thermal printer in ESC/POS,
-                // or a Windows printer. Never the user's paper here - the writes are caught.
-                // 印字はプリンタへも送る（USB のサーマルプリンタか Windows のプリンタ）。テストでは書き込みを横取りする。
-                byte[] font = form.TestCore.Font;
-                byte[] Codes(string s) => [.. s.Select(c => (byte)c)];
-                // The raster is the ESP32-S3 build's: GS v 0, 48 bytes by 32 rows, the glyph at three times.
-                var raster = ThermalRaster.Line(Codes("A"), font);
-                if (raster.Length != 8 + 32 * 48 || !raster.AsSpan(0, 8).SequenceEqual(new byte[] { 0x1d, 0x76, 0x30, 0, 48, 0, 32, 0 }) || raster.Skip(8).All(b => b == 0))
-                    throw new Exception("The thermal raster of a line is wrong");
-                var sample = new[] { "PC-E500 + CE-126P", "10 PRINT \"HELLO\"", "0123456789ABCDEFGHIJKLMN" }.Select(Codes).Append(form.TestPaper.Lines[^2]).ToArray();
-                // The thermal paper as the printer would make it, to look at.
-                // サーマルプリンタの紙の見本（目で見る用）。
-                {
-                    int height = sample.Length * ThermalRaster.LineDots;
-                    using var preview = new WriteableBitmap(new PixelSize(ThermalRaster.Dots, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
-                    using (var frame = preview.Lock()) {
-                        var row = new int[ThermalRaster.Dots];
-                        for (int line = 0; line < sample.Length; line++) {
-                            byte[] rows = ThermalRaster.Rows(sample[line], font);
-                            for (int y = 0; y < ThermalRaster.LineDots; y++) {
-                                for (int x = 0; x < ThermalRaster.Dots; x++)
-                                    row[x] = (rows[y * ThermalRaster.Bytes + x / 8] & (0x80 >> (x & 7))) != 0 ? unchecked((int)0xff000000) : unchecked((int)0xffffffff);
-                                Marshal.Copy(row, 0, frame.Address + (line * ThermalRaster.LineDots + y) * frame.RowBytes, ThermalRaster.Dots);
-                            }
-                        }
-                    }
-                    preview.Save(Path.Combine(output, "thermal-preview.png"), PngBitmapEncoderOptions.Default);
-                }
-                if (OperatingSystem.IsWindowsVersionAtLeast(6, 1))
-                    Printers(font, sample, output);
-                // The chosen printer is kept in the settings.
-                string kept = Path.Combine(output, "settings-print.json");
-                var withPrinter = new HardwareSettings { PrintTo = new PrintTarget(PrintTarget.Usb, @"\\?\usb#test", "YICHIP -Printer demo") };
-                withPrinter.Save(kept);
-                if (HardwareSettings.Load(kept).PrintTo != withPrinter.PrintTo)
-                    throw new Exception("The chosen printer did not survive the settings file");
-                // A USB printer found under another path keeps its place by name.
-                var moved = new PrintTarget(PrintTarget.Usb, @"\\?\usb#other", "YICHIP -Printer demo");
-                if (PrintTarget.Resolve(withPrinter.PrintTo, [moved]) != moved)
-                    throw new Exception("A USB printer on another port was not found by its name");
-                // LPRINT on the machine reaches the chosen printer.
-                if (OperatingSystem.IsWindows() && form.TestPrintOut is PrintOutput machineOut) {
-                    var machine = new MemoryStream();
-                    machineOut.OpenUsb = _ => machine;
-                    machineOut.Select(new PrintTarget(PrintTarget.Usb, @"\\?\test", "Test"));
-                    try {
-                        Type("LPRINT \"TO THE PRINTER\"");
-                        machineOut.Flush(5000);
-                        if (machine.ToArray().AsSpan().IndexOf(ThermalRaster.Line(Codes("TO THE PRINTER"), font)) < 0)
-                            throw new Exception("LPRINT did not reach the chosen printer");
-                    } finally { machineOut.Select(null); machineOut.Flush(5000); }
-                }
-            }
+            steps.PrinterOutput();
             var printer = (PrinterWindow)opened[4];
             printer.TestRender();
             await Task.Delay(200);
@@ -1663,7 +829,9 @@ internal static class SmokeTest
                 throw new Exception("CE-126P view does not show the newest line");
             Shot(printer, "printer.png");
             // A full roll, and each new line costs only the rows in view.
-            var roll = Enumerable.Range(0, PrinterPaper.MaxLines + 100).SelectMany(i => System.Text.Encoding.ASCII.GetBytes($"LINE {i,5} 0123456789AB\n")).ToArray();
+            var roll = Enumerable.Range(0, PrinterPaper.MaxLines + 100)
+                .SelectMany(i => System.Text.Encoding.ASCII.GetBytes($"LINE {i,5} 0123456789AB\n"))
+                .ToArray();
             form.TestPaper.Feed(roll);
             printer.TestRender();
             await Task.Delay(200);
@@ -1671,7 +839,8 @@ internal static class SmokeTest
                 throw new Exception("CE-126P full roll is not shown at its newest line");
             int visibleDots = printer.TestView.TestVisibleDots;
             if (printer.TestView.RenderedDots <= 0 || printer.TestView.RenderedDots > visibleDots)
-                throw new Exception($"CE-126P drew {printer.TestView.RenderedDots} dots of a full roll for {visibleDots} in view");
+                throw new Exception(
+                    $"CE-126P drew {printer.TestView.RenderedDots} dots of a full roll for {visibleDots} in view");
             Shot(printer, "printer-full-roll.png");
             // Reading back up is not interrupted by more printing, even as the full
             // roll loses its top line; at the bottom the view follows.
@@ -1680,7 +849,8 @@ internal static class SmokeTest
             form.TestPaper.Feed("HOLD\n"u8);
             printer.TestRender();
             if (!ReferenceEquals(form.TestPaper.Lines[printer.TestView.FirstLine], reading))
-                throw new Exception($"CE-126P new line moved the text in view (now at line {printer.TestView.FirstLine})");
+                throw new Exception(
+                    $"CE-126P new line moved the text in view (now at line {printer.TestView.FirstLine})");
             printer.TestView.ScrollTo(int.MaxValue);
             form.TestPaper.Feed("FOLLOW\n"u8);
             printer.TestRender();
@@ -1693,7 +863,8 @@ internal static class SmokeTest
             form.TestPaper.Feed("MORE\n"u8);
             printer.TestRender();
             if (printer.TestResult != message || form.TestCore.PrinterConnected)
-                throw new Exception("CE-126P message was overwritten, or disconnecting did not reach the core: " + printer.TestResult);
+                throw new Exception(
+                    "CE-126P message was overwritten, or disconnecting did not reach the core: " + printer.TestResult);
             if (form.TestPrinterSetting)
                 throw new Exception("CE-126P disconnection is not kept in the settings");
             attach.IsChecked = true;
@@ -1715,7 +886,8 @@ internal static class SmokeTest
                 throw new Exception("LCD text decoder read a printer symbol: " + decoder.Decode(cells));
             // A ROM without a font found prints blank paper, and the window says why.
             {
-                var blind = new PrinterWindow(new PrinterPaper(), () => [], true, form.TestPrintOut, _ => { }, _ => { });
+                var blind = new PrinterWindow(
+                    new PrinterPaper(), () => [], true, form.TestPrintOut, _ => { }, _ => { });
                 blind.TestRender();
                 if (blind.TestNote == printer.TestNote)
                     throw new Exception("CE-126P window did not tell that the ROM font is missing");
@@ -1723,7 +895,8 @@ internal static class SmokeTest
             // Switched to a ROM whose font is found, the note follows with nothing printed.
             {
                 byte[] romFont = [];
-                var switching = new PrinterWindow(new PrinterPaper(), () => romFont, true, form.TestPrintOut, _ => { }, _ => { });
+                var switching = new PrinterWindow(
+                    new PrinterPaper(), () => romFont, true, form.TestPrintOut, _ => { }, _ => { });
                 switching.TestRender();
                 string blindNote = switching.TestNote;
                 romFont = form.TestCore.Font;
@@ -1746,7 +919,10 @@ internal static class SmokeTest
             }
             lineCore.Key(enter, false);
             if (busy < 12 || !lineCore.CanSnapshot)
-                throw new Exception($"CE-126P line held off a snapshot, or never started: busy {busy}, can save {lineCore.CanSnapshot}, paper [{form.TestPaper.Text()}], screen [{lineCore.ScreenText()}]");
+                throw new Exception(
+                    "CE-126P line held off a snapshot, or never started: "
+                        + $"busy {busy}, can save {lineCore.CanSnapshot}, "
+                        + $"paper [{form.TestPaper.Text()}], screen [{lineCore.ScreenText()}]");
             string midline = Path.Combine(output, "midline.e500state");
             lineCore.Save(midline);
             lineCore.Run(4096000);
@@ -1820,7 +996,10 @@ internal static class SmokeTest
                     core.Write(0x10000, [0]);
                     throw new Exception("Debug write landed in unmapped space");
                 } catch (InvalidOperationException) { }
-                if (MemoryMap.Kind(core, 0xc0000) != MemoryKind.Rom || MemoryMap.Kind(core, 0x10000) != MemoryKind.Unmapped || MemoryMap.Kind(core, ramTop) != MemoryKind.Ram || MemoryMap.Kind(core, 0x40000) != (core.CardKB > 0 ? MemoryKind.Ram : MemoryKind.Unmapped))
+                if (MemoryMap.Kind(core, 0xc0000) != MemoryKind.Rom
+                    || MemoryMap.Kind(core, 0x10000) != MemoryKind.Unmapped
+                    || MemoryMap.Kind(core, ramTop) != MemoryKind.Ram
+                    || MemoryMap.Kind(core, 0x40000) != (core.CardKB > 0 ? MemoryKind.Ram : MemoryKind.Unmapped))
                     throw new Exception("Memory map colouring is wrong");
                 var hex = debugger.Memory;
                 hex.Jump(ramTop + 2);
@@ -1828,17 +1007,24 @@ internal static class SmokeTest
                     throw new Exception("Hex view caret/scrollbar did not follow a jump");
                 // A row: two groups of eight bytes, each with its checksum (the sum's low byte).
                 {
-                    var row = new System.Text.RegularExpressions.Regex("^[0-9A-F]{5}  (([0-9A-F]{2} ){8}: [0-9A-F]{2})(  - ([0-9A-F]{2} ){8}: [0-9A-F]{2})?$");
+                    var row = new System.Text.RegularExpressions.Regex(
+                        "^[0-9A-F]{5}  (([0-9A-F]{2} ){8}: [0-9A-F]{2})(  - ([0-9A-F]{2} ){8}: [0-9A-F]{2})?$");
                     core.Write(ramTop, [0xff, 0xff, 0x01, 0x10, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
                     hex.Jump(ramTop);
                     hex.Reload();
                     string line = hex.TestRowText(0);
-                    if (!row.IsMatch(line) || !line.Contains(" : 0F  - ", StringComparison.Ordinal) || !line.EndsWith(" : 24", StringComparison.Ordinal))
+                    if (!row.IsMatch(line)
+                        || !line.Contains(" : 0F  - ", StringComparison.Ordinal)
+                        || !line.EndsWith(" : 24", StringComparison.Ordinal))
                         throw new Exception("A 16-byte row is not two groups with their checksums: " + line);
                     debugger.TestRowWidth(1);
                     hex.Reload();
                     line = hex.TestRowText(1);
-                    if (hex.Columns != 8 || !row.IsMatch(line) || line.Contains(" - ", StringComparison.Ordinal) || !line.EndsWith(" : 24", StringComparison.Ordinal) || hex.TestScrollValue != hex.Address / 8)
+                    if (hex.Columns != 8
+                        || !row.IsMatch(line)
+                        || line.Contains(" - ", StringComparison.Ordinal)
+                        || !line.EndsWith(" : 24", StringComparison.Ordinal)
+                        || hex.TestScrollValue != hex.Address / 8)
                         throw new Exception("An 8-byte row is wrong: " + line);
                     debugger.TestRowWidth(0);
                     core.Write(ramTop, keep[..16]);
@@ -1886,7 +1072,11 @@ internal static class SmokeTest
                     transfer.TestRun();
                 }
                 byte[] savedBin = File.ReadAllBytes(headered);
-                if (savedBin.Length != 21 || !BinaryTransfer.TryReadHeader(savedBin, out int hs, out int hl) || hs != ramTop + 16 || hl != 5 || !savedBin.Skip(16).SequenceEqual(new byte[] { 1, 2, 3, 4, 5 }))
+                if (savedBin.Length != 21
+                    || !BinaryTransfer.TryReadHeader(savedBin, out int hs, out int hl)
+                    || hs != ramTop + 16
+                    || hl != 5
+                    || !savedBin.Skip(16).SequenceEqual(new byte[] { 1, 2, 3, 4, 5 }))
                     throw new Exception("BIN save did not write a SAVEM file");
                 core.Write(ramTop + 16, new byte[5]);
                 {
@@ -1926,54 +1116,1276 @@ internal static class SmokeTest
             core.Run(4096000);
             if (core.InternalKB != capacity || (Native.e500_status(core.Handle) & 4) != 0)
                 throw new Exception("Declining the all-reset did not resume the machine");
-            {
-                // The autosave writes off the UI thread: the files come out as a save on
-                // the spot would write them, an unchanged RAM file is not rewritten, and a
-                // file that cannot be written is reported, not thrown into the tick.
-                // 自動保存：裏で書いたファイルがその場で書いたものと同じ、変わらない RAM は書き直さない、書けなければ報告する。
-                string folder = Path.Combine(Path.GetTempPath(), "pce500-autosave-" + Guid.NewGuid().ToString("N"));
-                try {
-                    var writer = new PersistentWriter();
-                    string ram = Path.Combine(folder, "internal.ram"), state = Path.Combine(folder, "auto.e500state");
-                    byte[] image = core.InternalImage(), snapshot = core.Snapshot();
-                    if (!writer.Start([new(ram, image), new(state, snapshot, core.Hash)]))
-                        throw new Exception("The autosave did not start");
-                    writer.Wait();
-                    if (writer.Failure is not null)
-                        throw new Exception("The background autosave failed: " + writer.Failure.Message);
-                    if (!File.ReadAllBytes(ram).AsSpan().SequenceEqual(image))
-                        throw new Exception("The background autosave wrote other RAM bytes");
-                    using (var check = new Core(rom, core.InternalKB, null))
-                        check.Load(state);
-                    var stamp = File.GetLastWriteTimeUtc(ram);
-                    writer.WriteNow([new(ram, image)]);
-                    if (File.GetLastWriteTimeUtc(ram) != stamp || Directory.GetFiles(folder, "internal.ram.*.tmp").Length != 0)
-                        throw new Exception("An unchanged RAM file was written again");
-                    // Written by something else in between, it is written again even with the same bytes.
-                    File.WriteAllBytes(ram, new byte[image.Length]);
-                    writer.WriteNow([new(ram, image)]);
-                    if (!File.ReadAllBytes(ram).AsSpan().SequenceEqual(image))
-                        throw new Exception("A RAM file changed by something else was not written again");
-                    // A folder where the file should be: the write fails, the failure is kept, and a later good one clears it.
-                    string blocked = Path.Combine(folder, "blocked.ram");
-                    Directory.CreateDirectory(blocked);
-                    writer.Start([new(blocked, image)]);
-                    writer.Wait();
-                    if (writer.Failure is null)
-                        throw new Exception("A failed autosave was not reported");
-                    writer.Start([new(Path.Combine(folder, "other.ram"), image)]);
-                    writer.Wait();
-                    if (writer.Failure is not null)
-                        throw new Exception("A good autosave did not clear the failure");
-                } finally { try { Directory.Delete(folder, true); } catch { } }
-            }
+            steps.Autosave(rom);
             if (form.TestFailure is string failure)
                 throw new Exception("A command failed or the machine stopped during the test:\n" + failure);
             // Closed without saving: a test run never creates or overwrites the user's automatic save.
-            File.WriteAllText(Path.Combine(output, "smoke-result.txt"), "PASS: ROM boot and trailer version display, BASIC calculation/program, CE-126P LPRINT paper, symbols, full-roll view and mid-line snapshot, snapshot restore, UI shifted input and fast multiline paste, LCD ROM-font text recognition, all physical key mappings/bounds, all appearances, case-only and screen-only views with their sizing edges, all six internal RAM files and card image roundtrips, card image attach/detach/snapshot rules, settings/dialog, Windows waveOut and its bounded backlog, focus-free toolbar, key input budget, modeless sub-windows, debug register/memory window with in-place hex editing, 8- and 16-byte rows with per-8-byte checksums, BIN load/save, and UI renders.\n");
-        } catch (Exception ex) { File.WriteAllText(Path.Combine(output, "smoke-result.txt"), ex.ToString()); Environment.ExitCode = 1; }
+            File.WriteAllText(
+                Path.Combine(output, "smoke-result.txt"),
+                "PASS: ROM boot and trailer version display, BASIC calculation/program, "
+                    + "CE-126P LPRINT paper, symbols, full-roll view and mid-line snapshot, snapshot restore, "
+                    + "UI shifted input and fast multiline paste, LCD ROM-font text recognition, "
+                    + "all physical key mappings/bounds, all appearances, "
+                    + "case-only and screen-only views with their sizing edges, "
+                    + "all six internal RAM files and card image roundtrips, card image attach/detach/snapshot rules, "
+                    + "settings/dialog, Windows waveOut and its bounded backlog, focus-free toolbar, key input budget, "
+                    + "modeless sub-windows, debug register/memory window with in-place hex editing, "
+                    + "8- and 16-byte rows with per-8-byte checksums, BIN load/save, and UI renders.\n");
+        } catch (Exception ex) {
+            File.WriteAllText(Path.Combine(output, "smoke-result.txt"), ex.ToString());
+            Environment.ExitCode = 1;
+        }
         form.Close();
     }
+    /// <summary>
+    /// 1 回の試験で使うもの（メインウィンドウ、そのコア、結果を書くフォルダ）と、キーや文字の入力。
+    /// Run の大きな段階は、このクラスのメソッドに分けてある（Run が順に呼ぶ）。
+    /// </summary>
+    sealed class Steps(MainWindow form, Core core, string output)
+    {
+        /// <summary>キーを1回押して離す（ROM のキー走査に間に合う長さで）。</summary>
+        internal void Key(string key) {
+            int code = Keyboard.Codes[key];
+            core.Key(code, true);
+            core.Run(100000);
+            core.Key(code, false);
+            core.Run(100000);
+        }
+        /// <summary>文字列を入力して ENTER を押す（MainWindow.TestText）。</summary>
+        internal void Type(string text) => form.TestText(text);
+        /// <summary>文字列を入力するだけで、ENTER は押さない（MainWindow.TestTypeOnly）。</summary>
+        internal void Type2(string text) => form.TestTypeOnly(text);
+        /// <summary>LCD に計算の答えの 3 が出ているか確かめる。</summary>
+        internal void ExpectThree() {
+            core.Refresh();
+            string lcd = core.ScreenText();
+            if (!lcd.Contains('3'))
+                throw new Exception(
+                    $"Expected result digit 3 missing from LCD (ROM {core.RomKB}KB, RAM {core.InternalKB}KB, "
+                        + $"PC={Native.e500_reg(core.Handle, 9):X5}, "
+                        + $"LCD={lcd.Replace(Environment.NewLine, " / ")})");
+        }
+        /// <summary>窓の絵を、結果のフォルダに name の PNG で書く。</summary>
+        internal void Shot(TopLevel w, string name) => Save(w, Path.Combine(output, name));
+        /// <summary>
+        /// 右クリックのメニュー、データのフォルダ、新しい版、キーのダブルクリック、表示の切り替えと大きさ、
+        /// 表示の窓（実機の LCD とコントラスト）、保存した表示の復元。
+        /// </summary>
+        internal async Task WindowViews() {
+            // The right-click menu carries every toolbar command, the speeds and the views.
+            var surface = form.TestSurface;
+            var menu = form.TestMenu();
+            var menuTexts = menu.Items.OfType<MenuItem>().Select(i => i.Header as string ?? "").ToList();
+            var missing = form.TestToolbar
+                .Where(t => !t.StartsWith(L.T("速度", "Speed"), StringComparison.Ordinal) && !menuTexts.Contains(t))
+                .ToList();
+            if (missing.Count > 0)
+                throw new Exception("Context menu lacks toolbar commands: " + string.Join(", ", missing));
+            var speeds = menu.Items.OfType<MenuItem>().First(i => i.Header as string == L.T("速度", "Speed"));
+            if (speeds.Items.Count != 4 || menuTexts.All(t => t != L.T("ウィンドウの表示", "Window")))
+                throw new Exception("Context menu lacks the speeds or the views");
+            if (form.TestMenuOwners.Any(c => c.ContextMenu is null))
+                throw new Exception("Right-click does not open the menu");
+            // The zip keeps its data beside the program; an installed copy (the
+            // installer's marker beside it) keeps it per user, folders made up front.
+            DataFolders();
+            // New versions: GitHub's answer read offline, and the checks on what an update downloads.
+            await NewVersions(menuTexts);
+            // A double-click on a key is two keystrokes, not a change of window.
+            var five = surface.Keys.First(k => k.Id == "5").Bounds;
+            var fiveAt = surface.ToView(five.X + five.Width / 2, five.Y + five.Height / 2);
+            Key("ON/BRK");
+            core.Run(1024000);
+            form.TestClickAt(fiveAt, 1);
+            form.TestClickAt(fiveAt, 2);
+            form.TestSettle();
+            if (form.TestView != WindowView.Normal)
+                throw new Exception("A double-click on a key changed the window");
+            if (!core.ScreenText().Contains("55", StringComparison.Ordinal))
+                throw new Exception(
+                    "A double-click on a key did not type it twice: "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            Key("ON/BRK");
+            core.Run(1024000);
+            // Normal, case only, screen only, normal: the LCD stays where it is on the screen.
+            var normalAt = form.Position;
+            var normalSize = form.ClientSize;
+            // Only Windows puts the window back where it was asked;
+            // a window manager elsewhere may place it itself (WSLg).
+            // 頼んだ位置に窓を戻すのは Windows だけ。ほかでは窓の管理役が自分で置くことがある（WSLg）。
+            bool At(PixelPoint want) => !OperatingSystem.IsWindows() || form.Position == want;
+            PixelPoint Lcd() => surface.PointToScreen(surface.LcdArea.TopLeft);
+            var lcd = Lcd();
+            static bool Near(PixelPoint a, PixelPoint b) => Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2;
+            var caseAt = surface.ToView(400, 30);
+            form.TestClickAt(caseAt, 1);
+            form.TestClickAt(caseAt, 2);
+            await Task.Delay(1000);
+            if (form.TestView != WindowView.Body
+                || form.WindowDecorations != WindowDecorations.None
+                || !form.TransparencyLevelHint.Contains(WindowTransparencyLevel.Transparent)
+                || surface.ScreenOnly
+                || !Near(Lcd(), lcd))
+                throw new Exception(
+                    $"Case-only window: {form.TestView} {form.WindowDecorations} LCD at {Lcd()} from {lcd}");
+            if (Math.Abs(form.ClientSize.Width - (surface.ShownSize.Width * surface.Zoom + 12)) > 3)
+                throw new Exception($"Case-only window {form.ClientSize} does not fit the case");
+            Shot(form, "window-body.png");
+            // The case's own outline is the sizing edge; inside it, and off it, is not.
+            var caseArea = surface.PictureArea;
+            var caseMiddle = new Point(caseArea.Left + caseArea.Width / 2, caseArea.Top + caseArea.Height / 2);
+            var caseRight = new Point(caseArea.Right - 2, caseArea.Top + caseArea.Height / 2);
+            if (!surface.Resizable
+                || surface.EdgeAt(caseRight) != WindowEdge.East
+                   || surface.EdgeAt(new Point(caseArea.Right - 2, caseArea.Bottom - 2)) != WindowEdge.SouthEast
+                   || surface.EdgeAt(caseMiddle) is not null
+                   || surface.EdgeAt(new Point(1, 1)) is not null)
+                throw new Exception($"Case-only window sizing edges at {caseArea}");
+            if (form.TestSettings.View != WindowView.Body
+                || Math.Abs(form.TestSettings.ViewZoom - surface.Zoom) > 0.01
+                || form.TestSettings.ViewLeft != form.Position.X)
+                throw new Exception("Case-only view not kept in the settings");
+            // Another case in the case-only view: the window fits it at the same zoom.
+            {
+                double zoom = surface.Zoom;
+                bool Fits(double width) =>
+                    Math.Abs(form.ClientSize.Width - (width * zoom + 12)) <= 2
+                    && Math.Abs(form.ClientSize.Height - (400 * zoom + 12)) <= 2
+                    && Math.Abs(surface.Zoom - zoom) < 0.01;
+                form.TestAppearance("PC-E650");
+                await Task.Delay(1000);
+                if (!Fits(809))
+                    throw new Exception(
+                        $"Case-only window {form.ClientSize} not refitted to the E650 case at zoom {zoom}");
+                form.TestAppearance("PC-E500");
+                await Task.Delay(1000);
+                if (!Fits(775))
+                    throw new Exception(
+                        $"Case-only window {form.ClientSize} not refitted to the E500 case at zoom {zoom}");
+                lcd = Lcd();
+            }
+            form.TestDoubleClick();
+            await Task.Delay(1000);
+            if (form.TestView != WindowView.Screen
+                || !surface.ScreenOnly
+                || form.TransparencyLevelHint.Count != 0
+                || !Near(Lcd(), lcd)
+                || Math.Abs(form.ClientSize.Width - surface.LcdArea.Width) > 3)
+                throw new Exception(
+                    $"Screen-only window: {form.TestView} {form.ClientSize} LCD at {Lcd()} from {lcd}");
+            Shot(form, "window-screen.png");
+            // Sizing by an edge of the picture keeps the glass's proportions,
+            // and the side opposite the edge dragged.
+            // 絵の端で大きさを変えても、ガラスの縦横の比と、つかんだ端の反対側は変わらない。
+            // Windows only: elsewhere the window manager places the window in its own time,
+            // and may not move it at all (WSLg).
+            // Windows だけ：ほかでは窓の位置は窓の管理役が自分の都合で決め、動かさないこともある（WSLg）。
+            if (OperatingSystem.IsWindows()) {
+                var glass = surface.ShownSize;
+                double s = form.RenderScaling;
+                bool Fits() =>
+                    Math.Abs(form.ClientSize.Height - glass.Height * form.ClientSize.Width / glass.Width) <= 2;
+                int Right() => form.Position.X + (int)Math.Round(form.ClientSize.Width * s);
+                int Bottom() => form.Position.Y + (int)Math.Round(form.ClientSize.Height * s);
+                async Task Drag(Point from, int dx, int dy) {
+                    var start = surface.PointToScreen(from);
+                    form.TestPointerDown(from);
+                    form.TestPointerMove(new PixelPoint(start.X + dx, start.Y + dy));
+                    await Task.Delay(400);
+                    form.TestPointerUp(new PixelPoint(start.X + dx, start.Y + dy));
+                    await Task.Delay(100);
+                }
+                var bottomRight = new Point(surface.Bounds.Width - 2, surface.Bounds.Height - 2);
+                if (surface.EdgeAt(bottomRight) != WindowEdge.SouthEast
+                    || surface.EdgeAt(new Point(surface.Bounds.Width / 2, 2)) != WindowEdge.North)
+                    throw new Exception("Screen-only window sizing edges");
+                var b = (At: form.Position, Size: form.ClientSize);
+                await Drag(new Point(surface.Bounds.Width - 2, surface.Bounds.Height / 2), (int)(180 * s), 0);
+                if (!Fits()
+                    || form.Position.X != b.At.X
+                    || Math.Abs(form.ClientSize.Width - (b.Size.Width + 180)) > 2)
+                    throw new Exception(
+                        $"Screen-only sizing to the right: {form.Position} {form.ClientSize} from {b}");
+                b = (form.Position, form.ClientSize);
+                int bottom = Bottom();
+                await Drag(new Point(surface.Bounds.Width / 2, 2), 0, (int)(-48 * s));
+                if (!Fits() || Math.Abs(Bottom() - bottom) > 2 || form.ClientSize.Height < b.Size.Height + 40)
+                    throw new Exception($"Screen-only sizing upwards: {form.Position} {form.ClientSize} from {b}");
+                b = (form.Position, form.ClientSize);
+                int right = Right();
+                await Drag(new Point(2, surface.Bounds.Height / 2), (int)((b.Size.Width - 20) * s), 0);
+                if (!Fits() || Math.Abs(Right() - right) > 2 || form.ClientSize.Width < glass.Width * 0.75 - 1)
+                    throw new Exception(
+                        $"Screen-only sizing from the left: {form.Position} {form.ClientSize} from {b}");
+            }
+            // The real display leaves a gap between two lit dots; packed, there is none.
+            // Large, so that the gap is a whole pixel wide.
+            {
+                double wide = 1440;
+                if (form.Screens.ScreenFromWindow(form) is { } screen)
+                    wide = Math.Min(wide, Math.Floor(screen.WorkingArea.Width / screen.Scaling) - 40);
+                form.Width = wide;
+                form.Height = wide * 384 / 1440;
+                await Task.Delay(400);
+            }
+            core.Refresh();
+            // The first two lit dots side by side on the LCD (240x32 dots, row by row).
+            // LCD（240×32 ドット、行ごと）で、横に並んで点いている最初の 2 ドット。
+            int pair = Enumerable.Range(0, 240 * 32)
+                .First(i => i % 240 < 239 && core.Pixels[i] != 0 && core.Pixels[i + 1] != 0);
+            async Task<(int Center, int Gap)> Sample() {
+                await Task.Delay(50);
+                var light = Lights(form, surface);
+                var dots = surface.DotArea;
+                double w = dots.Width / 240, h = dots.Height / 32, y = dots.Y + (pair / 240 + 0.43) * h;
+                return (light(dots.X + (pair % 240 + 0.41) * w, y), light(dots.X + (pair % 240 + 0.91) * w, y));
+            }
+            var display = (DisplayWindow)form.TestWindow("display");
+            await Task.Delay(300);
+            display.TestSet(false, LcdGlass.DefaultContrast);
+            var packed = await Sample();
+            display.TestSet(true, LcdGlass.DefaultContrast);
+            var real = await Sample();
+            Shot(form, "lcd-real.png");
+            if (!surface.RealLcd || !form.TestSettings.LcdDotLines)
+                throw new Exception("Display window did not turn the real LCD on");
+            if (Math.Abs(packed.Gap - packed.Center) > 30 || real.Gap < real.Center + 100)
+                throw new Exception($"LCD gap: packed {packed}, real {real}");
+            // The legends that are off share the knob: faded out at the bottom, the
+            // usual shade at 50, and at 100 the glass is black, off dots and all.
+            static int Sum(System.Drawing.Color c) => c.R + c.G + c.B;
+            var normalOff = LcdGlass.Colors(surface.Contrast, surface.RealLcd).Off;
+            display.TestSet(false, 5);
+            var fadedOff = LcdGlass.Colors(surface.Contrast, surface.RealLcd).Off;
+            display.TestSet(false, 100);
+            var black = LcdGlass.Colors(surface.Contrast, surface.RealLcd);
+            if (surface.Contrast != 100
+                || Sum(fadedOff) < Sum(normalOff) + 80
+                || Sum(black.Lit) > 60
+                || black.Unlit.A != 255
+                || black.Off != black.Lit)
+                throw new Exception(
+                    $"Contrast for the legends: off {fadedOff} at 5, {normalOff} at 50; at 100 {black}");
+            {
+                int dark0 = Enumerable.Range(0, 240 * 32).First(i => core.Pixels[i] == 0);
+                await Task.Delay(50);
+                var dots = surface.DotArea;
+                double darkX = dots.X + (dark0 % 240 + 0.5) * dots.Width / 240;
+                double darkY = dots.Y + (dark0 / 240 + 0.5) * dots.Height / 32;
+                int c = Lights(form, surface)(darkX, darkY);
+                if (c > 80)
+                    throw new Exception($"A dot that is off is {c} bright at contrast 100, not black");
+            }
+            display.TestSet(true, 100);
+            var dark = await Sample();
+            display.TestSet(true, 0);
+            var faint = await Sample();
+            if (form.TestSettings.LcdContrast != 0
+                || !(dark.Center < real.Center - 20 && faint.Center > real.Center + 100))
+                throw new Exception($"LCD contrast: 0 {faint}, 50 {real}, 100 {dark}");
+            display.TestSet(false, LcdGlass.DefaultContrast);
+            if (surface.RealLcd || form.TestSettings.LcdContrast != LcdGlass.DefaultContrast)
+                throw new Exception("Display window did not go back to the default LCD");
+            display.TestView(WindowView.Normal);
+            await Task.Delay(500);
+            if (form.TestView != WindowView.Normal
+                || !At(normalAt)
+                || Math.Abs(form.ClientSize.Width - normalSize.Width) > 1
+                || Math.Abs(form.ClientSize.Height - normalSize.Height) > 1
+                || form.WindowDecorations != WindowDecorations.Full
+                || surface.ScreenOnly)
+                throw new Exception(
+                    $"Back to normal: {form.TestView} {form.Position} {form.ClientSize} "
+                        + $"from {normalAt} {normalSize}");
+            if (surface.Resizable || form.TestSettings.View != WindowView.Normal)
+                throw new Exception("Normal view still sized by the picture, or not kept in the settings");
+            display.Close();
+            // At start-up the saved view comes back at its zoom and place; a place
+            // off every screen is not used, the view and zoom still are.
+            var work = (form.Screens.Primary ?? form.Screens.All[0]).WorkingArea;
+            await form.TestRestoreView(form.TestSettings with {
+                View = WindowView.Screen,
+                ViewZoom = 2,
+                ViewLeft = work.X + 10,
+                ViewTop = work.Y + 10
+            });
+            await Task.Delay(100);
+            if (form.TestView != WindowView.Screen
+                || Math.Abs(surface.Zoom - 2) > 0.02
+                || !At(new PixelPoint(work.X + 10, work.Y + 10)))
+                throw new Exception(
+                    $"Saved view not restored: {form.TestView} zoom {surface.Zoom} at {form.Position}");
+            await form.TestRestoreView(form.TestSettings with {
+                View = WindowView.Screen,
+                ViewZoom = 1.5f,
+                ViewLeft = -100000,
+                ViewTop = -100000
+            });
+            await Task.Delay(100);
+            if ((OperatingSystem.IsWindows() && form.Position.X <= -100000 / 2)
+                || Math.Abs(surface.Zoom - 1.5) > 0.02)
+                throw new Exception($"Saved view restored off the screens: {form.Position} zoom {surface.Zoom}");
+            form.TestSetView(WindowView.Normal);
+            await Task.Delay(500);
+            if (!At(normalAt)
+                || Math.Abs(form.ClientSize.Width - normalSize.Width) > 1
+                || Math.Abs(form.ClientSize.Height - normalSize.Height) > 1)
+                throw new Exception("Normal window not back after a restored view");
+        }
+        /// <summary>データのフォルダ：zip 版はプログラムの横、インストール版は利用者ごと。</summary>
+        internal void DataFolders() {
+            // Outside the output folder, which a sync client may hold on to.
+            string scratch = Path.Combine(Path.GetTempPath(), "pce500-folders-" + Guid.NewGuid().ToString("N"));
+            string program = Path.Combine(scratch, "program"), local = Path.Combine(scratch, "local");
+            Directory.CreateDirectory(program);
+            if (AppFolders.IsInstalled(program) || AppFolders.Data(program, local) != program)
+                throw new Exception("A zip copy does not keep its data beside itself");
+            File.WriteAllText(Path.Combine(program, AppFolders.Marker), "");
+            string data = AppFolders.Data(program, local);
+            if (!AppFolders.IsInstalled(program) || data != Path.Combine(local, "PockeComE500"))
+                throw new Exception("An installed copy's data is not per user: " + data);
+            AppFolders.Prepare(data);
+            if (!AppFolders.Folders.All(f => Directory.Exists(Path.Combine(data, f))))
+                throw new Exception("The data folders were not made");
+            // This build itself: run from an installed copy, its data is per user.
+            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string dataRoot = AppFolders.Installed
+                ? Path.Combine(localData, "PockeComE500")
+                : AppFolders.Program();
+            if (form.TestRoot != Path.TrimEndingDirectorySeparator(dataRoot))
+                throw new Exception(
+                    $"Data in {form.TestRoot}, not {dataRoot} (installed: {AppFolders.Installed})");
+            try {
+                Directory.Delete(scratch, true);
+            } catch (IOException) { }
+        }
+        /// <summary>新しい版の確認：GitHub の答えの読み取り、知らせ、ダウンロードの確かめ方、更新のしかた、スキップ。</summary>
+        internal async Task NewVersions(List<string> menuTexts) {
+            string Answer(
+                string tag,
+                string url = "https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases/tag/TAG",
+                bool pre = false
+            ) =>
+                $$"""{"tag_name":"{{tag}}","name":"PC-E500 Emulator","html_url":"{{url.Replace("TAG", tag)}}","prerelease":{{(pre ? "true" : "false")}},"draft":false,"body":"## Changes\n- one"}""";
+            var newer = UpdateCheck.Parse(Answer("v99.1.2"));
+            // The notes come with Windows line breaks, for the text box.
+            if (newer is null
+                || newer.Version != new Version(99, 1, 2)
+                || !UpdateCheck.IsNewer(newer)
+                || !newer.Notes.Contains("## Changes\r\n- one", StringComparison.Ordinal)
+                || !newer.Url.EndsWith("/v99.1.2", StringComparison.Ordinal))
+                throw new Exception("A newer release was not read: " + newer);
+            var same = UpdateCheck.Parse(Answer("v" + UpdateCheck.Current));
+            if (same is null
+                || UpdateCheck.IsNewer(same)
+                || UpdateCheck.Parse(Answer("v99.0.0", pre: true)) is not null
+                || UpdateCheck.Parse(Answer("nightly")) is not null)
+                throw new Exception(
+                    "The running version, a prerelease or a tag that is no version was taken for an update");
+            if (UpdateCheck.Parse(Answer("v99.0.0", "https://example.com/TAG"))!.Url != UpdateCheck.Releases)
+                throw new Exception("A release page off this repository would be opened");
+            // Dot segments are no way out of the repository either.
+            string dotted = UpdateCheck.Releases + "/../../../other/repo/releases";
+            if (UpdateCheck.Parse(Answer("v99.0.0", dotted))!.Url != UpdateCheck.Releases)
+                throw new Exception("A page of another repository, reached through ../, would be opened");
+            if (form.TestUpdateNotice.Visible)
+                throw new Exception("An update is announced before any check");
+            form.TestShowUpdate(newer);
+            await Task.Delay(50);
+            var notice = form.TestUpdateNotice;
+            if (!notice.Visible || !notice.InMenu || !notice.Text.Contains("v99.1.2", StringComparison.Ordinal))
+                throw new Exception($"Update not announced: {notice}");
+            {
+                var installed = new UpdateWindow(newer, UpdateWay.Installer);
+                installed.Show(form);
+                await Task.Delay(300);
+                try {
+                    if (OperatingSystem.IsWindows()
+                        && !Texts(installed).Any(t => t.Contains("setup.exe", StringComparison.Ordinal)))
+                        throw new Exception("The installed copy is told to unpack the zip");
+                    if (!Buttons(installed).Contains(L.T("インストール", "Install")))
+                        throw new Exception("The installed copy has no Install button");
+                    Shot(installed, "update-install.png");
+                } finally { installed.Close(); }
+            }
+            {
+                var zip = new UpdateWindow(newer);
+                zip.Show(form);
+                await Task.Delay(300);
+                try {
+                    if (Buttons(zip).Contains(L.T("インストール", "Install")))
+                        throw new Exception("The zip copy offers to install");
+                    Shot(zip, "update.png");
+                } finally { zip.Close(); }
+            }
+            // Release files: only this repository's downloads, with GitHub's SHA-256.
+            {
+                string hash = new('a', 64);
+                string Asset(string name, string url, string digest) =>
+                    $$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":5,"digest":"{{digest}}"}""";
+                string download = UpdateCheck.Releases + "/download/";
+                string withFiles = Answer("v99.1.2").TrimEnd('}') + ",\"assets\":[" + string.Join(",",
+                    Asset(
+                        "PC-E500-Emulator-99.1.2-win-x64-setup.exe",
+                        download + "v99.1.2/PC-E500-Emulator-99.1.2-win-x64-setup.exe",
+                        "sha256:" + hash.ToUpperInvariant()),
+                    Asset(
+                        "PC-E500-Emulator-99.1.2-linux-x64.tar.gz",
+                        download + "v99.1.2/PC-E500-Emulator-99.1.2-linux-x64.tar.gz",
+                        ""),
+                    Asset(
+                        "evil-win-x64-setup.exe",
+                        "https://example.com/evil-win-x64-setup.exe",
+                        "sha256:" + hash),
+                    Asset(
+                        "dots-win-x64-setup.exe",
+                        download + "../../../../other/repo/releases/download/x/dots-win-x64-setup.exe",
+                        "sha256:" + hash)) + "]}";
+                var r = UpdateCheck.Parse(withFiles)!;
+                if (r.Files is not { Count: 2 }
+                    || r.File(UpdateCheck.WindowsSetup) is not { Sha256: var setupSha, Size: 5 }
+                    || setupSha != hash
+                    || r.File(UpdateCheck.LinuxArchive)?.Sha256 is not null)
+                    throw new Exception(
+                        "Release files were not read, or a file off this repository was kept: "
+                            + string.Join(", ", r.Files?.Select(f => f.Url) ?? []));
+                // A tag that is not a plain version is not taken: it also names the install.sh fetched.
+                if (UpdateCheck.Parse(Answer("v1.2.3/../../main")) is not null)
+                    throw new Exception("A tag with a path in it was taken");
+                string sums = $"{hash} *PC-E500-Emulator-99.1.2-win-x64.zip\n"
+                    + $"{new string('b', 64)} *PC-E500-Emulator-99.1.2-linux-x64.tar.gz\n";
+                if (UpdateCheck.HashIn("PC-E500-Emulator-99.1.2-linux-x64.tar.gz", sums) != new string('b', 64)
+                    || UpdateCheck.HashIn("other.zip", sums) is not null)
+                    throw new Exception("The SHA-256 list was not read");
+                // A download is kept only when its size and SHA-256 match.
+                string folder = Path.Combine(Path.GetTempPath(), $"pce500-update-test-{Environment.ProcessId}");
+                Directory.CreateDirectory(folder);
+                try {
+                    byte[] content = "hello"u8.ToArray();
+                    byte[] contentSha = System.Security.Cryptography.SHA256.HashData(content);
+                    string good = Convert.ToHexString(contentSha).ToLowerInvariant();
+                    string target = Path.Combine(folder, "x.bin");
+                    await UpdateCheck.SaveVerified(
+                        new MemoryStream(content), content.Length, good, target, null, CancellationToken.None);
+                    if (!File.Exists(target) || !File.ReadAllBytes(target).SequenceEqual(content))
+                        throw new Exception("A matching download was not kept");
+                    foreach (var (size, sha) in new[] { (5L, new string('0', 64)), (6L, good) }) {
+                        string bad = Path.Combine(folder, "bad.bin");
+                        try {
+                            await UpdateCheck.SaveVerified(
+                                new MemoryStream(content), size, sha, bad, null, CancellationToken.None);
+                            throw new Exception("A download that does not match was kept");
+                        } catch (InvalidDataException) { }
+                        if (File.Exists(bad) || File.Exists(bad + ".part"))
+                            throw new Exception("A download that does not match was left on disk");
+                    }
+                    // Installer only for the installed copy that is this program;
+                    // a source build never updates itself.
+                    string program = Path.Combine(folder, "program");
+                    Directory.CreateDirectory(program);
+                    if (UpdateCheck.Way(r, program, program) != UpdateWay.Page)
+                        throw new Exception("The zip copy would be updated in place");
+                    File.WriteAllText(Path.Combine(program, AppFolders.Marker), "");
+                    if (OperatingSystem.IsWindows()
+                        && (UpdateCheck.Way(r, program, program) != UpdateWay.Installer
+                            || UpdateCheck.Way(r, program, folder) != UpdateWay.Page
+                            || UpdateCheck.Way(newer, program, program) != UpdateWay.Page))
+                        throw new Exception("The way to update is wrong");
+                } finally { try { Directory.Delete(folder, true); } catch (IOException) { } }
+            }
+            // Skipped, it stays quiet on the next automatic check.
+            form.TestSkipUpdate();
+            if (form.TestUpdateNotice.Visible
+                || form.TestUpdateNotice.InMenu
+                || form.TestSettings.SkippedUpdate != "v99.1.2")
+                throw new Exception("Skipped update still announced");
+            form.TestShowUpdate(newer);
+            if (form.TestUpdateNotice.Visible)
+                throw new Exception("A skipped version was announced again");
+            if (!menuTexts.Contains(L.T("新しいバージョンを確認...", "Check for a new version...")))
+                throw new Exception("No way to check for a new version from the menu");
+        }
+        /// <summary>「プログラムを読み込む」：CE-140F を通した BASIC のテキスト、直接 RAM、BIN。</summary>
+        internal async Task LoadPrograms() {
+            var driveNames = new[] {
+                ("my prog.bas", "MYPROG.BAS"),
+                ("長い名前.txt", "LOAD.TXT"),
+                ("con.bas", "_CON.BAS"),
+                ("abcdefghijk.basic", "ABCDEFGH.BAS"),
+                ("game", "GAME.BAS"),
+            };
+            foreach (var (pc, drive) in driveNames)
+                if (ProgramLoader.DriveName(pc) != drive)
+                    throw new Exception($"{pc} became {ProgramLoader.DriveName(pc)} on the CE-140F, not {drive}");
+            string drivePath = Path.Combine(output, "load-drive");
+            // Emptied, not removed: OneDrive can hold the folder itself for a while.
+            Directory.CreateDirectory(drivePath);
+            foreach (var file in Directory.GetFiles(drivePath))
+                File.Delete(file);
+            form.TestApplyHardware(form.TestSettings with {
+                DiskEnabled = true,
+                DiskReadOnly = false,
+                DiskFolder = drivePath
+            });
+            string source = Path.Combine(output, "my prog.bas");
+            File.WriteAllText(source, "10 PRINT 4321*2\r\n");
+            Key("ON/BRK");
+            core.Run(1024000);
+            Type2("JUNK");
+            string said = await form.TestLoadFile(source);
+            core.Run(768000 * 3);
+            if (!File.Exists(Path.Combine(drivePath, "MYPROG.BAS")))
+                throw new Exception("The BAS file was not put in the CE-140F folder: " + said);
+            Type("RUN");
+            core.Run(768000);
+            if (!core.ScreenText().Contains("8642", StringComparison.Ordinal))
+                throw new Exception(
+                    "The loaded BASIC program did not run: "
+                        + said
+                        + " / "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            // The file window's check box: Windows' dialog takes it and gives it back as set.
+            if (OperatingSystem.IsWindows()
+                && (!FileDialogs.TestPrepare(drivePath, true) || FileDialogs.TestPrepare(drivePath, false)))
+                throw new Exception("The file window's check box did not read back as it was set");
+            // "Run after loading" types LOAD ...,R: the program runs with no RUN typed.
+            string runSource = Path.Combine(output, "run me.bas");
+            File.WriteAllText(runSource, "10 PRINT 1357*3\r\n");
+            said = await form.TestLoadFile(runSource, true);
+            core.Run(768000 * 4);
+            if (!said.Contains(",R", StringComparison.Ordinal)
+                || !core.ScreenText().Contains("4071", StringComparison.Ordinal))
+                throw new Exception(
+                    "Load and run did not run the program: "
+                        + said
+                        + " / "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            // The 15-pin serial port (COM:): what PRINT #1 sends reaches the PC with the end of line and
+            // the end-of-file code, the window shows it, and a program sent from the PC goes in with LOAD "COM:".
+            // 15 ピンのシリアル：PRINT #1 が行末と EOF 付きで PC に届き、窓に出る。PC から送ったプログラムを LOAD "COM:" で読める。
+            await SerialPort(runSource);
+            // A program the machine saved goes straight into RAM: with the CE-140F
+            // taken away and the machine at its menu, nothing typed, it is the
+            // program RUN finds. The one in memory before (8642) is replaced.
+            Type("SAVE \"X:SAVED.BAS\"");
+            core.Run(768000 * 4);
+            string saved = Path.Combine(drivePath, "SAVED.BAS");
+            if (!File.Exists(saved) || !BasicImage.IsSaved(File.ReadAllBytes(saved)))
+                throw new Exception("SAVE did not give a file in the machine's own form");
+            await form.TestLoadFile(source);
+            core.Run(768000 * 3);
+            // Byte for byte what LOAD typed at the prompt gives: the blocks and the pointer in internal RAM.
+            DirectLoadMatchesRom(saved);
+            form.TestApplyHardware(form.TestSettings with {
+                DiskEnabled = false
+            });
+            Key("MENU");
+            core.Run(1024000);
+            said = await form.TestLoadFile(saved);
+            if (!said.Contains(L.T("直接", "straight"), StringComparison.Ordinal))
+                throw new Exception("A saved program did not go straight into RAM: " + said);
+            Key("BASIC");
+            core.Run(1024000);
+            Type("RUN");
+            core.Run(768000);
+            if (!core.ScreenText().Contains("4071", StringComparison.Ordinal))
+                throw new Exception(
+                    "The program put straight into RAM did not run: "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            // Run after loading types RUN itself; a text file without the CE-140F is refused as before.
+            Type("CLS");
+            said = await form.TestLoadFile(saved, true);
+            core.Run(768000 * 2);
+            if (!core.ScreenText().Contains("4071", StringComparison.Ordinal))
+                throw new Exception(
+                    "Loading straight into RAM with run did not run it: "
+                        + said
+                        + " / "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            try {
+                await form.TestLoadFile(source);
+                throw new Exception("A text BAS loaded with no CE-140F");
+            } catch (InvalidOperationException) { }
+            form.TestApplyHardware(form.TestSettings with {
+                DiskEnabled = true
+            });
+            int ramTop = 0xc0000 - core.InternalKB * 1024;
+            string bin = Path.Combine(output, "poke.bin");
+            // A BIN with the SAVE M header: four bytes DE AD BE EF to address to, with no run address.
+            // SAVE M のヘッダー付きの BIN：アドレス to に DE AD BE EF の 4 バイト、実行アドレスなし。
+            void Bin(int to) => File.WriteAllBytes(bin, [
+                0xff, 0x00, 0x06, 0x01, 0x10, 4, 0, 0, (byte)to, (byte)(to >> 8), (byte)(to >> 16),
+                0xff, 0xff, 0xff, 0x00, 0x0f, 0xde, 0xad, 0xbe, 0xef
+            ]);
+            // Over the slot header and the variables (in use): refused, nothing written.
+            int used = ramTop + 0x80;
+            byte[] untouched = core.Dump(used, 4);
+            Bin(used);
+            try {
+                await form.TestLoadFile(bin);
+                throw new Exception("A BIN over the BASIC blocks in use was written");
+            } catch (InvalidDataException) { }
+            if (!core.Dump(used, 4).AsSpan().SequenceEqual(untouched))
+                throw new Exception("A refused BIN changed the RAM");
+            // Below the RAM there is (a mirror of it): refused.
+            if (core.InternalKB < 256) {
+                Bin(ramTop - 0x100);
+                try {
+                    await form.TestLoadFile(bin);
+                    throw new Exception("A BIN below the RAM was written onto its mirror");
+                } catch (InvalidDataException) { }
+            }
+            // Into the free space: written (the question answered "load as it is").
+            var gap = RamLayout.Internal(core).First(r => r.Kind == RegionKind.Free && r.Size >= 0x100);
+            int at = gap.Start + 0x40;
+            byte[] keep = core.Dump(at, 4);
+            Bin(at);
+            said = await form.TestLoadFile(bin);
+            if (core.Dump(at, 4) is not [0xde, 0xad, 0xbe, 0xef])
+                throw new Exception("A BIN with the SAVE M header was not written to its address: " + said);
+            core.Write(at, keep);
+            // Where to CALL a BIN. The code: a data byte, then MV A,5Ah / MV [data],A /
+            // RC / RETF, entered one byte in. With "run after loading", the run address
+            // in the header is CALLed at once; with none, a guess from the bytes is asked
+            // about first (Yes in a test) and CALLed; without it, only said. The one
+            // CALL &H... into it in the BASIC program is taken as sure.
+            await CallAddress(at, bin);
+            File.WriteAllBytes(bin, [1, 2, 3, 4]);
+            try {
+                await form.TestLoadFile(bin);
+                throw new Exception("A BIN without a header was written somewhere");
+            } catch (InvalidDataException) { }
+            Key("ON/BRK");
+            core.Run(1024000);
+        }
+        /// <summary>15 ピンのシリアル（COM:）：PC への送信、窓の表示、PC からの LOAD "COM:"。</summary>
+        internal async Task SerialPort(string runSource) {
+            form.TestSio(true);
+            if (!core.SioConnected)
+                throw new Exception("Serial: the PC did not plug in");
+            Type("OPEN \"COM:\":PRINT #1,\"HELLO SERIAL\";CHR$(182);CHR$(92):CLOSE");
+            form.TestRunCycles(768000);
+            string sent = System.Text.Encoding.Latin1.GetString(form.TestSioReceived.ToArray());
+            if (!sent.Contains("HELLO SERIAL\xb6\x5c\r\x1a", StringComparison.Ordinal))
+                throw new Exception("Serial: PRINT #1 did not reach the PC: " + sent.Replace("\r", "\\r"));
+            var sio = (SioWindow)form.TestWindow("sio");
+            await Task.Delay(300);
+            try {
+                sio.TestRefresh();
+                if (!sio.TestReceived.Contains("HELLO SERIALｶ¥", StringComparison.Ordinal))
+                    throw new Exception("Serial: the window does not show what came: " + sio.TestReceived);
+            } finally { sio.Close(); }
+            if (core.SioSend(SioText.ForMachine(core, "10 PRINT 2468*2\n20 END\n")) == 0)
+                throw new Exception("Serial: nothing queued for the machine");
+            Type("LOAD \"COM:\"");
+            form.TestRunCycles(768000 * 2);
+            if (core.SioPending != 0)
+                throw new Exception($"Serial: LOAD \"COM:\" left {core.SioPending} bytes untaken");
+            Type("RUN");
+            core.Run(768000);
+            if (!core.ScreenText().Contains("4936", StringComparison.Ordinal))
+                throw new Exception(
+                    "Serial: the program sent with LOAD \"COM:\" did not run: "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            string serialItem = L.T("15ピン通信（シリアル）...", "15-pin serial...");
+            if (form.TestMenu().Items.OfType<MenuItem>().All(i => i.Header as string != serialItem))
+                throw new Exception("Serial: the menu lacks the 15-pin serial window");
+            form.TestSio(false);
+            form.TestSioReceived.Clear();
+            if (core.SioConnected)
+                throw new Exception("Serial: the PC did not unplug");
+            // Back to the program the steps below expect (4071).
+            // 下のテストが前提にするプログラム（4071）に戻す。
+            await form.TestLoadFile(runSource, true);
+            core.Run(768000 * 4);
+        }
+        /// <summary>直接 RAM に入れたプログラムが、ROM の LOAD と同じになるか確かめる。</summary>
+        internal void DirectLoadMatchesRom(string saved) {
+            string pre = Path.Combine(output, "before-direct.e500state");
+            core.Save(pre);
+            Type("LOAD \"X:SAVED.BAS\"");
+            core.Run(768000 * 4);
+            byte[] viaRom = BasicImage.TestImage(core);
+            core.Load(pre);
+            if (!BasicImage.Load(core, File.ReadAllBytes(saved)))
+                throw new Exception("The saved program was not put straight into RAM");
+            if (!BasicImage.TestImage(core).AsSpan().SequenceEqual(viaRom))
+                throw new Exception("Straight into RAM differs from LOAD in the blocks or the program pointer");
+            core.Load(pre);
+        }
+        /// <summary>BIN の CALL する番地：ヘッダーの実行アドレス、推定、BASIC のプログラムの CALL。</summary>
+        internal async Task CallAddress(int at, string bin) {
+            string said;
+            int code = at, entry = code + 1;
+            byte[] keepCode = core.Dump(code, 9);
+            byte[] body = [
+                0x00, 0x08, 0x5a, 0xa8, (byte)code, (byte)(code >> 8), (byte)(code >> 16), 0x9f, 0x07
+            ];
+            // The code as a BIN with the SAVE M header and the run address exec.
+            // コードを、SAVE M のヘッダーと実行アドレス exec を付けた BIN にする。
+            void Ml(int exec) => File.WriteAllBytes(bin, [
+                0xff, 0x00, 0x06, 0x01, 0x10, (byte)body.Length, 0, 0,
+                (byte)code, (byte)(code >> 8), (byte)(code >> 16),
+                    (byte)exec, (byte)(exec >> 8), (byte)(exec >> 16), 0x00, 0x0f, .. body
+                ]);
+            string call = $"CALL &H{entry:X5}";
+            Ml(entry);
+            Type("CLS");
+            said = await form.TestLoadFile(bin, true);
+            core.Run(768000 * 2);
+            if (core.Dump(code, 1)[0] != 0x5a || !said.Contains(call, StringComparison.Ordinal))
+                throw new Exception(
+                    "The run address in the header was not CALLed: "
+                        + said
+                        + " / "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            Ml(0xffffff);
+            said = await form.TestLoadFile(bin);
+            core.Run(768000);
+            if (core.Dump(code, 1)[0] != 0 || !said.Contains($"{entry:X5}h", StringComparison.Ordinal))
+                throw new Exception(
+                    "Without run after loading, a BIN was run, or where to CALL it was not said: " + said);
+            said = await form.TestLoadFile(bin, true);
+            core.Run(768000 * 2);
+            if (core.Dump(code, 1)[0] != 0x5a || !said.Contains(call, StringComparison.Ordinal))
+                throw new Exception("The guessed entry was not CALLed: " + said);
+            string caller = Path.Combine(output, "caller.bas");
+            File.WriteAllText(caller, $"10 POKE &HBFE03,0:{call}\r\n");
+            await form.TestLoadFile(caller);
+            core.Run(768000 * 3);
+            if (!BasicImage.CallAddresses(core).Contains(entry))
+                throw new Exception("CALL &H... was not found in the BASIC program");
+            said = await form.TestLoadFile(bin);
+            string fromProgram = L.T("（BASIC のプログラムの CALL）", " (the CALL in the BASIC program)");
+            if (!said.Contains(call + fromProgram, StringComparison.Ordinal))
+                throw new Exception("The CALL in the BASIC program was not taken: " + said);
+            core.Write(code, keepCode);
+        }
+        /// <summary>オートパワーオフ：止めていれば切れず、有効なら自分で切れる。</summary>
+        internal void AutoPowerOff() {
+            bool Off() => (Native.e500_status(core.Handle) & 1) != 0;
+            int SecondsToOff(int limit) {
+                for (int s = 1; s <= limit; s++) {
+                    form.TestRunCycles(768000);
+                    form.TestKeepPowerOn();
+                    if (Off())
+                        return s;
+                }
+                return -1;
+            }
+            form.TestApplyHardware(form.TestSettings with {
+                AutoPowerOff = false
+            });
+            Key("ON/BRK");
+            core.Run(1024000);
+            if (SecondsToOff(700) is int held and >= 0)
+                throw new Exception($"The machine switched off after {held} s with the auto power off held off");
+            form.TestApplyHardware(form.TestSettings with {
+                AutoPowerOff = true
+            });
+            if (SecondsToOff(700) is int gone and < 0)
+                throw new Exception("The machine never switched itself off with the auto power off on");
+            Key("ON/BRK");
+            core.Run(1024000);
+            if (Off())
+                throw new Exception("ON did not wake the machine after its auto power off");
+            Key("ON/BRK");
+            core.Run(1024000);
+        }
+        /// <summary>ステータスバー：状態、各部の欄、速度、常に手前、表示の切り替え。</summary>
+        internal async Task StatusBar() {
+            var bar = form.TestStatusBar;
+            form.TestRefresh();
+            var fields = bar.TestParts.ToList();
+            string[] wanted = [L.T("実行中", "Running"), "ROM Ver.", "CE-140F", "CE-126P"];
+            foreach (var w in wanted)
+                if (!fields.Any(f => f.Text.Contains(w, StringComparison.Ordinal)))
+                    throw new Exception($"The status bar has no field with {w}: " + bar.Text);
+            if (fields.First(f => f.Text.Contains("CE-140F", StringComparison.Ordinal)).Click is null)
+                throw new Exception("The CE-140F field does nothing when clicked");
+            bar.TestClick(L.T("実行中", "Running"));
+            form.TestRefresh();
+            if (!form.TestPaused || !bar.Text.Contains(L.T("一時停止", "Paused"), StringComparison.Ordinal))
+                throw new Exception("Clicking the state did not pause: " + bar.Text);
+            bar.TestClick(L.T("一時停止", "Paused"));
+            form.TestRefresh();
+            if (form.TestPaused)
+                throw new Exception("Clicking the paused state did not resume");
+            foreach (var (field, key) in new[] { ("CE-140F", "disk"), ("CE-126P", "printer") }) {
+                bar.TestClick(field);
+                if (!form.TestHasWindow(key))
+                    throw new Exception($"Clicking {field} in the status bar did not open its window");
+                await Task.Delay(200);
+                form.TestWindow(key).Close();
+            }
+            // The speed lives in the status bar now: clicked, it goes round 0.5x, 1x, 2x, 4x.
+            string Speed() {
+                form.TestRefresh();
+                return bar.TestParts.Select(f => f.Text)
+                    .FirstOrDefault(t => t.StartsWith(L.T("速度", "Speed"), StringComparison.Ordinal)) ?? "";
+            }
+            if (Speed() != L.T("速度 1x", "Speed 1x"))
+                throw new Exception("The status bar does not show the speed: " + bar.Text);
+            if (form.TestToolbar.Any(t => t.StartsWith(L.T("速度", "Speed"), StringComparison.Ordinal)))
+                throw new Exception("The speed is still on the toolbar");
+            bar.TestClick(L.T("速度", "Speed"));
+            if (Speed() != L.T("速度 2x", "Speed 2x"))
+                throw new Exception("Clicking the speed did not go to 2x: " + Speed());
+            bar.TestClick(L.T("速度", "Speed"));
+            Speed();
+            bar.TestClick(L.T("速度", "Speed"));
+            Speed();
+            bar.TestClick(L.T("速度", "Speed"));
+            if (Speed() != L.T("速度 1x", "Speed 1x"))
+                throw new Exception("Four clicks did not bring the speed back to 1x: " + Speed());
+            // Always on top follows the setting at once.
+            form.TestApplyHardware(form.TestSettings with {
+                TopMost = true
+            });
+            if (!form.Topmost)
+                throw new Exception("Always on top was not applied");
+            form.TestApplyHardware(form.TestSettings with {
+                TopMost = false
+            });
+            if (form.Topmost)
+                throw new Exception("Always on top stayed after it was cleared");
+            form.TestSetView(WindowView.Screen);
+            if (bar.IsVisible)
+                throw new Exception("The status bar stayed in the screen-only view");
+            await Task.Delay(800);
+            form.TestSetView(WindowView.Normal);
+            if (!bar.IsVisible)
+                throw new Exception("The status bar did not come back with the normal view");
+            await Task.Delay(500);
+        }
+        /// <summary>機械語の領域：確保、表示、解放、BIN を読むときの問い合わせ。</summary>
+        internal async Task ReserveMachineCode() {
+            Key("ON/BRK");
+            core.Run(1024000);
+            if ((Native.e500_symbols(core.Handle, 0) & 6) == 0) {
+                Key("BASIC");
+                core.Run(1024000);
+            }
+            if (MachineCodeArea.Read(core) is not { Size: 0 })
+                throw new Exception("A machine-code area was reserved before the test");
+            // Its window shows the map and closes with its Close button (it once stayed open).
+            {
+                var mlWindow = new MachineCodeWindow(RamLayout.Internal(core), 0, 0x1000);
+                mlWindow.Show(form);
+                await Task.Delay(200);
+                var closeButton = mlWindow.GetLogicalDescendants()
+                        .OfType<Button>()
+                        .FirstOrDefault(b => b.Content as string == L.T("閉じる", "Close"))
+                    ?? throw new Exception("The machine-code area window has no Close button");
+                closeButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(100);
+                if (mlWindow.IsVisible)
+                    throw new Exception("The machine-code area window did not close with its Close button");
+            }
+            string said = form.TestReserveMachineCode(0x1000);
+            if (MachineCodeArea.Read(core) is not { Start: 0xbec00, Size: 0x1000 })
+                throw new Exception(
+                    "The machine-code area did not become 1000h bytes: "
+                        + said
+                        + " / "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            if ((Native.e500_symbols(core.Handle, 0) & 6) == 0)
+                throw new Exception(
+                    "Not back at BASIC after reserving the machine-code area: "
+                        + core.ScreenText().Replace(Environment.NewLine, " / "));
+            form.TestRefresh();
+            if (!form.TestStatus.Contains(L.T("機械語 4KB", "ML 4KB"), StringComparison.Ordinal))
+                throw new Exception("The status bar does not show the machine-code area: " + form.TestStatus);
+            Type("1+2");
+            ExpectThree();
+            form.TestReserveMachineCode(0);
+            if (MachineCodeArea.Read(core) is not { Size: 0 })
+                throw new Exception("Size 0 did not give the machine-code area back");
+            try {
+                form.TestReserveMachineCode(0x7ffff);
+                throw new Exception("A machine-code area larger than the RAM was accepted");
+            } catch (InvalidOperationException) { }
+            // A machine-code BIN outside the area: asked; Yes reserves from its start
+            // up and writes it once that is done, No writes it as it is, Cancel writes
+            // nothing; inside the area, nothing is asked.
+            {
+                const int at = 0xbec00;
+                byte[] payload = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+                string mlBin = Path.Combine(output, "ml-offer.bin");
+                File.WriteAllBytes(mlBin, [
+                    0xff, 0x00, 0x06, 0x01, 0x10, 8, 0, 0, at & 0xff, (at >> 8) & 0xff, at >> 16,
+                    0xff, 0xff, 0xff, 0x00, 0x0f, .. payload
+                ]);
+                string? asked = null;
+                var answer = ProgramLoader.Answer.Cancel;
+                form.AskMachineCode = q => { asked = q; return answer; };
+                core.Write(at, new byte[8]);
+                try {
+                    await form.TestLoadFile(mlBin);
+                    throw new Exception("Cancel still loaded the BIN");
+                } catch (OperationCanceledException) { }
+                if (asked is null || core.Dump(at, 8).Any(v => v != 0))
+                    throw new Exception(
+                        "A BIN outside the machine-code area was written without asking, or after Cancel");
+                asked = null;
+                answer = ProgramLoader.Answer.Yes;
+                string said2 = await form.TestLoadFile(mlBin);
+                if (asked is null
+                    || MachineCodeArea.Read(core) is not { Start: at, Size: 0x1000 }
+                    || !core.Dump(at, 8).SequenceEqual(payload))
+                    throw new Exception(
+                        "Yes did not reserve the area and then load the BIN: " + said2 + " / " + form.TestStatus);
+                if ((Native.e500_symbols(core.Handle, 0) & 6) == 0)
+                    throw new Exception("Not back at BASIC after reserving for a BIN");
+                asked = null;
+                core.Write(at, new byte[8]);
+                await form.TestLoadFile(mlBin);
+                if (asked is not null || !core.Dump(at, 8).SequenceEqual(payload))
+                    throw new Exception("A BIN inside the machine-code area asked, or was not written");
+                form.TestReserveMachineCode(0);
+                asked = null;
+                answer = ProgramLoader.Answer.No;
+                core.Write(at, new byte[8]);
+                await form.TestLoadFile(mlBin);
+                if (asked is null
+                    || MachineCodeArea.Read(core) is not { Size: 0 }
+                    || !core.Dump(at, 8).SequenceEqual(payload))
+                    throw new Exception("No did not load the BIN as it is");
+                core.Write(at, new byte[8]);
+                form.AskMachineCode = null;
+            }
+            Key("ON/BRK");
+            core.Run(1024000);
+        }
+        /// <summary>残像：消えたドットが薄れていくこと、ドットの動き、実機に近い残像。</summary>
+        internal void Afterimage() {
+            var lcd = form.TestSurface;
+            string blankState = Path.Combine(output, "afterimage.e500state");
+            Key("ON/BRK");
+            core.Run(1024000);
+            core.Save(blankState);
+            Type2("8888");
+            core.Refresh();
+            lcd.SetAfterimage(true);
+            lcd.UpdateLcd(1000);
+            core.Load(blankState);
+            core.Refresh();
+            lcd.UpdateLcd(1000.016);
+            int fading = -1;
+            for (int i = 0; i < 240 * 32; i++)
+                if (core.Pixels[i] == 0 && lcd.TestShade(i) is > 0 and < 255) {
+                    fading = i;
+                    break;
+                }
+            if (fading < 0)
+                throw new Exception("No dot was on its way off one frame after it went off");
+            lcd.UpdateLcd(1001);
+            for (int i = 0; i < 240 * 32; i++)
+                if (lcd.TestShade(i) != (core.Pixels[i] != 0 ? 255 : 0))
+                    throw new Exception($"Dot {i} still between on and off a second later");
+            // Motion: a dot stepping left beside letters that stay put, and a band
+            // of every other dot stepping a dot, slide over as long as the last step took.
+            // (The surface draws the share of time each dot was on, Core.Duty.)
+            var dots = core.Duty;
+            void Picture(int star, int band) {
+                Array.Clear(dots);
+                for (int y = 8; y < 16; y++)
+                    dots[y * 240 + 96] = 255;
+                dots[12 * 240 + star] = 255;
+                for (int x = 0; x < 160; x++)
+                    if ((x + band) % 2 == 0)
+                        dots[28 * 240 + x] = 255;
+            }
+            Picture(100, 0);
+            lcd.UpdateLcd(2000);
+            lcd.UpdateLcd(2001);
+            Picture(99, 1);
+            lcd.UpdateLcd(2001.2);
+            if (lcd.TestSliding != 0)
+                throw new Exception($"{lcd.TestSliding} dots slid on the first step after a still");
+            Picture(98, 0);
+            if (!lcd.UpdateLcd(2001.4))
+                throw new Exception("Nothing on its way after a step");
+            int sliding = lcd.TestSliding;
+            if (sliding < 80)
+                throw new Exception($"Only {sliding} dots slid on the second step (star and band of 80)");
+            lcd.UpdateLcd(2001.5);
+            if (lcd.TestSliding != sliding)
+                throw new Exception("Dots stopped sliding half way through the step");
+            lcd.UpdateLcd(2001.61);
+            if (lcd.TestSliding != 0)
+                throw new Exception($"{lcd.TestSliding} dots still sliding after the step's time");
+            // A whole line of text at once is not a move.
+            Array.Clear(dots);
+            for (int x = 0; x < 60; x++)
+                dots[2 * 240 + x] = 255;
+            lcd.UpdateLcd(2001.7);
+            if (lcd.TestSliding != 0)
+                throw new Exception("Text slid");
+            core.Refresh();
+            lcd.UpdateLcd(2002);
+            // The real-like afterimage: the dots the LCD's scan took on fade out as
+            // the filmed glass does, still part way a frame after, gone a second after.
+            // 実機に近い残像：走査が点けたドットは、1 フレーム後はまだ途中、1 秒後には消えている。
+            lcd.SetAfterimage(true, true);
+            core.Load(blankState);
+            Type2("8888");
+            core.Refresh();
+            core.Run(100000);
+            core.Refresh();
+            lcd.UpdateLcd(3000);
+            var lit = Enumerable.Range(0, 240 * 32).Where(i => core.Scan[i] == 255).ToArray();
+            if (lit.Length == 0 || lit.Any(i => lcd.TestShade(i) != 255))
+                throw new Exception("The real-like afterimage did not start from the dots on");
+            core.Load(blankState);
+            core.Refresh();
+            lcd.UpdateLcd(3000.016);
+            var gone = lit.Where(i => core.Pixels[i] == 0).ToArray();
+            if (!gone.Any(i => lcd.TestShade(i) is > 0 and < 255))
+                throw new Exception("No dot was on its way off one frame after it went off (real-like)");
+            core.Refresh();
+            lcd.UpdateLcd(3001);
+            core.Refresh();
+            lcd.UpdateLcd(3002);
+            var settled = Enumerable.Range(0, 240 * 32).Select(i => lcd.TestShade(i)).ToArray();
+            lcd.SetAfterimage(false);
+            lcd.SetAfterimage(true, true);
+            core.Refresh();
+            lcd.UpdateLcd(3003);
+            for (int i = 0; i < 240 * 32; i++)
+                if (settled[i] != lcd.TestShade(i))
+                    throw new Exception($"Dot {i} still fading two seconds later (real-like)");
+            lcd.SetAfterimage(false);
+            form.TestRefresh();
+        }
+        /// <summary>コントローラーの組み込みのプリセットの名前が、表示の言語に従うこと。</summary>
+        internal void PresetNames() {
+            var names = PadConfig.BuiltinNames;
+            try {
+                L.Set("en");
+                var english = PadConfig.Defaults();
+                L.Set("ja");
+                english.NameBuiltins();
+                if (english.Presets[0].Name != names[0].Ja
+                    || english.Presets[1].Name != names[1].Ja
+                    || english.Active != names[0].Ja)
+                    throw new Exception(
+                        "English preset names not shown in Japanese: "
+                            + $"{string.Join(", ", english.Presets.Select(p => p.Name))}, active {english.Active}");
+                var mine = PadConfig.Defaults();
+                mine.Presets.Add(new() {
+                    Name = names[1].En, Map = new() {
+                        ["A"] = "SPACE"
+                    }
+                });
+                L.Set("en");
+                mine.NameBuiltins();
+                if (mine.Presets[0].Name != names[0].En
+                    || mine.Active != names[0].En
+                    || mine.Presets[1].Name != names[1].Ja
+                    || mine.Presets[2].Map.Count != 1)
+                    throw new Exception(
+                        "Japanese preset names not shown in English: "
+                            + $"{string.Join(", ", mine.Presets.Select(p => p.Name))}, active {mine.Active}");
+            } finally { L.Set("ja"); }
+        }
+        /// <summary>設定の窓：見せない設定の通り抜け、開けないフォルダの拒否、LCD の見た目。</summary>
+        internal async Task SettingsDialog(HardwareSettings settings) {
+            var dialog = new SettingsWindow(settings, core.StandardRamKB, Path.Combine(output, "memory-roundtrip"));
+            dialog.Show(form);
+            await Task.Delay(300);
+            try {
+                if (dialog.TestOver(settings) != settings)
+                    throw new Exception("Hardware dialog values mismatch");
+                // Settings the dialog does not show come through an apply as they are.
+                if (dialog.TestOver(settings with {
+                    PrinterConnected = false
+                }).PrinterConnected)
+                    throw new Exception("Hardware dialog reset the CE-126P connection");
+                // A folder that cannot be opened refuses the settings and leaves the
+                // drive on the folder it had.
+                {
+                    string good = Path.Combine(output, "apply-disk"), bad = Path.Combine(output, "apply-disk.txt");
+                    Directory.CreateDirectory(good);
+                    File.WriteAllText(bad, "not a folder");
+                    core.MountDisk(good, false);
+                    try {
+                        form.TestApplyHardware(form.TestSettings with {
+                            DiskEnabled = true,
+                            DiskFolder = bad
+                        });
+                        throw new Exception("Settings with a file as the CE-140F folder were applied");
+                    } catch (IOException) { }
+                    if ((Native.e500_disk_status(core.Handle) & 1) == 0 || form.TestSettings.DiskFolder == bad)
+                        throw new Exception("A refused CE-140F folder unmounted the drive or was kept");
+                    // The same with a new memory layout: refused before anything is switched.
+                    int internalKB = form.TestSettings.InternalKB;
+                    try {
+                        form.TestApplyHardware(form.TestSettings with {
+                            InternalKB = internalKB == 64 ? 32 : 64,
+                            DiskEnabled = true,
+                            DiskFolder = bad
+                        });
+                        throw new Exception("A new RAM size with a file as the CE-140F folder was applied");
+                    } catch (IOException) { }
+                    if ((Native.e500_disk_status(core.Handle) & 1) == 0
+                        || form.TestSettings.DiskFolder == bad
+                        || form.TestSettings.InternalKB != internalKB
+                        || form.TestCore != core)
+                        throw new Exception("A refused CE-140F folder with a new RAM size changed the machine");
+                    core.MountDisk(null, false);
+                }
+                // The LCD's look belongs to the display window now.
+                var look = dialog.TestOver(settings with {
+                    LcdDotLines = true,
+                    LcdContrast = 80
+                });
+                if (!look.LcdDotLines || look.LcdContrast != 80)
+                    throw new Exception("Hardware dialog reset the LCD display settings");
+                Shot(dialog, "hardware-settings.png");
+            } finally { dialog.Close(); }
+        }
+        /// <summary>音の待ち行列：ぶれるコマでも目標の量に戻り、上限に近づかないこと。</summary>
+        internal void AudioPace() {
+            // A queue left full by a start stayed full, because the machine makes
+            // sound exactly as fast as the device plays it, and every frame a
+            // little long then cut samples - a click in any tone that went on.
+            // The pace has to bring it back to its target and keep it there,
+            // with frames that wobble, without going near the cap again.
+            // 起動で満杯になった待ち行列が、ぶれるコマの中でも目標に戻り、上限に近づかないこと。
+            // A frame that runs long hands over more, and the next one less.
+            var pace = new AudioPace();
+            double level = 4096, highest = 0, late = 0;
+            var wobble = new Random(1);
+            for (int frame = 0; frame < 64 * 30; frame++) {
+                double now = wobble.Next(-300, 301), made = 750 * pace.Rate((int)level, 2560) + now - late;
+                late = now;
+                level = Math.Max(0, level + made - 750);
+                if (frame >= 64 * 3)
+                    highest = Math.Max(highest, level);
+            }
+            if (Math.Abs(level - 2560) > 400 || highest > 3600)
+                throw new Exception(
+                    $"The audio pace left {level:F0} samples queued (highest {highest:F0} after 3 s); "
+                        + "it should hold about 2560, well under the 4096 cap");
+            if (new AudioPace().Rate(100000, 2560) < 0.98 || new AudioPace().Rate(0, 2560) > 1.02)
+                throw new Exception("The audio pace moved the machine by more than 2%");
+        }
+        /// <summary>プリンタへの送り出し：サーマルプリンタのラスター、紙の見本、USB と Windows のプリンタ。</summary>
+        internal void PrinterOutput() {
+            // The lines go on to a printer as well: a USB thermal printer in ESC/POS,
+            // or a Windows printer. Never the user's paper here - the writes are caught.
+            // 印字はプリンタへも送る（USB のサーマルプリンタか Windows のプリンタ）。テストでは書き込みを横取りする。
+            byte[] font = form.TestCore.Font;
+            byte[] Codes(string s) => [.. s.Select(c => (byte)c)];
+            // The raster is the ESP32-S3 build's: GS v 0, 48 bytes by 32 rows, the glyph at three times.
+            var raster = ThermalRaster.Line(Codes("A"), font);
+            if (raster.Length != 8 + 32 * 48
+                || !raster.AsSpan(0, 8).SequenceEqual(new byte[] { 0x1d, 0x76, 0x30, 0, 48, 0, 32, 0 })
+                || raster.Skip(8).All(b => b == 0))
+                throw new Exception("The thermal raster of a line is wrong");
+            var sample = new[] { "PC-E500 + CE-126P", "10 PRINT \"HELLO\"", "0123456789ABCDEFGHIJKLMN" }
+                .Select(Codes)
+                .Append(form.TestPaper.Lines[^2])
+                .ToArray();
+            // The thermal paper as the printer would make it, to look at.
+            // サーマルプリンタの紙の見本（目で見る用）。
+            {
+                int height = sample.Length * ThermalRaster.LineDots;
+                using var preview = new WriteableBitmap(
+                    new PixelSize(ThermalRaster.Dots, height),
+                    new Vector(96, 96),
+                    PixelFormat.Bgra8888,
+                    AlphaFormat.Opaque);
+                using (var frame = preview.Lock()) {
+                    var row = new int[ThermalRaster.Dots];
+                    for (int line = 0; line < sample.Length; line++) {
+                        byte[] rows = ThermalRaster.Rows(sample[line], font);
+                        for (int y = 0; y < ThermalRaster.LineDots; y++) {
+                            for (int x = 0; x < ThermalRaster.Dots; x++) {
+                                bool blackDot = (rows[y * ThermalRaster.Bytes + x / 8] & (0x80 >> (x & 7))) != 0;
+                                row[x] = blackDot ? unchecked((int)0xff000000) : unchecked((int)0xffffffff);
+                            }
+                            var rowAddress = frame.Address + (line * ThermalRaster.LineDots + y) * frame.RowBytes;
+                            Marshal.Copy(row, 0, rowAddress, ThermalRaster.Dots);
+                        }
+                    }
+                }
+                preview.Save(Path.Combine(output, "thermal-preview.png"), PngBitmapEncoderOptions.Default);
+            }
+            if (OperatingSystem.IsWindowsVersionAtLeast(6, 1))
+                Printers(font, sample, output);
+            // The chosen printer is kept in the settings.
+            string kept = Path.Combine(output, "settings-print.json");
+            var withPrinter = new HardwareSettings {
+                PrintTo = new PrintTarget(PrintTarget.Usb, @"\\?\usb#test", "YICHIP -Printer demo")
+            };
+            withPrinter.Save(kept);
+            if (HardwareSettings.Load(kept).PrintTo != withPrinter.PrintTo)
+                throw new Exception("The chosen printer did not survive the settings file");
+            // A USB printer found under another path keeps its place by name.
+            var moved = new PrintTarget(PrintTarget.Usb, @"\\?\usb#other", "YICHIP -Printer demo");
+            if (PrintTarget.Resolve(withPrinter.PrintTo, [moved]) != moved)
+                throw new Exception("A USB printer on another port was not found by its name");
+            // LPRINT on the machine reaches the chosen printer.
+            if (OperatingSystem.IsWindows() && form.TestPrintOut is PrintOutput machineOut) {
+                var machine = new MemoryStream();
+                machineOut.OpenUsb = _ => machine;
+                machineOut.Select(new PrintTarget(PrintTarget.Usb, @"\\?\test", "Test"));
+                try {
+                    Type("LPRINT \"TO THE PRINTER\"");
+                    machineOut.Flush(5000);
+                    if (machine.ToArray().AsSpan().IndexOf(ThermalRaster.Line(Codes("TO THE PRINTER"), font)) < 0)
+                        throw new Exception("LPRINT did not reach the chosen printer");
+                } finally { machineOut.Select(null); machineOut.Flush(5000); }
+            }
+        }
+        /// <summary>自動保存：裏で書いたファイルの中身、変わらない RAM の書き直しなし、書けないときの報告。</summary>
+        internal void Autosave(string rom) {
+            // The autosave writes off the UI thread: the files come out as a save on
+            // the spot would write them, an unchanged RAM file is not rewritten, and a
+            // file that cannot be written is reported, not thrown into the tick.
+            // 自動保存：裏で書いたファイルがその場で書いたものと同じ、変わらない RAM は書き直さない、書けなければ報告する。
+            string folder = Path.Combine(Path.GetTempPath(), "pce500-autosave-" + Guid.NewGuid().ToString("N"));
+            try {
+                var writer = new PersistentWriter();
+                string ram = Path.Combine(folder, "internal.ram"), state = Path.Combine(folder, "auto.e500state");
+                byte[] image = core.InternalImage(), snapshot = core.Snapshot();
+                if (!writer.Start([new(ram, image), new(state, snapshot, core.Hash)]))
+                    throw new Exception("The autosave did not start");
+                writer.Wait();
+                if (writer.Failure is not null)
+                    throw new Exception("The background autosave failed: " + writer.Failure.Message);
+                if (!File.ReadAllBytes(ram).AsSpan().SequenceEqual(image))
+                    throw new Exception("The background autosave wrote other RAM bytes");
+                using (var check = new Core(rom, core.InternalKB, null))
+                    check.Load(state);
+                var stamp = File.GetLastWriteTimeUtc(ram);
+                writer.WriteNow([new(ram, image)]);
+                if (File.GetLastWriteTimeUtc(ram) != stamp
+                    || Directory.GetFiles(folder, "internal.ram.*.tmp").Length != 0)
+                    throw new Exception("An unchanged RAM file was written again");
+                // Written by something else in between, it is written again even with the same bytes.
+                File.WriteAllBytes(ram, new byte[image.Length]);
+                writer.WriteNow([new(ram, image)]);
+                if (!File.ReadAllBytes(ram).AsSpan().SequenceEqual(image))
+                    throw new Exception("A RAM file changed by something else was not written again");
+                // A folder where the file should be: the write fails, the failure is kept,
+                // and a later good one clears it.
+                string blocked = Path.Combine(folder, "blocked.ram");
+                Directory.CreateDirectory(blocked);
+                writer.Start([new(blocked, image)]);
+                writer.Wait();
+                if (writer.Failure is null)
+                    throw new Exception("A failed autosave was not reported");
+                writer.Start([new(Path.Combine(folder, "other.ram"), image)]);
+                writer.Wait();
+                if (writer.Failure is not null)
+                    throw new Exception("A good autosave did not clear the failure");
+            } finally { try { Directory.Delete(folder, true); } catch { } }
+        }
+    }
+
     // The Windows side of the printer output (PrintOutput.cs): a USB thermal printer, and the Windows printers.
     // プリンタへの送り出しの Windows の側（PrintOutput.cs）：USB のサーマルプリンタと、Windows のプリンタ。
     /// <summary>Windows のプリンタへの送り出しを確かめる（書き込みは横取りし、本物のプリンタには何も出さない）。</summary>
@@ -1989,7 +2401,12 @@ internal static class SmokeTest
             usb.Line(sample[1], font);
             if (!usb.Flush(5000))
                 throw new Exception("The printer output did not flush");
-            byte[] sent = [.. ThermalRaster.Reset, .. ThermalRaster.Line(sample[0], font), .. ThermalRaster.Line(sample[1], font), .. ThermalRaster.Feed(ThermalRaster.FeedDots)];
+            byte[] sent = [
+                .. ThermalRaster.Reset,
+                .. ThermalRaster.Line(sample[0], font),
+                .. ThermalRaster.Line(sample[1], font),
+                .. ThermalRaster.Feed(ThermalRaster.FeedDots),
+            ];
             if (!caught.ToArray().SequenceEqual(sent) || usb.Sent != 2 || usb.Failed)
                 throw new Exception("The USB thermal printer was not sent reset, lines and feed: " + usb.Status);
             // A printer that cannot be opened is reported; the machine goes on.
@@ -2038,7 +2455,8 @@ internal static class SmokeTest
                 page.Sheet([.. Enumerable.Range(0, 150).Select(i => Codes($"SHEET {i}"))], font);
                 page.Flush(30000);
                 if (page.Failed || pages < 2 || jobs != 4)
-                    throw new Exception($"A Windows printer did not print 150 lines over pages ({pages} pages): " + page.Status);
+                    throw new Exception(
+                        $"A Windows printer did not print 150 lines over pages ({pages} pages): " + page.Status);
                 // Lines waiting for a job print before the paper does, not inside it again.
                 int sentBefore = page.Sent;
                 for (int i = 0; i < 5; i++)
@@ -2046,14 +2464,17 @@ internal static class SmokeTest
                 page.Sheet([.. Enumerable.Range(0, 5).Select(i => Codes($"PAPER {i}"))], font);
                 page.Flush(30000);
                 if (jobs != 6 || page.Sent != sentBefore + 10)
-                    throw new Exception($"Lines waiting were printed again with the paper ({jobs} jobs, {page.Sent - sentBefore} lines)");
+                    throw new Exception(
+                        "Lines waiting were printed again with the paper "
+                            + $"({jobs} jobs, {page.Sent - sentBefore} lines)");
             } finally { page.Dispose(); }
         }
         // What this machine has: every printer found, and whether a USB one opens
         // for writing (opened and closed at once - nothing is written to it).
         // この PC のプリンタの一覧と、USB のものが書き込み用に開けるか（開いてすぐ閉じる。何も書かない）。
         var found = PrintOut.Find();
-        if (System.Drawing.Printing.PrinterSettings.InstalledPrinters.Cast<string>().Any(q => !found.Any(t => t.Kind == PrintTarget.Windows && t.Id == q)))
+        var installedPrinters = System.Drawing.Printing.PrinterSettings.InstalledPrinters.Cast<string>();
+        if (installedPrinters.Any(q => !found.Any(t => t.Kind == PrintTarget.Windows && t.Id == q)))
             throw new Exception("A Windows printer is missing from the list");
         File.WriteAllLines(Path.Combine(output, "print-targets.txt"), found.Select(t => {
             if (t.Kind != PrintTarget.Usb)
@@ -2072,10 +2493,12 @@ internal static class SmokeTest
 sealed class FailingStream : MemoryStream
 {
     public override void Write(byte[] buffer, int offset, int count) => throw new IOException("write failed");
-    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) => Task.FromException(new IOException("write failed"));
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
+        Task.FromException(new IOException("write failed"));
 }
 /// <summary>書き込みが終わらないストリーム（テスト用。取り消しで終わる）。</summary>
 sealed class HangingStream : MemoryStream
 {
-    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) => Task.Delay(Timeout.Infinite, token);
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
+        Task.Delay(Timeout.Infinite, token);
 }

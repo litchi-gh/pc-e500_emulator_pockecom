@@ -23,7 +23,10 @@ internal static class AppFolders
     internal static bool IsInstalled(string programFolder) => File.Exists(Path.Combine(programFolder, Marker));
     // A development build runs from src/avalonia/bin, so it walks up to the
     // folder that holds rom/ - or the app/ folder that does.
-    /// <summary>プログラムのフォルダ（manual がある）。インストール版は exe のフォルダ、それ以外は rom フォルダを持つフォルダか app フォルダ。</summary>
+    /// <summary>
+    /// プログラムのフォルダ（manual がある）。インストール版は exe のフォルダ、
+    /// それ以外は rom フォルダを持つフォルダか app フォルダ。
+    /// </summary>
     internal static string Program() {
         string here = AppContext.BaseDirectory;
         // A release (the zip, or the app folder) has its rom or manual folder
@@ -33,22 +36,26 @@ internal static class AppFolders
         // （zip 版が上へ探すと、関係のない上のフォルダの rom をデータの場所にしてしまった）。
         if (Installed || Directory.Exists(Path.Combine(here, "rom")) || Directory.Exists(Path.Combine(here, "manual")))
             return here;
-        char s = Path.DirectorySeparatorChar;
-        if (!here.Contains($"{s}src{s}avalonia{s}bin{s}", StringComparison.OrdinalIgnoreCase))
+        char sep = Path.DirectorySeparatorChar;
+        if (!here.Contains($"{sep}src{sep}avalonia{sep}bin{sep}", StringComparison.OrdinalIgnoreCase))
             return here;
-        for (var d = new DirectoryInfo(here); d is not null; d = d.Parent) {
-            if (Directory.Exists(Path.Combine(d.FullName, "rom")))
-                return d.FullName;
-            if (Directory.Exists(Path.Combine(d.FullName, "app", "rom")))
-                return Path.Combine(d.FullName, "app");
+        for (var dir = new DirectoryInfo(here); dir is not null; dir = dir.Parent) {
+            if (Directory.Exists(Path.Combine(dir.FullName, "rom")))
+                return dir.FullName;
+            if (Directory.Exists(Path.Combine(dir.FullName, "app", "rom")))
+                return Path.Combine(dir.FullName, "app");
         }
         return AppContext.BaseDirectory;
     }
     /// <summary>データのフォルダ（rom・ram・drive-x・state を持つ）。</summary>
     /// <param name="programFolder">プログラムのフォルダ</param>
     /// <param name="localAppData">%LocalAppData%（テストでは別の場所を渡す）</param>
-    internal static string Data(string programFolder, string? localAppData = null) => IsInstalled(programFolder)
-        ? Path.Combine(localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name) : programFolder;
+    internal static string Data(string programFolder, string? localAppData = null) {
+        if (!IsInstalled(programFolder))
+            return programFolder;
+        localAppData ??= Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        return Path.Combine(localAppData, Name);
+    }
     // One running copy per data folder: two would each write their own RAM, card and
     // autosave over the other's every few seconds, and the one closed last would
     // leave its older RAM (a program typed in the other one lost). The lock is a
@@ -76,7 +83,13 @@ internal static class AppFolders
             // A folder this user cannot write (a copy unzipped where it is read-only, a
             // lock file left by sudo) starts without the lock, as it did before there was one.
             // 書けないフォルダ（読み取り専用の場所、sudo で作られたロック）は、ロックなしで以前どおり起動する。
-            catch (UnauthorizedAccessException) { return new Unlocked(); } catch (IOException) when (DateTime.UtcNow < until) { Thread.Sleep(200); } catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) {
+                return new Unlocked();
+            } catch (IOException) when (DateTime.UtcNow < until) {
+                Thread.Sleep(200);
+            } catch (IOException) {
+                return null;
+            }
         }
     }
     /// <summary>ロックを取れないフォルダで、何も持たずに起動するときの代わり。</summary>
@@ -86,7 +99,9 @@ internal static class AppFolders
         }
     }
     /// <summary>もう動いているときの知らせ。</summary>
-    internal static string AlreadyRunning => L.T("PC-E500 Emulator はもう動いています（同じデータのフォルダで2つ動かすと、RAM のファイルを上書きし合います）。", "PC-E500 Emulator is already running (two on the same data folder would write over each other's RAM files).");
+    internal static string AlreadyRunning => L.T(
+        "PC-E500 Emulator はもう動いています（同じデータのフォルダで2つ動かすと、RAM のファイルを上書きし合います）。",
+        "PC-E500 Emulator is already running (two on the same data folder would write over each other's RAM files).");
     // An installed copy starts with an empty data folder: the folders are made
     // at once, so that the rom folder is there to put a ROM in.
     /// <summary>データのフォルダと、その中の rom・ram・drive-x・state を作る（なければ）。</summary>

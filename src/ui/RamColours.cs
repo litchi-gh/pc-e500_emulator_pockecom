@@ -25,20 +25,19 @@ internal static partial class RamLayout
         int n = regions.Count;
         if (n == 0)
             return [];
-        long span = Math.Max(1, regions[^1].End - regions[0].Start);
-        var w = new double[n];
+        var widths = new double[n];
         var small = new bool[n];
         for (int pass = 0; pass < 4; pass++) {
-            double big = regions.Where((r, i) => !small[i]).Sum(r => (double)r.Size);
-            double left = total - small.Count(s => s) * min;
+            double bigSize = regions.Where((r, i) => !small[i]).Sum(r => (double)r.Size);
+            double bigWidth = total - small.Count(s => s) * min;
             bool changed = false;
             for (int i = 0; i < n; i++) {
                 if (small[i]) {
-                    w[i] = min;
+                    widths[i] = min;
                     continue;
                 }
-                w[i] = big > 0 ? left * regions[i].Size / big : 0;
-                if (w[i] < min) {
+                widths[i] = bigSize > 0 ? bigWidth * regions[i].Size / bigSize : 0;
+                if (widths[i] < min) {
                     small[i] = true;
                     changed = true;
                 }
@@ -46,14 +45,16 @@ internal static partial class RamLayout
             if (!changed)
                 break;
         }
+        // Round the running edge, not each width, so the bar adds up to total.
+        // 幅ごとではなく累計の端を丸め、合計が total になるようにする。
         var result = new int[n];
-        double acc = 0;
-        int prev = 0;
+        double edgeSoFar = 0;
+        int prevEdge = 0;
         for (int i = 0; i < n; i++) {
-            acc += w[i];
-            int edge = (int)Math.Round(acc);
-            result[i] = edge - prev;
-            prev = edge;
+            edgeSoFar += widths[i];
+            int edge = (int)Math.Round(edgeSoFar);
+            result[i] = edge - prevEdge;
+            prevEdge = edge;
         }
         return result;
     }

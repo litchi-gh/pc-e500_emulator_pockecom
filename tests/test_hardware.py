@@ -16,25 +16,71 @@ import struct
 from rom_harness import Emulator, ROOT, KEYS
 
 THREE = ['#####.', '...#..', '..#...', '.###..', '....#.', '....#.', '####..', '......']
+# The LCD is 240 dots wide, one byte a dot; a character is 6x8 dots, the last column starts at x 234.
+# LCD は横 240 ドット（1 ドット 1 バイト）。文字は 6×8 ドットで、右端の桁は x 234 から。
+LCD_WIDTH = 240
+LAST_COLUMN_X = LCD_WIDTH - 6
+# 768 core cycles make a millisecond, the unit the click times below are given in.
+# コアの 768 サイクルが 1 ミリ秒（下のクリックの時間はミリ秒で書いている）。
+CYCLES_PER_MS = 768.0
 
 
 def has_three(e):
     """LCD の右端の桁に、どれかの行で「3」が表示されているか。"""
-    p = e.pixels()
-    return any(
-        all(bool(p[(y + dy) * 240 + 234 + dx]) == (THREE[dy][dx] == '#') for dy in range(8) for dx in range(6))
-        for y in [0, 8, 16, 24]
-    )
+    pixels = e.pixels()
+
+    def three_at(y):
+        return all(
+            bool(pixels[(y + dy) * LCD_WIDTH + LAST_COLUMN_X + dx]) == (THREE[dy][dx] == '#')
+            for dy in range(8)
+            for dx in range(6)
+        )
+
+    return any(three_at(y) for y in [0, 8, 16, 24])
 
 
 def rom_384k(e500s):
     """384KB ROM images in app/rom: the PC-E500S's (model code 3, the last byte but 14) or the E650/U6000's."""
     # 384KB の ROM のうち、E500S（機種コード 3）のもの、または E650・U6000 のもの。
     return [
-        p
-        for p in sorted((ROOT / 'app' / 'rom').iterdir())
-        if p.suffix.lower() == '.rom' and p.stat().st_size == 384 * 1024 and (p.read_bytes()[-15] == 3) == e500s
+        path
+        for path in sorted((ROOT / 'app' / 'rom').iterdir())
+        if path.suffix.lower() == '.rom'
+        and path.stat().st_size == 384 * 1024
+        and (path.read_bytes()[-15] == 3) == e500s
     ]
+
+
+def initialise_and_add(e):
+    """起動して PF1 で初期化し、BASIC の RUN モードで 1+2 を計算する。"""
+    e.run(10240000)
+    e.key('F1')
+    e.run(10240000)
+    e.key('BASIC')
+    e.run()
+    e.type('1+2')
+
+
+def press_enter(e):
+    """ENTER を押し、ROM が読む間待ってから離す（離した後は待たない）。"""
+    row, bit = KEYS['ENTER']
+    e.lib.e500_key(e.m, row, bit, 1)
+    e.run(150000)
+    e.lib.e500_key(e.m, row, bit, 0)
+
+
+def click_tone(e, buf):
+    """内部メモリを buf に読み、FDh の bit4-6（0 なら音が出ていない）を返す。"""
+    e.lib.e500_imem(e.m, buf)
+    return (buf[0xFD] >> 4) & 7
+
+
+def wait_for_file(e, path, chunks):
+    """path ができるまで、最大 chunks 回 10240000 サイクルずつ実行する。"""
+    for _ in range(chunks):
+        e.run(10240000)
+        if path.exists():
+            break
 
 
 class HardwareTests(unittest.TestCase):
@@ -43,9 +89,9 @@ class HardwareTests(unittest.TestCase):
         # 結合した 384KB の PC-U6000 の ROM（「機種名(版).ROM」か、以前の名前の PC-U6000-full.rom）。
         rom_path = next(
             (
-                p
-                for p in sorted((ROOT / 'app' / 'rom').iterdir())
-                if p.name.upper().startswith('PC-U6000') and p.stat().st_size == 384 * 1024
+                path
+                for path in sorted((ROOT / 'app' / 'rom').iterdir())
+                if path.name.upper().startswith('PC-U6000') and path.stat().st_size == 384 * 1024
             ),
             None,
         )
@@ -122,12 +168,7 @@ class HardwareTests(unittest.TestCase):
             with self.subTest(kb=kb):
                 e = Emulator(rom=rom_path, ram=kb)
                 try:
-                    e.run(10240000)
-                    e.key('F1')
-                    e.run(10240000)
-                    e.key('BASIC')
-                    e.run()
-                    e.type('1+2')
+                    initialise_and_add(e)
                     self.assertTrue(has_three(e))
                 finally:
                     e.close()
@@ -141,12 +182,7 @@ class HardwareTests(unittest.TestCase):
             with self.subTest(kb=kb):
                 e = Emulator(rom=rom_path, ram=kb)
                 try:
-                    e.run(10240000)
-                    e.key('F1')
-                    e.run(10240000)
-                    e.key('BASIC')
-                    e.run()
-                    e.type('1+2')
+                    initialise_and_add(e)
                     self.assertTrue(has_three(e))
                 finally:
                     e.close()
@@ -201,18 +237,13 @@ class HardwareTests(unittest.TestCase):
                 e.boot()
                 row, bit = KEYS[key]
                 e.lib.e500_key(e.m, row, bit, 1)
-
-                def tone():
-                    e.lib.e500_imem(e.m, buf)
-                    return (buf[0xFD] >> 4) & 7
-
-                last = tone()
+                last = click_tone(e, buf)
                 start = e.lib.e500_cycles(e.m)
                 on = []
                 off = []
                 for _ in range(200000):
                     e.lib.e500_run(e.m, 64)
-                    now = tone()
+                    now = click_tone(e, buf)
                     if now != last:
                         (on if last == 0 else off).append(e.lib.e500_cycles(e.m) - start)
                         last = now
@@ -223,10 +254,10 @@ class HardwareTests(unittest.TestCase):
                 e.close()
 
         on, off = clicks('5', 1)
-        self.assertAlmostEqual((off[0] - on[0]) / 768.0, 13.5, delta=1.5)
+        self.assertAlmostEqual((off[0] - on[0]) / CYCLES_PER_MS, 13.5, delta=1.5)
         on, _ = clicks('RIGHT', 5)
         for i in range(1, 4):
-            self.assertAlmostEqual((on[i + 1] - on[i]) / 768.0, 62.5, delta=3.0)
+            self.assertAlmostEqual((on[i + 1] - on[i]) / CYCLES_PER_MS, 62.5, delta=3.0)
 
     def test_shipped_key_timing_never_drops_a_key(self):
         """The UI queues 18000 cycles down and 24000 up. Every press must register.
@@ -244,10 +275,6 @@ class HardwareTests(unittest.TestCase):
                     clicks = 0
                     last = 0
 
-                    def tone():
-                        e.lib.e500_imem(e.m, buf)
-                        return (buf[0xFD] >> 4) & 7
-
                     def advance(cycles):
                         nonlocal clicks, last
                         done = 0
@@ -255,13 +282,13 @@ class HardwareTests(unittest.TestCase):
                             step = min(256, cycles - done)
                             e.lib.e500_run(e.m, step)
                             done += step
-                            now = tone()
+                            now = click_tone(e, buf)
                             if now != last:
                                 if last == 0:
                                     clicks += 1
                                 last = now
 
-                    last = tone()
+                    last = click_tone(e, buf)
                     for _ in range(20):
                         e.lib.e500_key(e.m, row, bit, 1)
                         advance(18000)
@@ -278,28 +305,28 @@ class HardwareTests(unittest.TestCase):
             e.boot()
             e.capture = []
             e.type('BEEP 1')
-            a = e.capture
-            edges = sum(a[i] != a[i - 1] for i in range(1, len(a)))
+            samples = e.capture
+            edges = sum(samples[i] != samples[i - 1] for i in range(1, len(samples)))
             self.assertGreater(edges, 200)
             self.assertLess(edges, 10000)
             # Every 4kHz half period must be six samples wide at 48kHz. Sampling
             # XOUT once per instruction detunes whole beeps into 5/7 half periods.
             runs = []
             length = 1
-            for i in range(1, len(a)):
-                if a[i] == a[i - 1]:
+            for i in range(1, len(samples)):
+                if samples[i] == samples[i - 1]:
                     length += 1
                 else:
                     runs.append(length)
                     length = 1
-            tone = [r for r in runs if 5 <= r <= 7]
+            tone = [run for run in runs if 5 <= run <= 7]
             self.assertGreater(len(tone), 1000)
-            self.assertLess(sum(1 for r in tone if r != 6), len(tone) // 100)
+            self.assertLess(sum(1 for run in tone if run != 6), len(tone) // 100)
             with wave.open(str(ROOT / 'tests/output/beep.wav'), 'wb') as w:
                 w.setnchannels(1)
                 w.setsampwidth(2)
                 w.setframerate(48000)
-                w.writeframes(struct.pack('<' + 'h' * len(a), *a))
+                w.writeframes(struct.pack('<' + 'h' * len(samples), *samples))
         finally:
             e.close()
 
@@ -440,10 +467,7 @@ class HardwareTests(unittest.TestCase):
                 e.boot()
                 e.type('SAVE M "X:MEM64.BIN",65536,131071')
                 path = pathlib.Path(folder, 'MEM64.BIN')
-                for _ in range(8):
-                    e.run(10240000)
-                    if path.exists():
-                        break
+                wait_for_file(e, path, 8)
                 self.assertTrue(path.exists(), '64KB SAVE M did not finish')
                 dump = path.read_bytes()
                 self.assertEqual(len(dump), 16 + 64 * 1024)
@@ -451,10 +475,7 @@ class HardwareTests(unittest.TestCase):
                 self.assertEqual(dump[16:], bytes([0xFF]) * (64 * 1024))
                 e.type('SAVE M "X:MEM192.BIN",65536,262143')
                 full_path = pathlib.Path(folder, 'MEM192.BIN')
-                for _ in range(24):
-                    e.run(10240000)
-                    if full_path.exists():
-                        break
+                wait_for_file(e, full_path, 24)
                 self.assertTrue(full_path.exists(), '192KB SAVE M did not finish')
                 full = full_path.read_bytes()
                 self.assertEqual(len(full), 16 + 192 * 1024)
@@ -497,8 +518,8 @@ class HardwareTests(unittest.TestCase):
                 self.assertNotIn('ERROR:', e.trace())
             finally:
                 e.close()
-                for p in pathlib.Path(folder).iterdir():
-                    p.chmod(0o644)
+                for path in pathlib.Path(folder).iterdir():
+                    path.chmod(0o644)
 
     def test_ce126p_lprint_llist_and_disconnect(self):
         e = Emulator()
@@ -602,10 +623,7 @@ class HardwareTests(unittest.TestCase):
             line = b'ABCDEFGHIJKLMNOPQRSTUVWX\nYZ0123456789\n'
             e.boot()
             e.type('LPRINT "' + line.replace(b'\n', b'').decode() + '"', enter=False)
-            r, b = KEYS['ENTER']
-            e.lib.e500_key(e.m, r, b, 1)
-            e.run(150000)
-            e.lib.e500_key(e.m, r, b, 0)
+            press_enter(e)
             # Status bit 1 is the printer busy on the bus: a code or a line.
             # Fine steps, so that some land on the bits of the device codes too.
             busy = saved = 0
@@ -637,10 +655,7 @@ class HardwareTests(unittest.TestCase):
                 e.lib.e500_can_save.restype = c.c_int
                 e.boot()
                 e.type('BEEP 5', enter=False)
-                r, b = KEYS['ENTER']
-                e.lib.e500_key(e.m, r, b, 1)
-                e.run(150000)
-                e.lib.e500_key(e.m, r, b, 0)
+                press_enter(e)
                 e.capture = []
                 refused = 0
                 for _ in range(2000):
@@ -667,19 +682,16 @@ class HardwareTests(unittest.TestCase):
                 e.key('BASIC')
                 e.run()
                 e.type('SAVE "X:A.BAS"', enter=False)
-                r, b = KEYS['ENTER']
-                e.lib.e500_key(e.m, r, b, 1)
-                e.run(150000)
-                e.lib.e500_key(e.m, r, b, 0)
+                press_enter(e)
                 start = e.lib.e500_cycles(e.m)
                 last = e.pixels()
                 changed = 0
                 for _ in range(100):
                     e.run(51200)
-                    p = e.pixels()
-                    if p != last:
+                    pixels = e.pixels()
+                    if pixels != last:
                         changed = e.lib.e500_cycles(e.m) - start
-                        last = p
+                        last = pixels
                 e.screenshot(f'ce126p-{connected}-no-ce140f.png')
                 results.append((last, changed, e.printed()))
             finally:
@@ -704,21 +716,21 @@ class HardwareTests(unittest.TestCase):
                     e.lib.e500_printer_connect(e.m, 0)
                     e.boot()
                     e.type('LPRINT "A"', enter=False)
-                    r, b = KEYS['ENTER']
+                    row, bit = KEYS['ENTER']
                     # Timed from the press: with nothing on the bus it is over
                     # while ENTER is still down.
                     start = e.lib.e500_cycles(e.m)
                     last = e.pixels()
                     changed = 0
-                    e.lib.e500_key(e.m, r, b, 1)
+                    e.lib.e500_key(e.m, row, bit, 1)
                     for i in range(1250):
                         if i == 37:
-                            e.lib.e500_key(e.m, r, b, 0)
+                            e.lib.e500_key(e.m, row, bit, 0)
                         e.run(4096)
-                        p = e.pixels()
-                        if p != last:
+                        pixels = e.pixels()
+                        if pixels != last:
                             changed = e.lib.e500_cycles(e.m) - start
-                            last = p
+                            last = pixels
                     e.screenshot(f'ce126p-missing-{"with" if disk else "no"}-ce140f.png')
                     results.append((last, changed))
                 finally:

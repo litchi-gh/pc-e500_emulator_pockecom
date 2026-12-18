@@ -16,7 +16,10 @@ internal static partial class GamePad
     [StructLayout(LayoutKind.Sequential)]
     struct XInputState
     {
-        public uint Packet; public ushort Buttons; public byte LeftTrigger, RightTrigger; public short LX, LY, RX, RY;
+        public uint Packet;
+        public ushort Buttons;
+        public byte LeftTrigger, RightTrigger;
+        public short LX, LY, RX, RY;
     }
     [DllImport("xinput1_4.dll")] static extern int XInputGetState(int index, out XInputState state);
     static readonly (ushort Bit, string Id)[] XButtons = [
@@ -32,27 +35,36 @@ internal static partial class GamePad
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct JoyCaps
     {
-        public ushort Mid, Pid; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Pname;
-        public int Xmin, Xmax, Ymin, Ymax, Zmin, Zmax, NumButtons, PeriodMin, PeriodMax, Rmin, Rmax, Umin, Umax, Vmin, Vmax, Caps, MaxAxes, NumAxes, MaxButtons;
+        public ushort Mid, Pid;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Pname;
+        public int Xmin, Xmax, Ymin, Ymax, Zmin, Zmax, NumButtons, PeriodMin, PeriodMax;
+        public int Rmin, Rmax, Umin, Umax, Vmin, Vmax, Caps, MaxAxes, NumAxes, MaxButtons;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string RegKey;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string OemVxD;
     }
     [DllImport("winmm.dll")] static extern int joyGetNumDevs();
     [DllImport("winmm.dll")] static extern int joyGetPosEx(int id, ref JoyInfoEx info);
-    [DllImport("winmm.dll", CharSet = CharSet.Unicode, EntryPoint = "joyGetDevCapsW")] static extern int joyGetDevCaps(nint id, out JoyCaps caps, int size);
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode, EntryPoint = "joyGetDevCapsW")]
+    static extern int joyGetDevCaps(nint id, out JoyCaps caps, int size);
     [DllImport("winmm.dll")] static extern int joyConfigChanged(int flags);
-    const int JOY_RETURNALL = 0xFF, JOY_RETURNPOVCTS = 0x200, JOYCAPS_HASZ = 1, JOYCAPS_HASR = 2, JOYCAPS_HASU = 4, JOYCAPS_HASV = 8, JOYCAPS_HASPOV = 0x10, JOYCAPS_POVCTS = 0x40;
+    const int JOY_RETURNALL = 0xFF, JOY_RETURNPOVCTS = 0x200;
+    const int JOYCAPS_HASZ = 1, JOYCAPS_HASR = 2, JOYCAPS_HASU = 4, JOYCAPS_HASV = 8;
+    const int JOYCAPS_HASPOV = 0x10;
 
     // ---- Raw Input, only to tell which HID devices are XInput ones
     [StructLayout(LayoutKind.Sequential)]
     struct RawInputDeviceList
     {
-        public nint Device; public int Type;
+        public nint Device;
+        public int Type;
     }
-    [DllImport("user32.dll", SetLastError = true)] static extern int GetRawInputDeviceList([Out] RawInputDeviceList[]? list, ref int count, int size);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetRawInputDeviceInfoW")] static extern int GetRawInputDeviceInfo(nint device, int command, [Out] char[]? data, ref int size);
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern int GetRawInputDeviceList([Out] RawInputDeviceList[]? list, ref int count, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetRawInputDeviceInfoW")]
+    static extern int GetRawInputDeviceInfo(nint device, int command, [Out] char[]? data, ref int size);
     const int RIM_TYPEHID = 2, RIDI_DEVICENAME = 0x20000007;
-    static readonly Regex Vid = new(@"VID[_&](?:000[12])?([0-9A-F]{4})", RegexOptions.IgnoreCase), Pid = new(@"PID[_&]([0-9A-F]{4})", RegexOptions.IgnoreCase);
+    static readonly Regex Vid = new(@"VID[_&](?:000[12])?([0-9A-F]{4})", RegexOptions.IgnoreCase);
+    static readonly Regex Pid = new(@"PID[_&]([0-9A-F]{4})", RegexOptions.IgnoreCase);
     /// <summary>XInput で読める HID 機器の VID・PID（名前に IG_ がある機器）。</summary>
     static HashSet<(int, int)> XInputHids() {
         var found = new HashSet<(int, int)>();
@@ -63,23 +75,23 @@ internal static partial class GamePad
             var list = new RawInputDeviceList[count];
             if (GetRawInputDeviceList(list, ref count, size) < 0)
                 return found;
-            foreach (var d in list.Take(count)) {
-                if (d.Type != RIM_TYPEHID)
+            foreach (var entry in list.Take(count)) {
+                if (entry.Type != RIM_TYPEHID)
                     continue;
                 int chars = 0;
-                GetRawInputDeviceInfo(d.Device, RIDI_DEVICENAME, null, ref chars);
+                GetRawInputDeviceInfo(entry.Device, RIDI_DEVICENAME, null, ref chars);
                 if (chars <= 0)
                     continue;
                 var name = new char[chars];
-                if (GetRawInputDeviceInfo(d.Device, RIDI_DEVICENAME, name, ref chars) <= 0)
+                if (GetRawInputDeviceInfo(entry.Device, RIDI_DEVICENAME, name, ref chars) <= 0)
                     continue;
                 string text = new string(name).TrimEnd('\0');
                 if (!text.Contains("IG_", StringComparison.OrdinalIgnoreCase))
                     continue;
-                var v = Vid.Match(text);
-                var p = Pid.Match(text);
-                if (v.Success && p.Success)
-                    found.Add((Convert.ToInt32(v.Groups[1].Value, 16), Convert.ToInt32(p.Groups[1].Value, 16)));
+                var vid = Vid.Match(text);
+                var pid = Pid.Match(text);
+                if (vid.Success && pid.Success)
+                    found.Add((Convert.ToInt32(vid.Groups[1].Value, 16), Convert.ToInt32(pid.Groups[1].Value, 16)));
             }
         } catch (Exception) { }
         return found;
@@ -89,11 +101,12 @@ internal static partial class GamePad
     /// <summary>コントローラーの製品名（レジストリの OEMName。なければ winmm の名前）。</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     static string ProductName(JoyCaps caps) {
-        string key = $@"System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_{caps.Mid:X4}&PID_{caps.Pid:X4}";
+        const string OemKeys = @"System\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\";
+        string key = $"{OemKeys}VID_{caps.Mid:X4}&PID_{caps.Pid:X4}";
         foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine }) {
             try {
-                if (hive.OpenSubKey(key)?.GetValue("OEMName") is string n && n.Trim().Length > 0)
-                    return n.Trim();
+                if (hive.OpenSubKey(key)?.GetValue("OEMName") is string oemName && oemName.Trim().Length > 0)
+                    return oemName.Trim();
             } catch (Exception) { }
         }
         return string.IsNullOrWhiteSpace(caps.Pname) ? L.T("ゲームコントローラー", "Game controller") : caps.Pname.Trim();
@@ -105,8 +118,12 @@ internal static partial class GamePad
         var list = new List<PadDevice>();
         for (int i = 0; i < 4; i++) {
             try {
-                if (XInputGetState(i, out _) == 0)
-                    list.Add(new($"xinput:{i}", L.T($"Xbox 系コントローラー {i + 1}（XInput）", $"Xbox-style controller {i + 1} (XInput)"), PadKind.XInput, i));
+                if (XInputGetState(i, out _) == 0) {
+                    string name = L.T(
+                        $"Xbox 系コントローラー {i + 1}（XInput）",
+                        $"Xbox-style controller {i + 1} (XInput)");
+                    list.Add(new($"xinput:{i}", name, PadKind.XInput, i));
+                }
             } catch (Exception) { break; }
         }
         try {
@@ -122,15 +139,21 @@ internal static partial class GamePad
                     continue;
                 if (xinput.Contains((caps.Mid, caps.Pid)))
                     continue;
-                int c = caps.Caps;
-                (int, int)?[] axes = [(caps.Xmin,caps.Xmax),(caps.Ymin,caps.Ymax),
-                    (c&JOYCAPS_HASZ)!=0?(caps.Zmin,caps.Zmax):null,(c&JOYCAPS_HASR)!=0?(caps.Rmin,caps.Rmax):null,
-                    (c&JOYCAPS_HASU)!=0?(caps.Umin,caps.Umax):null,(c&JOYCAPS_HASV)!=0?(caps.Vmin,caps.Vmax):null];
+                int flags = caps.Caps;
+                (int, int)?[] axes = [
+                    (caps.Xmin, caps.Xmax),
+                    (caps.Ymin, caps.Ymax),
+                    (flags & JOYCAPS_HASZ) != 0 ? (caps.Zmin, caps.Zmax) : null,
+                    (flags & JOYCAPS_HASR) != 0 ? (caps.Rmin, caps.Rmax) : null,
+                    (flags & JOYCAPS_HASU) != 0 ? (caps.Umin, caps.Umax) : null,
+                    (flags & JOYCAPS_HASV) != 0 ? (caps.Vmin, caps.Vmax) : null];
                 // Two of one model share VID and PID; the second is told apart by a number.
-                string baseId = $"joy:{caps.Mid:X4}:{caps.Pid:X4}", pid = baseId;
-                for (int n = 2; list.Any(d => d.Id == pid); n++)
-                    pid = $"{baseId}:{n}";
-                list.Add(new(pid, ProductName(caps) + L.T("（DirectInput）", " (DirectInput)"), PadKind.DirectInput, id, Math.Clamp(caps.NumButtons, 0, 32), (c & JOYCAPS_HASPOV) != 0, axes));
+                string baseId = $"joy:{caps.Mid:X4}:{caps.Pid:X4}", padId = baseId;
+                for (int n = 2; list.Any(d => d.Id == padId); n++)
+                    padId = $"{baseId}:{n}";
+                string name = ProductName(caps) + L.T("（DirectInput）", " (DirectInput)");
+                int buttons = Math.Clamp(caps.NumButtons, 0, 32);
+                list.Add(new(padId, name, PadKind.DirectInput, id, buttons, (flags & JOYCAPS_HASPOV) != 0, axes));
             }
         } catch (Exception) { }
         return list;
@@ -146,28 +169,31 @@ internal static partial class GamePad
         axes?.Clear();
         try {
             if (device.Kind == PadKind.XInput) {
-                if (XInputGetState(device.Index, out var s) != 0)
+                if (XInputGetState(device.Index, out var state) != 0)
                     return false;
                 foreach (var (bit, id) in XButtons)
-                    if ((s.Buttons & bit) != 0)
+                    if ((state.Buttons & bit) != 0)
                         pressed.Add(id);
-                if (s.LeftTrigger >= TriggerThreshold)
+                if (state.LeftTrigger >= TriggerThreshold)
                     pressed.Add("LT");
-                if (s.RightTrigger >= TriggerThreshold)
+                if (state.RightTrigger >= TriggerThreshold)
                     pressed.Add("RT");
-                Stick(s.LX, s.LY, "LStick", pressed);
-                Stick(s.RX, s.RY, "RStick", pressed);
+                Stick(state.LX, state.LY, "LStick", pressed);
+                Stick(state.RX, state.RY, "RStick", pressed);
                 if (axes is not null) {
-                    axes.LX = s.LX / 32768f;
-                    axes.LY = -s.LY / 32768f;
-                    axes.RX = s.RX / 32768f;
-                    axes.RY = -s.RY / 32768f;
-                    axes.LT = s.LeftTrigger / 255f;
-                    axes.RT = s.RightTrigger / 255f;
+                    axes.LX = state.LX / 32768f;
+                    axes.LY = -state.LY / 32768f;
+                    axes.RX = state.RX / 32768f;
+                    axes.RY = -state.RY / 32768f;
+                    axes.LT = state.LeftTrigger / 255f;
+                    axes.RT = state.RightTrigger / 255f;
                 }
                 return true;
             }
-            var info = new JoyInfoEx { Size = Marshal.SizeOf<JoyInfoEx>(), Flags = JOY_RETURNALL | (device.Pov ? JOY_RETURNPOVCTS : 0) };
+            var info = new JoyInfoEx {
+                Size = Marshal.SizeOf<JoyInfoEx>(),
+                Flags = JOY_RETURNALL | (device.Pov ? JOY_RETURNPOVCTS : 0)
+            };
             if (joyGetPosEx(device.Index, ref info) != 0)
                 return false;
             for (int b = 0; b < device.Buttons; b++)
@@ -175,14 +201,14 @@ internal static partial class GamePad
                     pressed.Add($"Button{b + 1}");
             // The POV is in hundredths of a degree clockwise from up; FFFFh is centred.
             if (device.Pov && (info.Pov & 0xFFFF) != 0xFFFF) {
-                int a = info.Pov & 0xFFFF;
-                if (a >= 31500 || a <= 4500)
+                int angle = info.Pov & 0xFFFF;
+                if (angle >= 31500 || angle <= 4500)
                     pressed.Add("Up");
-                if (a >= 4500 && a <= 13500)
+                if (angle >= 4500 && angle <= 13500)
                     pressed.Add("Right");
-                if (a >= 13500 && a <= 22500)
+                if (angle >= 13500 && angle <= 22500)
                     pressed.Add("Down");
-                if (a >= 22500 && a <= 31500)
+                if (angle >= 22500 && angle <= 31500)
                     pressed.Add("Left");
             }
             var ranges = device.Axes ?? [];
@@ -191,36 +217,8 @@ internal static partial class GamePad
                 if (ranges[i] is not (int min, int max) || max <= min)
                     continue;
                 // -1 to 1 across the range; half way out counts as pressed.
-                double v = (values[i] - min) * 2.0 / (max - min) - 1;
-                // X and Y are the left stick; Z and R the right one on most pads.
-                if (axes is not null)
-                    switch (i) {
-                        case 0:
-                            axes.LX = (float)v;
-                            break;
-                        case 1:
-                            axes.LY = (float)v;
-                            break;
-                        case 2:
-                            axes.RX = (float)v;
-                            break;
-                        case 3:
-                            axes.RY = (float)v;
-                            break;
-                    }
-                string minus = i switch {
-                    0 => "LStickLeft",
-                    1 => "LStickUp",
-                    _ => $"Axis{AxisNames[i]}-"
-                }, plus = i switch {
-                    0 => "LStickRight",
-                    1 => "LStickDown",
-                    _ => $"Axis{AxisNames[i]}+"
-                };
-                if (v <= -0.5)
-                    pressed.Add(minus);
-                else if (v >= 0.5)
-                    pressed.Add(plus);
+                double value = (values[i] - min) * 2.0 / (max - min) - 1;
+                NumberedAxis(i, value, pressed, axes);
             }
             return true;
         } catch (Exception) { return false; }

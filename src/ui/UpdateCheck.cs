@@ -21,10 +21,17 @@ internal sealed record ReleaseFile(string Name, string Url, long Size, string? S
 /// <param name="Url">リリースのページ</param>
 /// <param name="Notes">変更点（リリースの本文）</param>
 /// <param name="Files">付いているファイル</param>
-internal sealed record Release(Version Version, string Tag, string Name, string Url, string Notes, IReadOnlyList<ReleaseFile>? Files = null)
+internal sealed record Release(
+    Version Version,
+    string Tag,
+    string Name,
+    string Url,
+    string Notes,
+    IReadOnlyList<ReleaseFile>? Files = null)
 {
     /// <summary>名前がこう終わるファイル（なければ null）。</summary>
-    internal ReleaseFile? File(string ending) => Files?.FirstOrDefault(f => f.Name.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
+    internal ReleaseFile? File(string ending) =>
+        Files?.FirstOrDefault(f => f.Name.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>このコピーの更新のしかた。</summary>
@@ -57,25 +64,29 @@ internal static class UpdateCheck
     /// <summary>Windows のインストーラー、Linux の tar.gz、SHA-256 の一覧の名前の終わり。</summary>
     internal const string WindowsSetup = "-win-x64-setup.exe", LinuxArchive = "-linux-x64.tar.gz", Sums = "-SHA256.txt";
     /// <summary>.deb で入れたときの更新のコマンド（マニュアル 2 章と同じ）。</summary>
-    internal const string DebCommand = "wget -qO- https://raw.githubusercontent.com/" + Repository + "/main/install.sh | sh -s -- --deb";
+    internal const string DebCommand =
+        "wget -qO- https://raw.githubusercontent.com/" + Repository + "/main/install.sh | sh -s -- --deb";
     /// <summary>今動いている版（PcE500.Avalonia.csproj の Version）。</summary>
-    internal static Version Current => Normalize(typeof(UpdateCheck).Assembly.GetName().Version ?? new Version(0, 0, 0));
+    internal static Version Current =>
+        Normalize(typeof(UpdateCheck).Assembly.GetName().Version ?? new Version(0, 0, 0));
     /// <summary>比べられるよう、版を 3 つの数（major.minor.build）にそろえる。</summary>
-    static Version Normalize(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
+    static Version Normalize(Version version) => new(version.Major, version.Minor, Math.Max(0, version.Build));
     /// <summary>API の答え（JSON）を読む。下書き・プレリリース・版として読めないタグなら null。</summary>
     /// <param name="json">releases/latest の答え</param>
     internal static Release? Parse(string json) {
         using var document = JsonDocument.Parse(json);
-        var r = document.RootElement;
-        if (r.ValueKind != JsonValueKind.Object)
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
             return null;
-        bool Flag(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
-        string Text(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        bool Flag(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+        string Text(string name) => StringOf(root, name);
         if (Flag("draft") || Flag("prerelease"))
             return null;
         string tag = Text("tag_name");
         // Only plain version tags: the tag also names the install.sh fetched for an update.
-        if (!Regex.IsMatch(tag, @"^[vV]?\d+(\.\d+){1,3}$") || !Version.TryParse(tag.TrimStart('v', 'V'), out var version))
+        if (!Regex.IsMatch(tag, @"^[vV]?\d+(\.\d+){1,3}$"))
+            return null;
+        if (!Version.TryParse(tag.TrimStart('v', 'V'), out var version))
             return null;
         // Only this repository's own pages are opened, whatever the answer says.
         string url = Text("html_url");
@@ -84,24 +95,37 @@ internal static class UpdateCheck
         // 正規化したアドレスで比べる（前方一致だけでは "../" で別のリポジトリへ行けた）。
         url = Within(url, new Uri(Releases).AbsolutePath + "/") is string page ? page : Releases;
         var files = new List<ReleaseFile>();
-        if (r.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-            foreach (var a in assets.EnumerateArray()) {
-                if (a.ValueKind != JsonValueKind.Object)
+        if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            foreach (var asset in assets.EnumerateArray()) {
+                if (asset.ValueKind != JsonValueKind.Object)
                     continue;
-                string Of(string name) => a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
                 // A file is only ever fetched from this repository's releases.
-                if (Within(Of("browser_download_url"), new Uri(Releases).AbsolutePath + "/download/") is not string at)
+                string downloads = new Uri(Releases).AbsolutePath + "/download/";
+                if (Within(StringOf(asset, "browser_download_url"), downloads) is not string at)
                     continue;
-                long size = a.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out long n) ? n : 0;
-                var digest = Regex.Match(Of("digest"), "^sha256:([0-9a-fA-F]{64})$");
-                files.Add(new(Of("name"), at, size, digest.Success ? digest.Groups[1].Value.ToLowerInvariant() : null));
+                long size = asset.TryGetProperty("size", out var sizeValue)
+                    && sizeValue.ValueKind == JsonValueKind.Number
+                    && sizeValue.TryGetInt64(out long bytes) ? bytes : 0;
+                var digest = Regex.Match(StringOf(asset, "digest"), "^sha256:([0-9a-fA-F]{64})$");
+                string? sha256 = digest.Success ? digest.Groups[1].Value.ToLowerInvariant() : null;
+                files.Add(new(StringOf(asset, "name"), at, size, sha256));
             }
-        return new(Normalize(version), tag, Text("name"), url, Text("body").Replace("\r\n", "\n").Replace("\n", "\r\n"), files);
+        string notes = Text("body").Replace("\r\n", "\n").Replace("\n", "\r\n");
+        return new(Normalize(version), tag, Text("name"), url, notes, files);
     }
+    /// <summary>JSON のオブジェクトの文字列の値（なければ ""）。</summary>
+    static string StringOf(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
     /// <summary>https の github.com で、正規化したパスがこう始まるアドレスなら、その正規化したもの。</summary>
     static string? Within(string url, string path) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.Host == "github.com" &&
-        uri.AbsolutePath.StartsWith(path, StringComparison.Ordinal) ? uri.AbsoluteUri : null;
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.Host == "github.com"
+        && uri.AbsolutePath.StartsWith(path, StringComparison.Ordinal)
+            ? uri.AbsoluteUri
+            : null;
     /// <summary>今の版より新しいか。</summary>
     internal static bool IsNewer(Release release) => release.Version > Current;
     /// <summary>最新リリースを問い合わせる（10 秒まで）。</summary>
@@ -126,9 +150,13 @@ internal static class UpdateCheck
     /// <param name="processFolder">動いている exe のフォルダ（開発中のビルドを見分ける。省くと今のプロセスのもの）</param>
     internal static UpdateWay Way(Release release, string programFolder, string? processFolder = null) {
         programFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(programFolder));
-        processFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(processFolder ?? Path.GetDirectoryName(Environment.ProcessPath) ?? "."));
+        processFolder ??= Path.GetDirectoryName(Environment.ProcessPath) ?? ".";
+        processFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(processFolder));
         // A build run from the source tree is never written over.
-        if (!string.Equals(programFolder, processFolder, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        var pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!string.Equals(programFolder, processFolder, pathComparison))
             return UpdateWay.Page;
         bool installed = AppFolders.IsInstalled(programFolder);
         if (OperatingSystem.IsWindows())
@@ -138,8 +166,12 @@ internal static class UpdateCheck
         if (installed)
             return UpdateWay.DebCommand;
         // install.sh puts the program in <home>/Emulator and is run again over it.
-        return Path.GetFileName(programFolder) == "Emulator" && System.IO.File.Exists(Path.Combine(programFolder, "pokecom-e500")) &&
-            release.File(LinuxArchive) is not null && System.IO.File.Exists("/bin/sh") && Writable(programFolder) ? UpdateWay.Script : UpdateWay.Page;
+        bool byInstallScript = Path.GetFileName(programFolder) == "Emulator"
+            && System.IO.File.Exists(Path.Combine(programFolder, "pokecom-e500"))
+            && release.File(LinuxArchive) is not null
+            && System.IO.File.Exists("/bin/sh")
+            && Writable(programFolder);
+        return byInstallScript ? UpdateWay.Script : UpdateWay.Page;
     }
     static bool Writable(string folder) {
         string probe = Path.Combine(folder, $".update-{Environment.ProcessId}");
@@ -147,22 +179,26 @@ internal static class UpdateCheck
             System.IO.File.WriteAllText(probe, "");
             System.IO.File.Delete(probe);
             return true;
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return false;
+        }
     }
     // A new folder for each download, made for this user only (0700 on Linux and macOS):
     // /tmp is shared, and a folder of a fixed name there could be made by someone else
     // first, who could then swap the files before they are run.
     // ダウンロードごとに、自分だけが使える新しいフォルダを作る（/tmp は共有なので、決まった名前は使わない）。
     /// <summary>ダウンロードを置く新しいフォルダを作る（一時フォルダの中、利用者だけが使える）。</summary>
-    internal static string NewDownloadFolder() => Directory.CreateTempSubdirectory("PockeComE500-update-").FullName;
+    internal static string NewDownloadFolder() =>
+        Directory.CreateTempSubdirectory(DownloadFolderPrefix).FullName;
+    const string DownloadFolderPrefix = "PockeComE500-update-";
     /// <summary>SHA-256 の一覧（`ハッシュ *名前` の行）から、ファイルのハッシュを探す。</summary>
     /// <param name="name">ファイルの名前</param>
     /// <param name="sums">一覧の中身</param>
     internal static string? HashIn(string name, string sums) {
         foreach (var line in sums.Split('\n')) {
-            var m = Regex.Match(line.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
-            if (m.Success && m.Groups[2].Value.Trim() == name)
-                return m.Groups[1].Value.ToLowerInvariant();
+            var match = Regex.Match(line.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
+            if (match.Success && match.Groups[2].Value.Trim() == name)
+                return match.Groups[1].Value.ToLowerInvariant();
         }
         return null;
     }
@@ -174,18 +210,22 @@ internal static class UpdateCheck
     /// <param name="cancel">やめるとき</param>
     /// <returns>置いたファイルのパス</returns>
     /// <exception cref="InvalidDataException">確かめる SHA-256 がない、または合わない</exception>
-    internal static async Task<string> DownloadAsync(Release release, ReleaseFile file, string folder, IProgress<double>? progress, CancellationToken cancel) {
+    internal static async Task<string> DownloadAsync(
+        Release release, ReleaseFile file, string folder, IProgress<double>? progress, CancellationToken cancel) {
         using var http = Client(TimeSpan.FromMinutes(30));
         string? expected = file.Sha256;
         if (expected is null && release.File(Sums) is { } sums)
             expected = HashIn(file.Name, await http.GetStringAsync(sums.Url, cancel));
         if (expected is null)
-            throw new InvalidDataException(L.T($"{file.Name} を確かめる SHA-256 がリリースにありません。ダウンロードのページから入れてください。", $"The release gives no SHA-256 to check {file.Name} with. Get it from the download page."));
+            throw new InvalidDataException(L.T(
+                $"{file.Name} を確かめる SHA-256 がリリースにありません。ダウンロードのページから入れてください。",
+                $"The release gives no SHA-256 to check {file.Name} with. Get it from the download page."));
         using var response = await http.GetAsync(file.Url, HttpCompletionOption.ResponseHeadersRead, cancel);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(cancel);
         // The name is the release's own, kept to its last part.
-        return await SaveVerified(stream, file.Size, expected, Path.Combine(folder, Path.GetFileName(file.Name)), progress, cancel);
+        string target = Path.Combine(folder, Path.GetFileName(file.Name));
+        return await SaveVerified(stream, file.Size, expected, target, progress, cancel);
     }
     /// <summary>流れてくる中身をファイルに書き、大きさと SHA-256 が合ったときだけ残す。</summary>
     /// <param name="source">中身</param>
@@ -195,25 +235,28 @@ internal static class UpdateCheck
     /// <param name="progress">進み（0〜1）</param>
     /// <param name="cancel">やめるとき</param>
     /// <exception cref="InvalidDataException">大きさか SHA-256 が合わない（ファイルは残さない）</exception>
-    internal static async Task<string> SaveVerified(Stream source, long size, string sha256, string target, IProgress<double>? progress, CancellationToken cancel) {
+    internal static async Task<string> SaveVerified(
+        Stream source, long size, string sha256, string target, IProgress<double>? progress, CancellationToken cancel) {
         string part = target + ".part";
         try {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long done = 0;
             await using (var to = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None)) {
                 var buffer = new byte[81920];
-                int n;
-                while ((n = await source.ReadAsync(buffer, cancel)) > 0) {
-                    await to.WriteAsync(buffer.AsMemory(0, n), cancel);
-                    hash.AppendData(buffer, 0, n);
-                    done += n;
+                int read;
+                while ((read = await source.ReadAsync(buffer, cancel)) > 0) {
+                    await to.WriteAsync(buffer.AsMemory(0, read), cancel);
+                    hash.AppendData(buffer, 0, read);
+                    done += read;
                     if (size > 0)
                         progress?.Report(Math.Min(1, (double)done / size));
                 }
             }
             string got = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             if (size > 0 && done != size || !string.Equals(got, sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException(L.T($"ダウンロードした {Path.GetFileName(target)} が、リリースのものと合いません（SHA-256 か大きさが違います）。使わずに消しました。", $"The downloaded {Path.GetFileName(target)} does not match the release (its SHA-256 or size differs). It was deleted, not used."));
+                throw new InvalidDataException(L.T(
+                    $"ダウンロードした {Path.GetFileName(target)} が、リリースのものと合いません（SHA-256 か大きさが違います）。使わずに消しました。",
+                    $"The downloaded {Path.GetFileName(target)} does not match the release (its SHA-256 or size differs). It was deleted, not used."));
             System.IO.File.Move(part, target, true);
             return target;
         } finally {
@@ -236,26 +279,27 @@ internal static class UpdateCheck
     /// <param name="release">新しい版</param>
     /// <param name="progress">ダウンロードの進み（0〜1）</param>
     /// <param name="cancel">やめるとき</param>
-    internal static async Task StartInstallerAsync(Release release, IProgress<double>? progress, CancellationToken cancel) {
-        var file = release.File(WindowsSetup) ?? throw new InvalidOperationException(L.T("このリリースにはインストーラーがありません。", "This release has no installer."));
+    internal static async Task StartInstallerAsync(
+        Release release, IProgress<double>? progress, CancellationToken cancel) {
+        var file = release.File(WindowsSetup)
+            ?? throw new InvalidOperationException(L.T("このリリースにはインストーラーがありません。", "This release has no installer."));
         // The installers of earlier updates (this user's temp folder on Windows) go first;
         // this one stays, as it runs after the emulator has closed.
         // 前の更新のインストーラー（Windows は利用者ごとの一時フォルダ）は消す。今回のものは、閉じたあとに動くので残す。
         if (OperatingSystem.IsWindows())
-            foreach (var old in Directory.EnumerateDirectories(Path.GetTempPath(), "PockeComE500-update-*"))
-                try {
-                    Directory.Delete(old, true);
-                } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            foreach (var old in Directory.EnumerateDirectories(Path.GetTempPath(), DownloadFolderPrefix + "*"))
+                DeleteFolder(old);
         string folder = NewDownloadFolder(), path;
         try {
             path = await DownloadAsync(release, file, folder, progress, cancel);
-        } catch { try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } throw; }
+        } catch {
+            DeleteFolder(folder);
+            throw;
+        }
         // Closed just as the download ended: the installer is not started.
         // ダウンロードが終わったところで閉じられたら、インストーラーは起動しない。
         if (cancel.IsCancellationRequested) {
-            try {
-                Directory.Delete(folder, true);
-            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            DeleteFolder(folder);
             cancel.ThrowIfCancellationRequested();
         }
         MarkFromInternet(path, file.Url);
@@ -268,32 +312,57 @@ internal static class UpdateCheck
     /// <param name="cancel">やめるとき（ダウンロードのあいだだけ）</param>
     /// <returns>install.sh の出力</returns>
     /// <exception cref="InvalidOperationException">install.sh が失敗した</exception>
-    internal static async Task<string> RunInstallScriptAsync(Release release, string programFolder, IProgress<double>? progress, CancellationToken cancel) {
-        var file = release.File(LinuxArchive) ?? throw new InvalidOperationException(L.T("このリリースには Linux 用のファイルがありません。", "This release has no Linux file."));
+    internal static async Task<string> RunInstallScriptAsync(
+        Release release, string programFolder, IProgress<double>? progress, CancellationToken cancel) {
+        var file = release.File(LinuxArchive)
+            ?? throw new InvalidOperationException(L.T(
+                "このリリースには Linux 用のファイルがありません。",
+                "This release has no Linux file."));
         string folder = NewDownloadFolder();
         try {
             string archive = await DownloadAsync(release, file, folder, progress, cancel);
             // The script of the same release, as the one-line install fetches it (that one from main).
             string script = Path.Combine(folder, "install.sh");
+            string scriptUrl = $"https://raw.githubusercontent.com/{Repository}/{release.Tag}/install.sh";
             using (var http = Client(TimeSpan.FromSeconds(60)))
-                await System.IO.File.WriteAllTextAsync(script, await http.GetStringAsync($"https://raw.githubusercontent.com/{Repository}/{release.Tag}/install.sh", cancel), cancel);
-            var start = new ProcessStartInfo("/bin/sh") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            foreach (var a in (string[])[script, "--emulator", archive])
-                start.ArgumentList.Add(a);
-            start.Environment["POCKECOM_HOME"] = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(programFolder));
+                await System.IO.File.WriteAllTextAsync(script, await http.GetStringAsync(scriptUrl, cancel), cancel);
+            var start = new ProcessStartInfo("/bin/sh") {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+            foreach (var arg in (string[])[script, "--emulator", archive])
+                start.ArgumentList.Add(arg);
+            string? home = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(programFolder));
+            start.Environment["POCKECOM_HOME"] = home;
             start.Environment["E500_LANG"] = L.En ? "en" : "ja";
             using var process = Process.Start(start) ?? throw new InvalidOperationException("/bin/sh");
             var output = new StringBuilder();
-            var reads = new[] { process.StandardOutput, process.StandardError }.Select(async r => { string? line; while ((line = await r.ReadLineAsync()) != null) lock (output) output.AppendLine(line); }).ToArray();
+            var reads = new[] { process.StandardOutput, process.StandardError }
+                .Select(reader => CollectLines(reader, output))
+                .ToArray();
             await process.WaitForExitAsync();
             await Task.WhenAll(reads);
             if (process.ExitCode != 0)
-                throw new InvalidOperationException(L.T("更新できませんでした（install.sh が失敗しました）。\n", "The update failed (install.sh failed).\n") + output.ToString().Trim());
+                throw new InvalidOperationException(L.T(
+                    "更新できませんでした（install.sh が失敗しました）。\n",
+                    "The update failed (install.sh failed).\n") + output.ToString().Trim());
             return output.ToString().Trim();
         } finally {
-            try {
-                Directory.Delete(folder, true);
-            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            DeleteFolder(folder);
         }
+    }
+    /// <summary>流れてくる行を、終わるまで output に足す（標準出力と標準エラーが同時に書くので lock する）。</summary>
+    static async Task CollectLines(StreamReader reader, StringBuilder output) {
+        string? line;
+        while ((line = await reader.ReadLineAsync()) != null)
+            lock (output)
+                output.AppendLine(line);
+    }
+    /// <summary>フォルダを中身ごと消す（使用中などで消せなければそのまま）。</summary>
+    static void DeleteFolder(string folder) {
+        try {
+            Directory.Delete(folder, true);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

@@ -11,7 +11,8 @@ internal sealed partial class PrinterPaper
     internal void Pixels(int[] pixels, byte[] font, int top, int height) {
         Array.Fill(pixels, unchecked((int)0xffffffff), 0, Width * height);
         int ink = unchecked((int)0xff282830);
-        int first = Math.Max(0, (top - Margin) / LineHeight), last = Math.Min(lines.Count - 1, (top + height - Margin) / LineHeight);
+        int first = Math.Max(0, (top - Margin) / LineHeight);
+        int last = Math.Min(lines.Count - 1, (top + height - Margin) / LineHeight);
         for (int row = first; row <= last; row++) {
             var line = lines[row];
             for (int col = 0; col < Math.Min(Columns, line.Length); col++) {
