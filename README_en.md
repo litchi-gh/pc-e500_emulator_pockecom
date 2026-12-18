@@ -156,6 +156,15 @@ What follows is for Windows.
 2. Put the ROM dumped from your machine (with [ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md), for one) in the data folder's `rom`. "Open the data folder" in the right-click menu opens it.
 3. Start it, press **PF1** (F1 on the PC) to initialise memory, then **BASIC** (F7).
 
+## What is new in 0.4.0 (since 0.3.0)
+
+- **15-pin serial**: files and text can go between the machine's `COM:` and the PC. Through a COM port of the PC it also talks to a real machine (a level converter is needed). The command line and MCP have it too.
+- **LCD**: there is a new choice, "Afterimage like the real LCD". The trail behind moving things, and grey made by blinking, look closer to the real machine. The LCD's colour is less yellow.
+- **Case looks**: there are now nine models. With "Auto (from the ROM)" the case is that of the ROM you open.
+- **Models**: the ROM of the PC-E500BL(PJ) (6.2) is supported.
+- **Windows**: the window is now built the same way as on Ubuntu. What it does and how you use it have not changed.
+- **Fixes**: a restart could come up with another ROM, and on Ubuntu some errors were not shown.
+
 ## What is new in 0.3.0 (since 0.2.1)
 
 - **CALL address of a BIN**: loading a BIN with Load program now finds the address to CALL: the run address in the file's header, a `CALL &H…` in the BASIC program in RAM, or a guess from the BIN's contents. With "Run after loading" ticked it runs the BIN with `CALL` (asking first when the address is a guess). For 93 of 95 BINs that were once handed round, the guess was the address in their manuals.

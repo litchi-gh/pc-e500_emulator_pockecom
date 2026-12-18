@@ -8,7 +8,7 @@
     <RootNamespace>PokeCom</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Product>PC-E500 Emulator (PokeComE500)</Product>
     <!-- The exe's icon and manifest, used on Windows (the shortcuts, the installer's uninstall entry).
          exe のアイコンとマニフェスト（Windows で使う。ショートカット、アンインストールの一覧）。 -->
