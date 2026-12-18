@@ -13,8 +13,11 @@ internal interface IKeyInput
         get;
     }
     /// <summary>キーを1回押して離す操作を待ち行列に入れ、すぐに始める。</summary>
+    /// <param name="code">本体のキーコード（Keyboard.Codes の値）。</param>
     void Tap(int code);
     /// <summary>文字列をキー入力として送る。</summary>
+    /// <param name="value">送る文字列（4096文字まで）。</param>
+    /// <returns>結果のメッセージ（送った文字数、または送れない理由。表示中の言語）。</returns>
     string Paste(string value);
 }
 
@@ -39,8 +42,15 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     // key leaves. The 8000 that both used to be is half a scan, so whichever
     // keystroke the scan phase fell on lost its SHIFT: pasting LOAD M "X:TETRIS.BIN"
     // dropped the closing quote to a bare W, and typing quotes gave one W in four.
+    /// <summary>本体の CPU のクロック（Hz）。実時間を本体のサイクル数にするのに使う。</summary>
     internal const int CpuHz = 768000;
+    /// <summary>
+    /// キーを押したまま保つサイクル数、離したまま保つサイクル数、モードを変えるキー（BASIC・MENU・F1）のあとに足して待つサイクル数。
+    /// </summary>
     internal const int KeyDownCycles = 18000, KeyUpCycles = 24000, ModeSettleCycles = 200000;
+    /// <summary>
+    /// 画面でクリックした SHIFT・CTRL を離すまでのサイクル数、キーより前に SHIFT・CTRL を押しておくサイクル数、キーのあとも押しておくサイクル数。
+    /// </summary>
     internal const int ModifierCycles = 7500, ShiftLeadCycles = 18000, ShiftTailCycles = 18000;
     /// <summary>待ち行列：キーコード、押すか離すか、その状態を保つサイクル数。</summary>
     public Queue<(int Code, bool Down, int Cycles)> Queue { get; } = new();
@@ -58,12 +68,20 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     public bool Idle => Queue.Count == 0 && Wait == 0;
     /// <summary>送り終えるまでのサイクル数。</summary>
     internal int Backlog => Wait + Queue.Sum(x => x.Cycles);
+    /// <summary>SHIFT のキーコード。</summary>
     static int Shift => Keyboard.Codes["SHIFT"];
+    /// <summary>モードを変えるキー（BASIC・MENU・F1）か。離したあと、ROM が切り替わるのを待つ。</summary>
+    /// <param name="code">キーコード。</param>
+    /// <returns>BASIC・MENU・F1 なら <c>true</c>。</returns>
     static bool ChangesMode(int code) =>
         code == Keyboard.Codes["BASIC"] || code == Keyboard.Codes["MENU"] || code == Keyboard.Codes["F1"];
+    /// <summary>キーコードからキーの名前（Keyboard.Matrix の名前、画面のキーの名前）。</summary>
+    /// <param name="code">キーコード（行×8＋列）。</param>
+    /// <returns>キーの名前。</returns>
     static string NameOf(int code) => Keyboard.Matrix[code / 8][code % 8];
     /// <summary>キーを1回押して離す操作を待ち行列に入れ、すぐに始める。</summary>
     /// <param name="code">キーコード</param>
+    /// <remarks>本体がないか受け付けない間は何もしない。画面でクリックして押したままの SHIFT・CTRL は、このキーのあとに離す。</remarks>
     public void Tap(int code) {
         if (getCore() is null || blocked())
             return;
@@ -85,6 +103,8 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     // Held down, it reached the first key of a Ctrl+V paste, and stayed down
     // after a Ctrl+letter that sent nothing.
     /// <summary>modifier（SHIFT・CTRL）を押したまま code のキーを押す操作を待ち行列に入れる。</summary>
+    /// <param name="modifier">一緒に押す SHIFT か CTRL のキーコード。</param>
+    /// <param name="code">キーコード。</param>
     internal void TapWith(int modifier, int code) {
         Queue.Enqueue((modifier, true, ShiftLeadCycles));
         Tap(code);
@@ -114,6 +134,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     }
     /// <summary>前のキーの時間が過ぎていれば、待ち行列の次の操作を本体へ送る。</summary>
     /// <returns>送ったか</returns>
+    /// <remarks>送ったら、そのキーの保つサイクル数を <see cref="Wait"/> にし、画面のキーの見た目も変える。</remarks>
     internal bool Next() {
         if (getCore() is not { } core || Wait != 0 || !Queue.TryDequeue(out var key))
             return false;
@@ -126,6 +147,10 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     // be sent as taps (and thinned so they never piled up); now the key is simply
     // held, and the repeats are ignored, so nothing can pile up behind a held key.
     /// <summary>本体のキーを押し、by が離されるまで押したままにする（modifier は一緒に押す SHIFT・CTRL、なければ -1）。</summary>
+    /// <remarks>同じ by でもう押したままなら何もしない（PC のキーのリピートを捨てる）。離すのは <see cref="Unhold"/>。</remarks>
+    /// <param name="by">押したままにしている元（PC のキー、コントローラーの操作）。</param>
+    /// <param name="code">本体のキーコード。</param>
+    /// <param name="modifier">一緒に押す SHIFT か CTRL のキーコード（なければ -1）。</param>
     internal void Hold(TBy by, int code, int modifier) {
         if (getCore() is null || blocked() || Holding.ContainsKey(by))
             return;
@@ -137,6 +162,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
         Next();
     }
     /// <summary>by で押したままにしていた本体のキーを離す。</summary>
+    /// <param name="by">押したままにしている元（押していなければ何もしない）。</param>
     internal void Unhold(TBy by) {
         if (!Holding.Remove(by, out var held))
             return;
@@ -177,8 +203,11 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     // any stretch the machine runs the cycles it was given and no more.
     // 命令は途中で止まらない（WAIT は1つで最大 65,535 サイクル）。行き過ぎた分を次の実行から引き、
     // 本体が実時間より先に進まないようにする（進むと音が再生より多く作られ、余りが捨てられてざらつく）。
+    /// <summary>前の <see cref="Run"/> で、言われたサイクル数を超えて進んだ分（次の実行から引く）。</summary>
     long overrun;
     /// <summary>待ち行列を進めながら、CPU を cycles サイクル実行する（前の実行で行き過ぎた分を引く）。</summary>
+    /// <remarks>UI のスレッドからコマごとに呼ぶ。キーの保つ時間の切れ目で区切って実行し、そのたびに次のキーを送る。本体がなければ何もしない。</remarks>
+    /// <param name="cycles">実行するサイクル数。</param>
     internal void Run(int cycles) {
         if (getCore() is not { } core)
             return;
@@ -196,6 +225,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
         overrun = -cyclesLeft;
     }
     /// <summary>1文字を本体のキー操作に変えて待ち行列に入れる。</summary>
+    /// <remarks>SHIFT で出す文字は、SHIFT を押したままキーを押す（<see cref="TapWith"/>）。</remarks>
     /// <param name="character">文字</param>
     /// <returns>対応するキーがあったか</returns>
     internal bool Character(char character) {
@@ -208,6 +238,9 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
         return true;
     }
     /// <summary>1文字に当たる本体のキーと、一緒に押す SHIFT（なければ -1）。</summary>
+    /// <param name="character">文字（英字は大文字と同じキー。空白は SPACE）。</param>
+    /// <param name="code">本体のキーコード（なければ 0）。</param>
+    /// <param name="modifier">一緒に押す SHIFT のキーコード（要らなければ -1）。</param>
     /// <returns>対応するキーがあったか</returns>
     internal static bool CharacterKey(char character, out int code, out int modifier) {
         modifier = -1;
@@ -224,6 +257,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     /// <summary>文字列をキー入力として送る（改行は ENTER、タブは空白4つ、対応しない文字は省く）。</summary>
     /// <param name="value">貼り付ける文字列（4096文字まで）</param>
     /// <returns>結果のメッセージ</returns>
+    /// <remarks>本体がない、一時停止中、4096文字を超えるときは何も送らず、その理由を返す。</remarks>
     public string Paste(string value) {
         if (getCore() is null)
             return L.T("ROMが読み込まれていません。", "No ROM is loaded.");

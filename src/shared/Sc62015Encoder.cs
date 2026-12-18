@@ -6,18 +6,42 @@ using System.Text.RegularExpressions;
 
 namespace E500Assembler;
 
+/// <summary>SC62015 の命令1つを機械語にする（pc-e500_tools のアセンブラの写し）。</summary>
+/// <remarks>使い方：1命令ごとに作り、<see cref="Encode"/> を1回呼ぶ（作ったバイトを中に持つので、使い回さない）。</remarks>
+/// <param name="evaluate">オペランドの式を値にする関数。</param>
+/// <param name="pc">命令の番地（相対分岐と 64KB の境目の判定に使う）。</param>
+/// <param name="strict">true なら、値が入りきらない・分岐が届かないなどを <see cref="AssemblyException"/> にする。false なら下位のビットだけを使う。</param>
+/// <param name="lowLabel">
+/// 式が、00000h〜0FFFFh にあるラベルかを答える関数（なければ null）。JP・JR の行き先が 0FFFFh 以下のとき、
+/// true なら 00000h〜0FFFFh の番地、そうでなければ命令と同じ 64KB の中の番地とみなす。
+/// </param>
 internal sealed class InstructionEncoder(
     Func<string, long> evaluate,
     int pc,
     bool strict,
     Func<string, bool>? lowLabel = null)
 {
+    /// <summary>レジスタの番号（0〜7）ごとの名前。</summary>
     private static readonly string[] Registers = ["A", "IL", "BA", "I", "X", "Y", "U", "S"];
+    /// <summary>オペランドのない命令と、その1バイトの機械語。</summary>
     private static readonly Dictionary<string, int> Fixed = new() {
         ["NOP"] = 0x00, ["RETI"] = 0x01, ["RET"] = 0x06, ["RETF"] = 0x07,
         ["SC"] = 0x97, ["RC"] = 0x9f, ["TCL"] = 0xce, ["HALT"] = 0xde, ["OFF"] = 0xdf,
         ["WAIT"] = 0xef, ["IR"] = 0xfe, ["INT"] = 0xfe, ["RESET"] = 0xff
     };
+    /// <summary>読み取ったオペランド1つ。</summary>
+    /// <param name="Kind">
+    /// 種類。R：レジスタ、B・F・IMR：そのレジスタ、M：内部メモリ ( )、ER：レジスタで指す外部メモリ [X] など、
+    /// EI：内部メモリの番地で指す外部メモリ [(n)]、EA：番地で指す外部メモリ [n]、V：値。
+    /// </param>
+    /// <param name="Text">式の文字列（M なら変位か番地、EA なら番地、V なら値。R などは書いたまま）。</param>
+    /// <param name="Reg">レジスタの番号（0〜7。なければ -1）。</param>
+    /// <param name="Mode">M の番地の形（0 (n)、1 (BP+n)、2 (PX/PY+n)、3 (BP+PX/PY)）。</param>
+    /// <param name="Index">
+    /// M なら使うポインタ（0 なし、1 PX、2 PY）。ER・EI ならモードのバイトの上位（0 そのまま、20h 後で増やす、30h 先に減らす、80h ＋変位、C0h −変位）。
+    /// </param>
+    /// <param name="Offset">ER・EI の変位の式（符号付き。なければ null）。</param>
+    /// <param name="Inner">EI の番地を持つ内部メモリのオペランド。</param>
     private sealed record Operand(
         string Kind,
         string Text,
@@ -26,24 +50,43 @@ internal sealed class InstructionEncoder(
         int Index = 0,
         string? Offset = null,
         Operand? Inner = null);
+    /// <summary>この命令の内部メモリのオペランド（出てきた順。PRE を決めるのに使う）。</summary>
     private readonly List<Operand> internalOperands = [];
+    /// <summary>作っている機械語（PRE は最後に先頭へ入れる）。</summary>
     private readonly List<byte> bytes = [];
+    /// <summary>バイトを機械語の後ろに加える。</summary>
+    /// <param name="values">加える値（下位 8 ビットを使う）。</param>
     private void Emit(params int[] values) {
         foreach (int v in values)
             bytes.Add((byte)v);
     }
+    /// <summary>式を値にし、strict なら <paramref name="bits"/> ビットに入るかを確かめる。</summary>
+    /// <param name="s">式。</param>
+    /// <param name="bits">ビット数。</param>
+    /// <param name="signed">true なら負の値（−2^(bits−1) まで）も認める。</param>
+    /// <returns>式の値（切り詰めない）。</returns>
+    /// <exception cref="AssemblyException">strict で、値が入りきらない。</exception>
     private long Value(string s, int bits, bool signed = false) {
         long v = evaluate(s);
         if (strict && (v < (signed ? -(1L << (bits - 1)) : 0) || v >= (1L << bits)))
             throw new AssemblyException($"Value {v} does not fit in {bits} bits");
         return v;
     }
+    /// <summary>式の値を、下位から (bits+7)/8 バイトで機械語に加える。</summary>
+    /// <param name="s">式。</param>
+    /// <param name="bits">ビット数（8・16・20）。</param>
+    /// <param name="signed">true なら負の値も認める。</param>
+    /// <exception cref="AssemblyException">strict で、値が入りきらない。</exception>
     private void Immediate(string s, int bits, bool signed = false) {
         long v = Value(s, bits, signed);
         v &= (1L << bits) - 1;
         for (int i = 0; i < (bits + 7) / 8; i++)
             Emit((int)(v >> (8 * i)));
     }
+    /// <summary>オペランドの文字列を読み取る。</summary>
+    /// <param name="text">オペランド（例：<c>A</c>、<c>(BP+10h)</c>、<c>[X++]</c>、<c>[(20h)+3]</c>、<c>[0B0000h]</c>、<c>#12</c>）。</param>
+    /// <returns>読み取ったオペランド。どれにも当たらなければ値（V。先頭の # は除く）。</returns>
+    /// <exception cref="AssemblyException">外部メモリの書き方が正しくない（自動増減と変位の併用、閉じない括弧、X・Y・U・S 以外のレジスタなど）。</exception>
     private Operand Parse(string text) {
         string s = Regex.Replace(text.ToUpperInvariant(), @"\s+", "");
         int r = Array.IndexOf(Registers, s);
@@ -93,6 +136,9 @@ internal sealed class InstructionEncoder(
         }
         return new("V", text.StartsWith('#') ? text[1..] : text);
     }
+    /// <summary>内部メモリのオペランドの、( ) の中を読み取る。</summary>
+    /// <param name="text">( ) の中（例：<c>BP+10h</c>、<c>PX-2</c>、<c>BP+PY</c>、<c>0ECh</c>）。</param>
+    /// <returns>種類 M のオペランド（Text は変位か番地の式）。</returns>
     private static Operand Internal(string text) {
         string s = Regex.Replace(text.ToUpperInvariant(), @"\s+", "");
         if (s is "BP+PX" or "PX+BP")
@@ -109,11 +155,23 @@ internal sealed class InstructionEncoder(
         }
         return new("M", text, Mode: 0);
     }
+    /// <summary>内部メモリのオペランドの1バイト（番地か変位）を加え、PRE を決めるために覚える。</summary>
+    /// <param name="o">種類 M のオペランド。</param>
+    /// <exception cref="AssemblyException">strict で、値が 8 ビットに入らない。</exception>
     private void Mem(Operand o) {
         internalOperands.Add(o);
         Immediate(o.Text, 8, o.Mode is 1 or 2);
     }
+    /// <summary>レジスタの幅。</summary>
+    /// <param name="r">レジスタの番号。</param>
+    /// <returns>ビット数：A・IL は 8、BA・I は 16、X・Y・U・S は 20。</returns>
     private static int Width(int r) => r < 2 ? 8 : r < 4 ? 16 : 20;
+    /// <summary>外部メモリを使う命令を、オペコード・モードのバイト・内部メモリ・変位の順に加える。</summary>
+    /// <param name="opcode">オペコード。</param>
+    /// <param name="ext">外部メモリのオペランド（ER・EI・EA）。</param>
+    /// <param name="memory">一緒に使う内部メモリのオペランド（なければ null）。</param>
+    /// <param name="store">外部メモリへ書く向きか（内部メモリのバイトの並ぶ順が変わる）。</param>
+    /// <exception cref="AssemblyException">strict で、変位が 255 を超える。</exception>
     private void External(int opcode, Operand ext, Operand? memory = null, bool store = false) {
         Emit(opcode);
         if (ext.Kind == "EA") {
@@ -141,6 +199,11 @@ internal sealed class InstructionEncoder(
         if (ext.Offset != null)
             Emit((int)magnitude);
     }
+    /// <summary>命令1つを機械語にする。内部メモリの番地の形が (BP+n) 以外なら PRE を先頭に付ける。</summary>
+    /// <param name="mnemonic">ニーモニック（大文字・小文字は問わない）。PRE も書ける。</param>
+    /// <param name="arguments">オペランドの文字列（1つずつ。ここでは <see cref="E500Disassembler.DecodedLine.Operands"/>）。</param>
+    /// <returns>機械語（PRE を含む）。</returns>
+    /// <exception cref="AssemblyException">知らない命令・オペランドの組、値が入りきらない、分岐が届かないなど。</exception>
     public byte[] Encode(string mnemonic, string[] arguments) {
         string m = mnemonic.ToUpperInvariant();
         if (Fixed.TryGetValue(m, out int fixedCode)) {
@@ -176,6 +239,11 @@ internal sealed class InstructionEncoder(
         }
         return bytes.ToArray();
     }
+    /// <summary>オペランド1つの命令（JP・JR・CALL・PUSH・POP・INC・DEC・シフトなど）を加える。</summary>
+    /// <param name="m">ニーモニック（大文字）。</param>
+    /// <param name="x">オペランド。</param>
+    /// <returns>書けたら true。この命令とオペランドの組がなければ false。</returns>
+    /// <exception cref="AssemblyException">strict で、分岐が 64KB の境目をまたぐ、相対分岐が ±255 を超える、値が入りきらない。</exception>
     private bool Unary(string m, Operand x) {
         if (m is "JP" or "JPZ" or "JPNZ" or "JPC" or "JPNC" or "CALL" or "JPF" or "CALLF") {
             if (m == "JP" && x.Kind == "M") {
@@ -299,6 +367,12 @@ internal sealed class InstructionEncoder(
         }
         return false;
     }
+    /// <summary>オペランド2つの命令（MV 系・算術・論理・比較・EX・ADCL など・PMDF）を加える。</summary>
+    /// <param name="m">ニーモニック（大文字）。</param>
+    /// <param name="d">1つ目（書き込み先）のオペランド。</param>
+    /// <param name="s">2つ目（元）のオペランド。</param>
+    /// <returns>書けたら true。この命令とオペランドの組がなければ false。</returns>
+    /// <exception cref="AssemblyException">strict で、値が入りきらない。</exception>
     private bool Binary(string m, Operand d, Operand s) {
         bool dm = d.Kind == "M", sm = s.Kind == "M", dr = d.Kind == "R", sr = s.Kind == "R", imm = s.Kind == "V";
         bool da = dr && d.Reg == 0, sa = sr && s.Reg == 0;

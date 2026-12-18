@@ -15,26 +15,41 @@ namespace PokeCom;
 /// <summary>シリアルで送受信する文字の変換。</summary>
 internal static class SioText
 {
+    /// <summary>
+    /// Form：速さ・パリティ・語長・ストップビット、Mode：開いているか・XON/XOFF・シフト、Delimiter：行末、EndOfFile：EOF のコード。
+    /// OPEN が UART に写す作業域の番地。
+    /// </summary>
     const int Form = 0xbfd33, Mode = 0xbfd34, Delimiter = 0xbfd3b, EndOfFile = 0xbfd3c;
+    /// <summary>BFD33h のビット 4〜6 の値ごとの速さ（ボー。0 はなし）。</summary>
     static readonly int[] Bauds = [0, 300, 600, 1200, 2400, 4800, 9600, 0];
     /// <summary>本体の設定の行末（CR、LF、CR LF）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>BFD3Bh の下位2ビットが 2 なら 0Ah、3 なら 0Dh 0Ah、ほかは 0Dh。</returns>
     internal static byte[] LineEnd(Core core) => (core.Dump(Delimiter, 1)[0] & 3) switch {
         2 => [0x0a],
         3 => [0x0d, 0x0a],
         _ => [0x0d]
     };
     /// <summary>本体の設定の EOF のコード。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>BFD3Ch の値。</returns>
     internal static byte EndOfFileCode(Core core) => core.Dump(EndOfFile, 1)[0];
     /// <summary>語長 7 ビットでシフト（S）を指定しているか（80h 以上を SO・SI で包む）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>BFD33h のビット 1（語長 7）と BFD34h のビット 0（シフト）がどちらも立っていれば true。</returns>
     internal static bool Shifted(Core core) {
         var settings = core.Dump(Form, 2);
         return (settings[0] & 2) != 0 && (settings[1] & 1) != 0;
     }
     /// <summary>XON/XOFF を使う設定か（受信・送信のどちらか）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>BFD34h のビット 2 か 1 が立っていれば true。</returns>
     internal static bool XonXoff(Core core) => (core.Dump(Mode, 1)[0] & 6) != 0;
     /// <summary>
     /// 本体の設定の速さ（0 は「なし」）、語長、パリティ（0 なし、1 奇数、2 偶数）、ストップビット（BFD33h）。
     /// </summary>
+    /// <param name="core">本体。</param>
+    /// <returns>速さ（ボー。0 はなし）、語長（7 か 8）、パリティ（0 なし、1 奇数、2 偶数）、ストップビット（1 か 2）。</returns>
     internal static (int Baud, int DataBits, int Parity, int StopBits) PortForm(Core core) {
         byte form = core.Dump(Form, 1)[0];
         int parity = (form >> 2 & 3) switch {
@@ -45,6 +60,8 @@ internal static class SioText
         return (Bauds[form >> 4 & 7], (form & 2) != 0 ? 7 : 8, parity, (form & 1) != 0 ? 2 : 1);
     }
     /// <summary>本体の設定（速さ、形、行末、EOF、XON、シフト、開いているか）を読みやすく。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>例：<c>9600,N,8,1  行末 CR、EOF 1Ah（閉じています）</c>（今の言語。速さが「なし」なら ?）。</returns>
     internal static string Settings(Core core) {
         var (baud, bits, parity, stop) = PortForm(core);
         byte mode = core.Dump(Mode, 1)[0];
@@ -65,12 +82,15 @@ internal static class SioText
     // The machine's 5Ch is ¥ and 7Ch is ¦ (as the CE-126P paper shows them, PrinterPaper.ToChar); a PC's
     // backslash and bar are taken for them. The other codes are those the LCD reader knows (LcdTextDecoder).
     // 本体の 5Ch は ¥、7Ch は ¦（CE-126P の紙と同じ）。PC の \ と | もそれにする。ほかは液晶の読み取りと同じ文字。
+    /// <summary>文字から本体の文字コードを引く表（20h〜FFh のうち文字のあるもの。同じ文字は小さいコード）。</summary>
     static readonly Dictionary<char, byte> Codes = Enumerable.Range(0x20, 0xe0)
         .Select(i => (Code: (byte)i, Char: Unicode((byte)i)))
         .Where(x => x.Char is not null)
         .GroupBy(x => x.Char!.Value)
         .ToDictionary(g => g.Key, g => g.First().Code);
     /// <summary>本体の文字コードの文字（ないものは null）。</summary>
+    /// <param name="b">本体の文字コード。</param>
+    /// <returns>5Ch は ¥、7Ch は ¦、A0h は null、ほかは <see cref="LcdTextDecoder.Unicode"/> と同じ。</returns>
     static char? Unicode(byte b) => b switch {
         0x5c => '¥',
         0x7c => '¦',
@@ -78,6 +98,8 @@ internal static class SioText
         _ => LcdTextDecoder.Unicode(b)
     };
     /// <summary>1 文字を本体の文字コードにする（ないものは null）。</summary>
+    /// <param name="c">文字。</param>
+    /// <returns>文字コード。\ は 5Ch、| は 7Ch、タブは 09h。</returns>
     static byte? Code(char c) => c switch {
         '\\' => 0x5c,
         '|' => 0x7c,
@@ -88,6 +110,10 @@ internal static class SioText
     /// テキストを本体の文字コードにする。改行は本体の設定の行末にし、シフトの設定なら 80h 以上を SO・SI で包む。
     /// </summary>
     /// <exception cref="InvalidDataException">本体にない文字がある</exception>
+    /// <param name="text">テキスト（改行は CR LF・CR・LF のどれでもよい）。</param>
+    /// <param name="lineEnd">改行の代わりに入れる行末（<see cref="LineEnd"/>）。</param>
+    /// <param name="shifted">true なら 80h 以上のコードを SO（0Eh）・下位 7 ビット・SI（0Fh）にする。</param>
+    /// <returns>本体の文字コードの並び（最後の行のあとには行末を付けない）。</returns>
     internal static byte[] ToMachine(string text, byte[] lineEnd, bool shifted = false) {
         var output = new List<byte>();
         var bad = new HashSet<char>();
@@ -115,6 +141,13 @@ internal static class SioText
         return output.ToArray();
     }
     /// <summary>本体へ送るテキスト：本体の設定の行末で区切り、最後に行末と EOF のコードを付ける。</summary>
+    /// <remarks>
+    /// 先頭の BOM、末尾の 1Ah と改行は除いてから変換する。行末・EOF・シフトは本体の今の設定を読む。
+    /// 本体にない文字があれば <see cref="ToMachine"/> の例外がそのまま出る。
+    /// </remarks>
+    /// <param name="core">本体（設定を読む）。</param>
+    /// <param name="text">送るテキスト。</param>
+    /// <returns><see cref="Core.SioSend"/> に渡すバイト。</returns>
     internal static byte[] ForMachine(Core core, string text) {
         string body = text.TrimStart('﻿').TrimEnd('\x1a').TrimEnd('\r', '\n');
         var lineEnd = LineEnd(core);

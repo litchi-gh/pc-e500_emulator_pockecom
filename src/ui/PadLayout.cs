@@ -11,11 +11,25 @@ internal static class PadLayout
     // Trigger and Bumper are the caps over the top corners: their areas are only where they are, for the
     // bounds; PadPicture draws them along the body's outline.
     /// <summary>部分の形（Trigger と Bumper は上の角にかぶさる肩ボタン。Area は場所の目安で、形は PadPicture が本体の輪郭に沿って描く）。</summary>
+    /// <remarks>
+    /// <c>Round</c>：丸いボタン。<c>Arm</c>：十字キーの1方向の腕。<c>Stick</c>：スティック。
+    /// <c>Trigger</c>：奥のトリガー（LT・RT）。<c>Bumper</c>：手前の肩ボタン（LB・RB）。<c>Hub</c>：十字キーの全体（操作は受け持たない）。
+    /// </remarks>
     internal enum Shape
     {
         Round, Arm, Stick, Trigger, Bumper, Hub
     }
     /// <summary>絵の部分1つ：形、場所、受け持つ操作（最初のものを押したときに知らせる）、文字、右側か、位置の名前（位置合わせ用）、下に添える名前。</summary>
+    /// <param name="Shape">部分の形。</param>
+    /// <param name="Area">場所（<see cref="W"/>×<see cref="H"/> の座標）。</param>
+    /// <param name="Controls">
+    /// 受け持つ操作の名前（"A"、"Button3"、"LStickUp" など）。どれかが押されていれば光り、クリックすると最初のものを知らせる。
+    /// 空なら操作を受け持たない。
+    /// </param>
+    /// <param name="Label">部分に書く文字（空なら書かない）。</param>
+    /// <param name="Right">右側の部分なら <c>true</c>（右のトリガーの引き具合と右スティックの傾きを映し、肩ボタンの形を右側用にする）。</param>
+    /// <param name="Pos">位置の名前（<see cref="Positions"/> のどれか。位置合わせで光らせる。空なら決まった位置ではない）。</param>
+    /// <param name="Caption">部分の下に添える名前（空なら添えない）。</param>
     internal sealed record Part(
         Shape Shape,
         RectangleF Area,
@@ -27,6 +41,8 @@ internal static class PadLayout
     /// <summary>番号のボタンを置く位置（位置合わせで尋ねる順）。</summary>
     internal static readonly string[] Positions = ["Top", "Right", "Bottom", "Left", "LB", "RB", "LT", "RT", "Back", "Start", "LS", "RS", "Home"];
     /// <summary>位置の表示名（位置合わせの案内に使う）。</summary>
+    /// <param name="pos">位置の名前（<see cref="Positions"/> のどれか）。</param>
+    /// <returns>表示中の言語の名前。知らない位置なら <paramref name="pos"/> のまま。</returns>
     internal static string PositionName(string pos) => pos switch {
         "Top" => L.T("右の4つの上", "the top of the four"),
         "Right" => L.T("右の4つの右", "the right of the four"),
@@ -43,15 +59,26 @@ internal static class PadLayout
         "Home" => L.T("中央の下", "middle bottom"),
         _ => pos
     };
+    /// <summary>中心と半径から、円を囲む四角を作る。</summary>
+    /// <param name="x">中心の X。</param>
+    /// <param name="y">中心の Y。</param>
+    /// <param name="r">半径。</param>
+    /// <returns>円に外接する四角。</returns>
     static RectangleF Circle(float x, float y, float r) => new(x - r, y - r, r * 2, r * 2);
     /// <summary>コントローラーの絵の部分を作る。</summary>
     /// <param name="device">コントローラー（null なら Xbox 系の並び）</param>
     /// <param name="layout">DirectInput のボタンの位置</param>
     /// <param name="learning">位置合わせ中か（すべての位置を描く）</param>
+    /// <returns>
+    /// 描く順の部分の一覧。XInput（または <paramref name="device"/> が null）なら Xbox の並び。
+    /// DirectInput なら、位置の分かったボタン、スティック、十字キー（POV があれば）、位置のないボタンを下に1列。
+    /// </returns>
+    /// <remarks>コントローラーの設定ウィンドウ（PadWindow）が、絵を作り直すたびに呼ぶ。</remarks>
     internal static List<Part> Parts(PadDevice? device, Dictionary<string, int> layout, bool learning) {
         var parts = new List<Part>();
         bool isXInput = device is null || device.Kind == PadKind.XInput;
         int buttons = device?.Buttons ?? 0;
+        // ボタンの番号から操作の名前（"Button3" など）を作る。
         string B(int b) => $"Button{b}";
         // The cross first (drawn whole), then an arm for each way (lit when pressed, and clicked).
         void Dpad(float cx, float cy) {
@@ -107,6 +134,7 @@ internal static class PadLayout
             Dpad(98, 107);
         var axes = device.Axes ?? [];
         int leftPress = At("LS"), rightPress = At("RS");
+        // スティックに書く文字：押し込みのボタンの番号、位置合わせ中でまだ分からなければ "?"、ほかは none。
         string Press(int n, string none) => n > 0 ? n.ToString() : learning ? "?" : none;
         if (axes.Length > 1 && axes[0] is not null && axes[1] is not null) {
             string[] press = leftPress > 0 ? [B(leftPress)] : [];

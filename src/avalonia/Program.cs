@@ -18,6 +18,12 @@ internal static class Program
     // one given (light when left out). --script keeps the one saved.
     // WinForms 版と同じく、試験と --shot はライト、マニュアルの画像は指定したテーマ（省けばライト）で描く。--script は保存したテーマのまま。
     /// <summary>試験の起動のテーマ（"Light" か "Dark"。試験でなければ null）。</summary>
+    /// <remarks>
+    /// <see cref="App"/> の Initialize が、保存したテーマより先に見る。<c>--manual-shots</c> は5番目の引数が
+    /// Dark（大文字・小文字を区別しない）なら "Dark"、ほかは "Light"。<c>--smoke-test</c> と <c>--shot</c> は "Light"。
+    /// <c>--script</c> は保存したテーマのままにするので null。
+    /// </remarks>
+    /// <returns>"Light"、"Dark"、または <c>null</c>（保存したテーマを使う）。</returns>
     internal static string? TestTheme() {
         bool hasJob = Args.Length > 2;
         if (hasJob && Args[0] == "--manual-shots")
@@ -29,6 +35,8 @@ internal static class Program
     // As MainWindow reads them: --shot and --script count only with the file after them.
     // MainWindow と同じ読み方：--shot と --script は、後ろにファイルがあるときだけ数える。
     /// <summary>name の後ろに値が続くか。</summary>
+    /// <param name="name">探すオプション（<c>--shot</c> など）。</param>
+    /// <returns><see cref="Args"/> に <paramref name="name"/> があり、その後ろにもう1つ引数があれば <c>true</c>。</returns>
     static bool Given(string name) {
         int i = Array.IndexOf(Args, name);
         return i >= 0 && i + 1 < Args.Length;
@@ -42,6 +50,16 @@ internal static class Program
     internal static bool Busy;
     /// <summary>起動の前に起きて、窓で見せるわけ（なければ null）。</summary>
     internal static string? Failure;
+    /// <summary>
+    /// プログラムの入口。データのフォルダを押さえ、Avalonia のアプリケーションを動かす。
+    /// </summary>
+    /// <remarks>
+    /// <c>--open-folder</c> ならデータのフォルダを開くだけで終わる（開けなければ <see cref="Failure"/> に理由を入れて
+    /// 窓で見せる）。試験の起動でなければ <see cref="AppFolders.Hold"/> でデータのフォルダを押さえ、ほかのものが
+    /// 使っていれば <see cref="Busy"/> にする。押さえた権利は終わるときに手放す。
+    /// </remarks>
+    /// <param name="args">起動の引数（<see cref="Args"/> に入れる）。</param>
+    /// <returns>終了コード（0 は正常。起動できなかったときや試験の失敗は 0 以外）。</returns>
     [STAThread]
     static int Main(string[] args) {
         Args = args;
@@ -74,6 +92,13 @@ internal static class Program
 /// <summary>アプリケーション：テーマを決め、メインウィンドウを開く。</summary>
 internal sealed class App : Application
 {
+    /// <summary>
+    /// 名前、Fluent テーマ、日本語の書体、ライト・ダークを決める。
+    /// </summary>
+    /// <remarks>
+    /// テーマは <see cref="Program.TestTheme"/>、なければ <see cref="MainWindow.SavedTheme"/> の順で決め、
+    /// どちらも "Light"・"Dark" でなければ <see cref="SystemTheme.Read"/> でデスクトップに合わせる。
+    /// </remarks>
     public override void Initialize() {
         Name = "PC-E500";
         Styles.Add(new FluentTheme());
@@ -85,6 +110,15 @@ internal sealed class App : Application
             _ => SystemTheme.Read()
         };
     }
+    /// <summary>
+    /// メインウィンドウを開く。起動できないとき（データのフォルダを開けない、ほかのものが動いている、
+    /// ウィンドウを作れない）は、理由だけを見せる窓を開く。
+    /// </summary>
+    /// <remarks>
+    /// UI スレッドで受け止められなかった例外は、試験でなければ知らせて動かし続ける（知らせは一度に1つ）。
+    /// 試験の起動で起動できなかったときは、終了コード 1 ですぐ終える。終わるときは
+    /// <see cref="Environment.ExitCode"/> をアプリケーションの終了コードに引き継ぐ。
+    /// </remarks>
     public override void OnFrameworkInitializationCompleted() {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
             string? notice = Program.Failure ?? (Program.Busy ? AppFolders.AlreadyRunning : null);
@@ -134,6 +168,8 @@ internal sealed class App : Application
     }
 
     /// <summary>メインウィンドウの代わりに、起動できないわけだけを見せる窓。</summary>
+    /// <param name="notice">見せる文（null なら何も書かない）。</param>
+    /// <returns>作った窓（まだ開いていない）。</returns>
     static Avalonia.Controls.Window NoticeWindow(string? notice) => new() {
         Title = "PC-E500",
         SizeToContent = Avalonia.Controls.SizeToContent.WidthAndHeight,

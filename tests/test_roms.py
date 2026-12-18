@@ -28,7 +28,16 @@ ROMS = sorted(
 
 
 def version(rom):
-    """ROM の末尾にある版（ROM Ver.）。読めなければ None。"""
+    """ROM の末尾にある版（ROM Ver.）。読めなければ None。
+
+    SAVEM のヘッダー（16 バイト）付きの 256KB のダンプは、ヘッダーを外して読む。
+
+    Args:
+        rom (Path): ROM のファイル。
+
+    Returns:
+        str | None: 末尾から 16・15 バイト目を「主.副」にした版（'7.2' など）。どちらかが 99 を超えれば None。
+    """
     data = rom.read_bytes()
     if len(data) == 256 * 1024 + 16:
         data = data[16:]
@@ -37,6 +46,9 @@ def version(rom):
 
 
 class RomTests(unittest.TestCase):
+    """app/rom のすべての ROM（ROMS）で、同じ手順を通すテスト。"""
+
+    # app/rom の ROM を 1 つずつ（サブテストとして）check で試す。ROM が 1 つもなければ失敗。
     def test_every_rom(self):
         self.assertTrue(ROMS, 'No ROM image in app/rom')
         for rom in ROMS:
@@ -44,6 +56,14 @@ class RomTests(unittest.TestCase):
                 self.check(rom)
 
     def check(self, rom):
+        """ROM 1 つで、起動、PF1 の初期化、計算、BASIC、CE-140F への SAVE と LOAD、CE-126P への LPRINT を試す。
+
+        各段階の画面を tests/output/roms/（ROM の名前）-（段階）.png に書く。CE-140F は毎回新しい一時フォルダ。
+        Ver.8 以降の 256KB の本体 ROM だけのイメージは、起動できないので飛ばす（skipTest）。
+
+        Args:
+            rom (Path): 試す ROM のファイル。
+        """
         # Version 8 is the E650/U6000 generation (the E500S's too): its 256KB
         # main ROM (S3A) calls into the 128KB extension (S3B), and alone never
         # gets past the start. Such an image is incomplete, not unsupported:
@@ -60,6 +80,7 @@ class RomTests(unittest.TestCase):
         name = rom.stem
 
         def shot(step):
+            """画面を tests/output/roms/（ROM の名前）-step.png に書く。"""
             e.screenshot(f'roms/{name}-{step}.png')
 
         with tempfile.TemporaryDirectory() as disk:

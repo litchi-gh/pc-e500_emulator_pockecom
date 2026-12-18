@@ -21,11 +21,15 @@ internal enum WindowView
 /// <param name="Name">表示する名前</param>
 internal sealed partial record PrintTarget(string Kind, string Id, string Name)
 {
+    /// <summary><see cref="Kind"/> の値：USB のサーマルプリンタ、Windows のプリンタ（Linux では CUPS のプリンタも）。</summary>
     internal const string Usb = "usb", Windows = "windows";
     /// <summary>一覧に出す名前。</summary>
+    /// <value>"USB サーマルプリンタ: 名前" か "プリンタ: 名前"（表示中の言語）。</value>
     internal string Label => Kind == Usb
         ? L.T($"USB サーマルプリンタ: {Name}", $"USB thermal printer: {Name}")
         : L.T($"プリンタ: {Name}", $"Printer: {Name}");
+    /// <summary>一覧に出す名前（<see cref="Label"/>）。</summary>
+    /// <returns><see cref="Label"/> と同じ文字。</returns>
     public override string ToString() => Label;
 }
 
@@ -90,7 +94,14 @@ internal sealed record HardwareSettings(
 {
     /// <summary>選べる RAM の容量（KB）。機種ごとの一覧と直し方は RamSizes。</summary>
     internal static int[] Sizes => RamSizes.Sizes;
+    /// <summary>機種に合う内蔵 RAM の容量の一覧（RamSizes.InternalSizes）。</summary>
+    /// <param name="standardKB">機種の標準の内蔵 RAM の容量（KB。E650・U6000 は 64、ほかは 32）。</param>
+    /// <returns>選べる容量（KB）。標準が 64KB なら 64・128・256、ほかは <see cref="Sizes"/>。</returns>
     internal static int[] InternalSizes(int standardKB) => RamSizes.InternalSizes(standardKB);
+    /// <summary>機種に合わない内蔵 RAM の容量を、その機種の標準の容量にする（RamSizes.CoerceInternal）。</summary>
+    /// <param name="standardKB">機種の標準の内蔵 RAM の容量（KB）。</param>
+    /// <param name="kb">設定の容量（KB）。</param>
+    /// <returns>合っていれば <paramref name="kb"/>、合わなければ <paramref name="standardKB"/>。</returns>
     internal static int CoerceInternal(int standardKB, int kb) => RamSizes.CoerceInternal(standardKB, kb);
     /// <summary>外観を開いた ROM に合わせる設定値。</summary>
     internal const string Auto = "Auto";
@@ -100,6 +111,10 @@ internal sealed record HardwareSettings(
     internal static readonly string[] Themes = ["System", "Light", "Dark"];
     /// <summary>設定ファイルを読む（なければ既定の設定）。古い値や受け付けない値は直し、JSON として読めなければ例外。</summary>
     /// <param name="path">設定ファイル</param>
+    /// <returns>読んで直した設定。ファイルがなければ <see cref="Defaults"/>。</returns>
+    /// <exception cref="InvalidDataException">ファイルの中身が null（"null" だけ）のとき。</exception>
+    /// <exception cref="JsonException">JSON として読めないとき。</exception>
+    /// <remarks>読めないファイルを既定で置き換えるときは <see cref="LoadOrReset"/> を使う。開けないときの <see cref="IOException"/> もそのまま出る。</remarks>
     // With no file yet (the first start) the language is Windows' own, as with a stored one this build does not know.
     // 初めての起動（ファイルなし）では、表示言語を Windows の言語にする。
     internal static HardwareSettings Load(string path) {
@@ -179,6 +194,11 @@ internal sealed record HardwareSettings(
     /// <param name="path">設定ファイル</param>
     /// <param name="problem">中身が壊れていたときの理由（なければ null）</param>
     /// <param name="kept">壊れたファイルを残した名前（残せなかった、または壊れていなければ null）</param>
+    /// <returns>読んだ設定。壊れていれば <see cref="Defaults"/>。</returns>
+    /// <remarks>
+    /// 起動時に呼ぶ。中身が壊れているとき（<see cref="JsonException"/>、<see cref="InvalidDataException"/>、<see cref="NotSupportedException"/>）だけ既定にする。
+    /// 開けないだけのとき（<see cref="IOException"/> など）は、良い設定を既定で上書きしないよう例外がそのまま出る。
+    /// </remarks>
     internal static HardwareSettings LoadOrReset(string path, out string? problem, out string? kept) {
         problem = kept = null;
         try {
@@ -196,7 +216,10 @@ internal sealed record HardwareSettings(
     /// <summary>既定の設定（表示言語は Windows の言語）。</summary>
     internal static HardwareSettings Defaults => new() { Language = L.Default };
     // One options object: a new one each time rebuilt the serializer's metadata on every save.
+    /// <summary>保存の形（字下げする）。</summary>
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
     /// <summary>設定ファイルに書く。</summary>
+    /// <remarks>一時ファイルに書いてから置き換える（AtomicFile）。書けなければ例外がそのまま出る。</remarks>
+    /// <param name="path">設定ファイル（state/settings.json）。</param>
     internal void Save(string path) => AtomicFile.Write(path, JsonSerializer.SerializeToUtf8Bytes(this, Indented));
 }

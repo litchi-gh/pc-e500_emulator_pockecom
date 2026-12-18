@@ -14,6 +14,12 @@ namespace PokeCom;
 /// 本体の絵（ケース・キー・LCD・表示シンボル）と、キーのクリック。Windows 版の PocketSurface と同じ絵を描く。
 /// 重ねた3枚（ケース、表示シンボル、LCD のドット）からなり、変わった1枚だけを描き直す。
 /// </summary>
+/// <remarks>
+/// 使い方：<see cref="Core"/> に本体を入れ、コマごとに <see cref="UpdateLcd()"/> を呼ぶ。外観は <see cref="SetModel"/>、
+/// LCD の見え方は <see cref="SetLcd"/>・<see cref="SetAfterimage"/>、画面だけの表示は <see cref="SetScreenOnly"/> で変える。
+/// 絵は仮想の座標（PocketLayout の座標。高さ 400）で描き、<see cref="Zoom"/>・<see cref="Ox"/>・<see cref="Oy"/> で
+/// コントロールの座標にする。UI スレッドから使う。
+/// </remarks>
 internal sealed class PocketView : Panel
 {
     /// <summary>表示するエミュレーションコア（LCD と表示シンボルを読む）。</summary>
@@ -22,49 +28,77 @@ internal sealed class PocketView : Panel
     internal event Action<string, KeyModifiers>? KeyClicked;
     /// <summary>キーのない所（画面だけの表示ではどこでも）のダブルクリックと、ドラッグの始まり。</summary>
     internal event Action? BackgroundDoubleClicked;
+    /// <summary>キーのない所で左ボタンを押したまま、少し動かしたこと（ドラッグの始まり。引数は押したときのもの）。</summary>
     internal event Action<PointerPressedEventArgs>? BackgroundDragged;
     /// <summary>枠のない表示で、絵の端をつかんで大きさを変え始めたこと。</summary>
     internal event Action<WindowEdge, PointerPressedEventArgs>? EdgeDragged;
     /// <summary>絵の端をつかんで大きさを変えられるか（枠のない表示のとき true）。</summary>
     internal bool Resizable;
+    /// <summary>今の外観のキー（RESET 穴を含む。位置は仮想の座標）。</summary>
     internal List<Key> Keys { get; } = [];
+    /// <summary>押した見た目にしているキーの Id。</summary>
     readonly HashSet<string> pressed = [];
+    /// <summary>LCD のドットの濃さ（残像と動きの補完）を決めるもの。</summary>
     readonly LcdMotion motion = new();
+    /// <summary>残像の時刻（このコントロールを作ってからの秒数）。</summary>
     readonly Stopwatch clock = Stopwatch.StartNew();
+    /// <summary>重ねた3枚：ケースとキー、表示シンボル、LCD のドット（この順に上へ重ねる）。</summary>
     readonly Layer caseLayer, symbolLayer, dotLayer;
+    /// <summary>
+    /// 仮想の座標からコントロールの座標への変換：x' = Ox + x × Zoom、y' = Oy + y × Zoom。
+    /// 大きさが変わるたびに ArrangeOverride が決める。
+    /// </summary>
     internal double Zoom = 1, Ox, Oy;
+    /// <summary>今の外観の型番。</summary>
     string model = "PC-E500";
+    /// <summary>今の外観の色と形。</summary>
     PocketLayout.Look look = PocketLayout.LookOf("PC-E500");
+    /// <summary>realLcd はリアル表示（ドットのすき間）か、screenOnly は画面だけの表示か。</summary>
     bool realLcd, screenOnly;
+    /// <summary>LCD のコントラスト（0〜100）。</summary>
     int contrast = LcdGlass.DefaultContrast;
+    /// <summary>ふたの付く横長のケース（PC-E650 の形）か。</summary>
     bool IsWide => look.Wide;
     /// <summary>仮想の座標の高さ（PocketLayout の座標は高さ 400）。</summary>
     const double CanvasHeight = 400;
     /// <summary>本体の絵の周りの余白（左右・上下それぞれの合計）。</summary>
     const double CaseBorder = 12;
+    /// <summary>仮想の座標の幅（ケースの形で決まる）。</summary>
     float CanvasWidth => PocketLayout.CanvasWidth(IsWide);
+    /// <summary>LCD と表示シンボルの範囲（仮想の座標）。</summary>
     Rect LcdRegion => Paint.Of(PocketLayout.LcdRegion(IsWide));
+    /// <summary>LCD の 240×32 ドットの範囲（仮想の座標）。</summary>
     Rect DotRegion => Paint.Of(PocketLayout.DotRegion(IsWide));
+    /// <summary>LCD の色：点灯した所、消えたドット、消えた表示シンボル（コントラストとリアル表示で決まる）。</summary>
     (Color Lit, Color Unlit, Color Off) Colours {
         get {
             var c = LcdGlass.Colors(contrast, realLcd);
             return (Paint.Of(c.Lit), Paint.Of(c.Unlit), Paint.Of(c.Off));
         }
     }
+    /// <summary>リアル表示（ドットのすき間）か。</summary>
     internal bool RealLcd => realLcd;
+    /// <summary>LCD のコントラスト（0〜100）。</summary>
     internal int Contrast => contrast;
+    /// <summary>LCD の残像を使っているか。</summary>
     internal bool Afterimage => motion.Afterimage;
+    /// <summary>実機に近い残像か（でなければ、見やすい残像）。</summary>
     internal bool RealAfterimage => motion.Real;
+    /// <summary>画面だけの表示か。</summary>
     internal bool ScreenOnly => screenOnly;
     /// <summary>表示している部分の大きさ（仮想の座標）と、周りの余白（左右・上下それぞれの合計）。</summary>
     internal Size ShownSize => screenOnly ? LcdRegion.Size : new Size(CanvasWidth, CanvasHeight);
+    /// <summary>本体の絵の周りの余白（左右・上下それぞれの合計。画面だけの表示では 0）。</summary>
     internal double Border => screenOnly ? 0 : CaseBorder;
 
     /// <summary>絵の1枚：描く処理を受け取り、それだけを描く。</summary>
     sealed class Layer(Action<DrawingContext> draw) : Control
     {
+        /// <summary>受け取った処理で描く。</summary>
+        /// <param name="context">描く先。</param>
         public override void Render(DrawingContext context) => draw(context);
     }
+    /// <summary>3枚の絵を重ね、PC-E500 の外観のキーを並べる。</summary>
     internal PocketView() {
         Focusable = true;
         Background = Brushes.Transparent;
@@ -82,10 +116,13 @@ internal sealed class PocketView : Panel
         Children.AddRange([caseLayer, symbolLayer, dotLayer]);
         SetKeys();
     }
+    /// <summary>今の外観のキーを <see cref="Keys"/> に並べ直す。</summary>
     void SetKeys() {
         Keys.Clear();
         Keys.AddRange(PocketLayout.KeysOf(model));
     }
+    /// <summary>外観を変えて、キーを並べ直し、全部を描き直す（同じ型番なら何もしない）。</summary>
+    /// <param name="value">外観の型番（"PC-E500"、"PC-E650" など）。</param>
     internal void SetModel(string value) {
         if (model == value)
             return;
@@ -94,12 +131,20 @@ internal sealed class PocketView : Panel
         SetKeys();
         Redraw();
     }
+    /// <summary>リアル表示とコントラストを変えて、全部を描き直す。</summary>
+    /// <param name="real">リアル表示（ドットのすき間）にするか。</param>
+    /// <param name="value">コントラスト（0〜100。外れた値は範囲に収める）。</param>
     internal void SetLcd(bool real, int value) {
         realLcd = real;
         contrast = Math.Clamp(value, 0, 100);
         Redraw();
     }
+    /// <summary>LCD の残像を切り替える（<see cref="LcdMotion.SetAfterimage"/>）。</summary>
+    /// <param name="on">残像を使うか。</param>
+    /// <param name="real">実機に近い残像にするか（でなければ、見やすい残像と動きの補完）。</param>
     internal void SetAfterimage(bool on, bool real = false) => motion.SetAfterimage(on, real);
+    /// <summary>画面だけの表示（LCD だけを大きく描き、キーを受けない）を切り替える。</summary>
+    /// <param name="value">画面だけにするなら <c>true</c>。</param>
     internal void SetScreenOnly(bool value) {
         if (screenOnly == value)
             return;
@@ -113,10 +158,15 @@ internal sealed class PocketView : Panel
         symbolLayer.InvalidateVisual();
         dotLayer.InvalidateVisual();
     }
+    /// <summary>キーを押した見た目にする・戻す（変わったときだけケースを描き直す）。</summary>
+    /// <remarks>KeyInput が本体へキーを送るたびに呼ぶ。</remarks>
+    /// <param name="id">キーの Id。</param>
+    /// <param name="down">押した見た目にするなら <c>true</c>。</param>
     internal void SetPressed(string id, bool down) {
         if (down ? pressed.Add(id) : pressed.Remove(id))
             caseLayer.InvalidateVisual();
     }
+    /// <summary>押した見た目のキーを、全部戻す。</summary>
     internal void ReleaseKeys() {
         if (pressed.Count == 0)
             return;
@@ -124,6 +174,9 @@ internal sealed class PocketView : Panel
         caseLayer.InvalidateVisual();
     }
 
+    /// <summary>与えられた大きさを全部使う（無限なら 0）。</summary>
+    /// <param name="available">使える大きさ。</param>
+    /// <returns>使う大きさ。</returns>
     protected override Size MeasureOverride(Size available) {
         foreach (var c in Children)
             c.Measure(available);
@@ -131,6 +184,15 @@ internal sealed class PocketView : Panel
         double height = double.IsInfinity(available.Height) ? 0 : available.Height;
         return new Size(width, height);
     }
+    /// <summary>
+    /// 絵が収まる倍率と位置（<see cref="Zoom"/>・<see cref="Ox"/>・<see cref="Oy"/>）を決め、3枚を並べる。
+    /// </summary>
+    /// <remarks>
+    /// 本体の絵は余白 <see cref="CaseBorder"/> を残して中央に、画面だけなら LCD の範囲を中央に置く（倍率は 0.01 以上）。
+    /// 倍率か位置が変わったら3枚とも描き直す。
+    /// </remarks>
+    /// <param name="size">コントロールの大きさ。</param>
+    /// <returns><paramref name="size"/> そのまま。</returns>
     protected override Size ArrangeOverride(Size size) {
         var was = (Zoom, Ox, Oy);
         if (screenOnly) {
@@ -154,15 +216,24 @@ internal sealed class PocketView : Panel
         }
         return size;
     }
+    /// <summary>仮想の座標の四角を、コントロールの座標にする。</summary>
+    /// <param name="r">仮想の座標の四角。</param>
+    /// <returns>コントロールの座標の四角。</returns>
     Rect ToView(Rect r) => new(Ox + r.X * Zoom, Oy + r.Y * Zoom, r.Width * Zoom, r.Height * Zoom);
     /// <summary>LCD と表示シンボルの範囲（コントロールの座標）。</summary>
     internal Rect LcdArea => ToView(LcdRegion);
     /// <summary>LCD のドット（240×32）の範囲（コントロールの座標）。</summary>
     internal Rect DotArea => ToView(DotRegion);
     /// <summary>仮想の座標の点を、コントロールの座標にする。</summary>
+    /// <param name="x">仮想の座標の x。</param>
+    /// <param name="y">仮想の座標の y。</param>
+    /// <returns>コントロールの座標の点。</returns>
     internal Point ToView(double x, double y) => new(Ox + x * Zoom, Oy + y * Zoom);
 
     // --- The mouse -------------------------------------------------------------
+    /// <summary>コントロールの座標の点にあるキーを返す。</summary>
+    /// <param name="at">コントロールの座標の点。</param>
+    /// <returns>そこにあるキー。キーがないときと、画面だけの表示では <c>null</c>。</returns>
     Key? KeyAt(Point at) {
         if (screenOnly)
             return null;
@@ -175,6 +246,12 @@ internal sealed class PocketView : Panel
     /// <summary>表示している絵の範囲。本体だけならケースの外形、画面だけなら全体。</summary>
     internal Rect PictureArea => screenOnly ? new Rect(Bounds.Size) : ToView(Paint.Of(PocketLayout.Outline(IsWide)));
     /// <summary>点が絵のどの端にあるか（端でなければ null）。キーの上は端にしない。</summary>
+    /// <remarks>
+    /// 端の幅は、コントロールの座標で倍率の 6 倍（3〜8 に収める）。角はその2倍まで角として扱う。<see cref="Resizable"/> でなければ
+    /// いつも null。
+    /// </remarks>
+    /// <param name="p">コントロールの座標の点。</param>
+    /// <returns>端の向き。絵の外、キーの上、端でないときは <c>null</c>。</returns>
     internal WindowEdge? EdgeAt(Point p) {
         if (!Resizable)
             return null;
@@ -204,7 +281,9 @@ internal sealed class PocketView : Panel
             return WindowEdge.North;
         return bottom ? WindowEdge.South : null;
     }
+    /// <summary>キーの上のマウスカーソル。</summary>
     static readonly Cursor Hand = new(StandardCursorType.Hand);
+    /// <summary>絵の端ごとの、大きさを変えるマウスカーソル。</summary>
     static readonly Dictionary<WindowEdge, Cursor> Edges = new() {
         [WindowEdge.West] = new(StandardCursorType.LeftSide),
         [WindowEdge.East] = new(StandardCursorType.RightSide),
@@ -215,7 +294,13 @@ internal sealed class PocketView : Panel
         [WindowEdge.SouthWest] = new(StandardCursorType.BottomLeftCorner),
         [WindowEdge.SouthEast] = new(StandardCursorType.BottomRightCorner)
     };
+    /// <summary>キーのない所で左ボタンを押したときの引数と点（ドラッグになるかを見ている間だけ。なければ null）。</summary>
     (PointerPressedEventArgs Args, Point At)? dragFrom;
+    /// <summary>
+    /// 左ボタンを押したとき：キーの上なら <see cref="KeyClicked"/>、ダブルクリックなら <see cref="BackgroundDoubleClicked"/>、
+    /// 絵の端なら <see cref="EdgeDragged"/> を知らせる。ほかは、ドラッグになるかを見始める。
+    /// </summary>
+    /// <param name="e">押したときの引数。</param>
     protected override void OnPointerPressed(PointerPressedEventArgs e) {
         base.OnPointerPressed(e);
         Focus();
@@ -239,6 +324,11 @@ internal sealed class PocketView : Panel
         }
         dragFrom = (e, at);
     }
+    /// <summary>
+    /// マウスカーソルをキーの上なら手、端なら大きさを変える形にする。押した所から <see cref="DragStart"/> より
+    /// 動いたら <see cref="BackgroundDragged"/> を知らせる。
+    /// </summary>
+    /// <param name="e">動いたときの引数。</param>
     protected override void OnPointerMoved(PointerEventArgs e) {
         base.OnPointerMoved(e);
         var at = e.GetPosition(this);
@@ -252,28 +342,43 @@ internal sealed class PocketView : Panel
     }
     /// <summary>ボタンを押したまま、これより遠く動かしたらドラッグとする（ピクセル）。</summary>
     const double DragStart = 4;
+    /// <summary>ボタンを離したら、ドラッグを見るのをやめる。</summary>
+    /// <param name="e">離したときの引数。</param>
     protected override void OnPointerReleased(PointerReleasedEventArgs e) {
         base.OnPointerReleased(e);
         dragFrom = null;
     }
 
     // --- The LCD ---------------------------------------------------------------
+    /// <summary>
+    /// 表示シンボルの e500_symbols の 0・4・5・6 番の値（本体がなければすべて 0）。
+    /// 0・4・5 番は <see cref="LcdGlass.Legends"/> に渡し、6 番のビット 0 は BATT。
+    /// </summary>
     (int, int, int, int) Symbols => Core is null
         ? (0, 0, 0, 0)
         : (Native.e500_symbols(Core.Handle, 0), Native.e500_symbols(Core.Handle, 4),
             Native.e500_symbols(Core.Handle, 5), Native.e500_symbols(Core.Handle, 6));
+    /// <summary>前に描かせたドットの濃さ（変わったかを比べる）。</summary>
     readonly byte[] shown = new byte[240 * 32];
+    /// <summary>前に描かせた表示シンボル。</summary>
     (int, int, int, int) shownSymbols;
+    /// <summary>一度でも LCD を描かせたか。</summary>
     bool shownAny;
     /// <summary>LCD を描き直させた回数（テスト用）。</summary>
     internal int LcdRepaints;
     /// <summary>テスト用：ドットの濃さ（0〜255）と、今滑っているドットの数。</summary>
+    /// <param name="index">ドットの番号（行 × 240 + 列）。</param>
+    /// <returns>そのドットの濃さ（0〜255）。</returns>
     internal byte TestShade(int index) => motion.Shade[index];
+    /// <summary>テスト用：今滑っているドットの数。</summary>
     internal int TestSliding => motion.Slides.Count;
     /// <summary>LCD を読み直したあとに呼ぶ：ドットか表示シンボルが変わっていれば、それだけを描き直させる。</summary>
+    /// <remarks>時刻は、このコントロールを作ってからの秒数。<see cref="Core.Refresh"/> のあとに呼ぶ。</remarks>
     /// <returns>残像のドットがまだ変わっている途中か（なら、次のコマも呼ぶ）</returns>
     internal bool UpdateLcd() => UpdateLcd(clock.Elapsed.TotalSeconds);
     /// <summary>UpdateLcd を、時刻 now（秒）のこととして行う（テストが時刻を決める）。</summary>
+    /// <param name="now">今の時刻（秒。前の呼び出しより後）。</param>
+    /// <returns>残像のドットがまだ変わっている途中か。本体がなければ <c>false</c>。</returns>
     internal bool UpdateLcd(double now) {
         if (Core is null)
             return false;
@@ -291,12 +396,20 @@ internal sealed class PocketView : Panel
         dotLayer.InvalidateVisual();
         return settling;
     }
+    /// <summary>LCD のドットの絵（画面の実際のピクセルの大きさ。大きさが変われば作り直す）。</summary>
     WriteableBitmap? picture;
+    /// <summary>ドットの濃さから、LCD の絵のピクセルを作るもの。</summary>
     readonly RealLcd real = new();
+    /// <summary>240×32 の int の配列。今はどこからも読み書きしていない。</summary>
     readonly int[] packed = new int[240 * 32];
     // The pixels are worked out at the screen's own resolution and drawn one to
     // one: scaled by the system, the gaps between the dots would come out uneven.
     /// <summary>LCD の 240×32 ドットを、画面の実際のピクセルで作って等倍で描く。</summary>
+    /// <remarks>
+    /// 本体がなければ「ROMを開いてください」と書く。リアル表示は、1ドットに1ピクセル以上あるときだけ
+    /// ドットのすき間をあける。ピクセルが変わったときだけビットマップに写す。
+    /// </remarks>
+    /// <param name="g">描く先（ドットの1枚）。</param>
     void DrawDots(DrawingContext g) {
         var (lit, unlit, _) = Colours;
         if (Core is null) {
@@ -331,8 +444,10 @@ internal sealed class PocketView : Panel
         var target = new Rect(pixels.X / scaling, pixels.Y / scaling, pixels.Width / scaling, pixels.Height / scaling);
         g.DrawImage(picture, source, target);
     }
+    /// <summary>仮想の座標からコントロールの座標への変換（<see cref="Zoom"/> 倍してから <see cref="Ox"/>, <see cref="Oy"/> だけずらす）。</summary>
     Matrix Transform => Matrix.CreateScale(Zoom, Zoom) * Matrix.CreateTranslation(Ox, Oy);
     /// <summary>LCD の表示シンボル（BUSY・RUN・DEG・CAPS・カナ・BATT など）を、点灯していれば濃く、消えていれば薄く描く。</summary>
+    /// <param name="g">描く先（表示シンボルの1枚）。</param>
     void DrawSymbolLayer(DrawingContext g) {
         var (lit, _, off) = Colours;
         var (s0, s4, s5, s6) = Symbols;
@@ -361,18 +476,33 @@ internal sealed class PocketView : Panel
     }
 
     // --- The case ----------------------------------------------------------------
+    /// <summary>不透明な色を作る。</summary>
+    /// <param name="r">赤（0〜255）。</param>
+    /// <param name="g">緑（0〜255）。</param>
+    /// <param name="b">青（0〜255）。</param>
+    /// <returns>作った色。</returns>
     static Color Rgb(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
     // The coloured lettering: the medians of the photographs of three PC-E650 cases.
+    /// <summary>
+    /// キーの文字の色：Lettering はふつうの白、GreenText・GoldText・RedText は色のないキーに色の文字で書くとき、
+    /// Pressed は押したキーの面の色。
+    /// </summary>
     static readonly Color Lettering = Rgb(244, 244, 240),
         GreenText = Rgb(180, 250, 225), GoldText = Rgb(248, 236, 176), RedText = Rgb(232, 140, 140),
         Pressed = Rgb(104, 147, 128);
+    /// <summary>System.Drawing の色を、Avalonia の色にする（<see cref="Paint.Of(System.Drawing.Color)"/>）。</summary>
+    /// <param name="c">外観の色。</param>
+    /// <returns>同じ色。</returns>
     Color Of(System.Drawing.Color c) => Paint.Of(c);
+    /// <summary>LCD のガラスの範囲（仮想の座標）と、上端・下端の色。</summary>
     (Rect Rect, Color Top, Color Bottom) GlassPanel {
         get {
             var p = PocketLayout.GlassPanel(IsWide);
             return (Paint.Of(p.Rect), Paint.Of(p.Top), Paint.Of(p.Bottom));
         }
     }
+    /// <summary>ケースの1枚を描く：本体、PLAY BACK の枠、キー。画面だけの表示ならガラスの色で全体を塗る。</summary>
+    /// <param name="g">描く先（ケースの1枚）。</param>
     void DrawCase(DrawingContext g) {
         using var _t = g.PushTransform(Transform);
         if (screenOnly) {
@@ -387,9 +517,20 @@ internal sealed class PocketView : Panel
         foreach (var k in Keys)
             DrawKey(g, k);
     }
+    /// <summary>2色のグラデーションで塗った角丸の四角を描く。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="r">四角の範囲。</param>
+    /// <param name="radius">角の半径。</param>
+    /// <param name="from">上端（左端）の色。</param>
+    /// <param name="to">下端（右端）の色。</param>
+    /// <param name="across"><c>true</c> なら左から右へ変わる。</param>
+    /// <param name="pen">縁の線（null なら引かない）。</param>
     static void Box(DrawingContext g, Rect r, double radius, Color from, Color to, bool across = false, IPen? pen = null) =>
         Paint.Rounded(g, Paint.Gradient(r, from, to, across), pen, r, radius);
     /// <summary>縦のグラデーション（位置 0〜1 と色の組）。</summary>
+    /// <param name="r">グラデーションをかける範囲（上端が 0、下端が 1）。</param>
+    /// <param name="stops">位置（0〜1）と色の組。</param>
+    /// <returns>作ったブラシ。</returns>
     static IBrush Stops(Rect r, params (double At, Color Colour)[] stops) {
         var brush = new LinearGradientBrush {
             StartPoint = new RelativePoint(r.TopLeft, RelativeUnit.Absolute),
@@ -400,6 +541,11 @@ internal sealed class PocketView : Panel
         return brush;
     }
     /// <summary>浮き出た線（暗い線と明るい線の組）。</summary>
+    /// <remarks>横の線なら明るい線を1下に、縦の線なら1右に引く。</remarks>
+    /// <param name="g">描く先。</param>
+    /// <param name="body">ケースの色（これより暗い線と明るい線を引く）。</param>
+    /// <param name="a">線の始まり。</param>
+    /// <param name="b">線の終わり。</param>
     static void Ridge(DrawingContext g, Color body, Point a, Point b) {
         bool across = a.Y == b.Y;
         var step = across ? new Vector(0, 1) : new Vector(1, 0);
@@ -407,6 +553,7 @@ internal sealed class PocketView : Panel
         g.DrawLine(Paint.Pen(Paint.Shade(body, 0.16), 0.8), a + step, b + step);
     }
     /// <summary>ケース、刻印、LCD の枠とガラスを描く。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
     void DrawBody(DrawingContext g) {
         var o = Paint.Of(PocketLayout.Outline(IsWide));
         Color body = Of(look.Body), low = Of(look.BodyLow), name = Of(look.Name);
@@ -456,6 +603,10 @@ internal sealed class PocketView : Panel
         }
     }
     /// <summary>PC-E500 の形のケースの上の帯と刻印。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="o">ケースの外形。</param>
+    /// <param name="body">ケースの色。</param>
+    /// <param name="name">刻印（SHARP、POCKET COMPUTER、型番）の色。</param>
     void DrawBand(DrawingContext g, Rect o, Color body, Color name) {
         var top = new Rect(o.X + 0.8, o.Y + 0.4, o.Width - 1.6, 34.6);
         // Rounded at the top only: below, it runs into the case.
@@ -509,6 +660,12 @@ internal sealed class PocketView : Panel
     /// ENGINEER SOFTWARE と SCIENTIFIC CONSTANTS AND FORMULAS の 2 行を、写真で測った語の位置（left からの距離）に描く。
     /// top は 1 行目の上端。
     /// </summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="left">語の位置の基準になる左端。</param>
+    /// <param name="top">1 行目の上端。</param>
+    /// <param name="colour">文字の色。</param>
+    /// <param name="first">1 行目の語と、その左端・右端（left からの距離）。</param>
+    /// <param name="second">2 行目の語と、その左端・右端（left からの距離）。</param>
     static void DrawEngineer(DrawingContext g, double left, double top, Color colour,
         (string Word, double From, double To)[] first, (string Word, double From, double To)[] second) {
         foreach (var (word, from, to) in first)
@@ -518,8 +675,16 @@ internal sealed class PocketView : Panel
             Paint.Lettering(g, Paint.RoundMark + word, left + from, left + to, top + 12.05, top + 19.55, colour, false, 0.3);
     }
     // POCKET COMPUTER and the model are a little heavier than the regular face.
+    /// <summary>POCKET COMPUTER と型番の字に足す縁の太さ（<see cref="Paint.Lettering"/> の grow）。</summary>
     const double Grow = 0.25;
     /// <summary>型番を、測った型番 measured の幅 width に合わせた字幅で描く（PC-1490UII の II はローマ数字の形）。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="left">左端。</param>
+    /// <param name="top">大文字の上端。</param>
+    /// <param name="bottom">大文字の下端。</param>
+    /// <param name="width">写真で測った <paramref name="measured"/> の幅。</param>
+    /// <param name="measured">幅を測った型番。</param>
+    /// <param name="name">文字の色。</param>
     void DrawModelName(
         DrawingContext g, double left, double top, double bottom, double width, string measured, Color name) {
         // The PC-E500BL(PJ) is lettered PC-E500, with its PJ mark beside.
@@ -541,6 +706,10 @@ internal sealed class PocketView : Panel
         g.DrawLine(pen, new(x + w * 0.7, top + 0.5), new(x + w * 0.7, bottom - 0.5));
     }
     /// <summary>ふたの付くケースの蝶番の棒、留め具、刻印。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="o">ケースの外形。</param>
+    /// <param name="body">ケースの色。</param>
+    /// <param name="name">刻印の色。</param>
     void DrawHinge(DrawingContext g, Rect o, Color body, Color name) {
         var bar = new Rect(o.X, o.Y, o.Width, 46);
         var barFill = Stops(bar,
@@ -571,6 +740,7 @@ internal sealed class PocketView : Panel
             Paint.Lettering(g, "32KB", 725, 782.7, 21, 36.5, name);
     }
     /// <summary>◀ ▶ キーを囲む「PLAY BACK」の枠を描く。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
     void DrawTransportFrame(DrawingContext g) {
         var f = Paint.Of(PocketLayout.TransportFrame(IsWide));
         double x = f.X, w = f.Width, top = f.Y, bottom = f.Bottom, cap = IsWide ? 6.8 : 6.3;
@@ -585,11 +755,20 @@ internal sealed class PocketView : Panel
         Paint.Lettering(g, "PLAY", x + w * words[0], x + w * words[1], top - cap / 2, top + cap / 2, colour, false);
         Paint.Lettering(g, "BACK", x + w * words[2], x + w * words[3], top - cap / 2, top + cap / 2, colour, false);
     }
+    /// <summary>点を順に結ぶ折れ線を描く（閉じない）。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="pen">線。</param>
+    /// <param name="points">結ぶ点（2つ以上）。</param>
     static void Lines(DrawingContext g, IPen pen, params Point[] points) {
         for (int i = 1; i < points.Length; i++)
             g.DrawLine(pen, points[i - 1], points[i]);
     }
     /// <summary>塗った三角を描く。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="brush">塗り。</param>
+    /// <param name="a">1つ目の頂点。</param>
+    /// <param name="b">2つ目の頂点。</param>
+    /// <param name="c">3つ目の頂点。</param>
     static void Triangle(DrawingContext g, IBrush brush, Point a, Point b, Point c) {
         var shape = new StreamGeometry();
         using (var s = shape.Open()) {
@@ -601,6 +780,9 @@ internal sealed class PocketView : Panel
         g.DrawGeometry(brush, null, shape);
     }
     /// <summary>キーの面の色。</summary>
+    /// <remarks>Style（0 文字キー、1 PF キー、2 SHIFT・2ndF、3 緑のキー、4 ENTER、5 C・CE、6 数字キー、8 機能のキー、9 関数キー）と外観で決まる。</remarks>
+    /// <param name="k">キー。</param>
+    /// <returns>面の色。</returns>
     Color FaceOf(Key k) => k.Style switch {
         0 => Of(look.Letter),
         1 => Of(look.Pf),
@@ -613,6 +795,8 @@ internal sealed class PocketView : Panel
         _ => Of(look.Small)
     };
     /// <summary>キートップの文字の色。</summary>
+    /// <param name="k">キー。</param>
+    /// <returns>文字の色。</returns>
     Color TextOf(Key k) => k.Style switch {
         2 => look.ColouredKeys ? Paint.Shade(Of(look.Gold), -0.76) : GoldText,
         3 => look.ColouredKeys ? Lettering : GreenText,
@@ -620,6 +804,10 @@ internal sealed class PocketView : Panel
         _ => Lettering
     };
     /// <summary>キーの形（ENTER は左上が欠けた L の形）。</summary>
+    /// <param name="k">キー（Style が 4 なら ENTER の形）。</param>
+    /// <param name="r">キーの範囲。</param>
+    /// <param name="radius">角の半径（ENTER の形では使わない）。</param>
+    /// <returns>キーの形。</returns>
     Geometry Shape(Key k, Rect r, double radius) {
         if (k.Style != 4)
             return new RectangleGeometry(r) { RadiusX = radius, RadiusY = radius };
@@ -638,6 +826,8 @@ internal sealed class PocketView : Panel
         return shape;
     }
     /// <summary>キーを1つ描く（キーの上・右下の印字を含む）。キーは面と手前の側面からなり、押すと面が下がる。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="k">描くキー（Style が 7 なら RESET 穴）。</param>
     void DrawKey(DrawingContext g, Key k) {
         var at = Paint.Of(k.Bounds);
         bool down = pressed.Contains(k.Id);
@@ -702,6 +892,9 @@ internal sealed class PocketView : Panel
             DrawKanaMark(g, k.Lower, at, Of(look.Marks));
     }
     /// <summary>キーの上の印字（SHIFT の文字、関数キーの 2ndF の機能、PF キーの機能名、メモリ）。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="k">キー。</param>
+    /// <param name="at">キーの範囲。</param>
     void DrawLegends(DrawingContext g, Key k, Rect at) {
         double cx = at.X + at.Width / 2, big = IsWide ? 1 : 0.94;
         if (k.Shift == "TITLE") {
@@ -734,6 +927,9 @@ internal sealed class PocketView : Panel
         }
     }
     /// <summary>RESET の穴と文字。</summary>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="at">穴の範囲。</param>
+    /// <param name="down">押した見た目にするか。</param>
     void DrawReset(DrawingContext g, Rect at, bool down) {
         var c = at.Center;
         if (IsWide) {
@@ -748,8 +944,12 @@ internal sealed class PocketView : Panel
         }
     }
     /// <summary>上付きの字（⁻¹ ² ³ ˣ ʸ）か。</summary>
+    /// <param name="c">調べる字。</param>
+    /// <returns>上付きの字なら <c>true</c>。</returns>
     static bool Raised(char c) => c is '⁻' or '¹' or '²' or '³' or 'ˣ' or 'ʸ';
     /// <summary>上付きの字を、同じふつうの字にする（ほかの字はそのまま）。</summary>
+    /// <param name="c">字。</param>
+    /// <returns>ふつうの字。</returns>
     static char Plain(char c) => c switch {
         '⁻' => '-',
         '¹' => '1',
@@ -765,6 +965,16 @@ internal sealed class PocketView : Panel
     /// 印字を中心 (x, y)・大文字の高さ cap で描く。→ は実機の太い矢印にし、上付きの字（⁻¹ ˣ ² ³）は小さく上げ、
     /// 数式の変数の字は斜体にする。幅が most を超えるなら狭めて収める。
     /// </summary>
+    /// <remarks>小文字だけの語は、大文字の高さの 1.22 倍で描く。</remarks>
+    /// <param name="g">描く先（仮想の座標）。</param>
+    /// <param name="text">印字。</param>
+    /// <param name="x">中心の横の位置。</param>
+    /// <param name="y">大文字の縦の中心。</param>
+    /// <param name="cap">大文字の高さ。</param>
+    /// <param name="colour">文字の色。</param>
+    /// <param name="squeeze">横の倍率（斜体の字にはかけない）。</param>
+    /// <param name="most">幅の上限。</param>
+    /// <param name="bold">太字にするか。</param>
     static void Text(DrawingContext g, string text, double x, double y, double cap, Color colour,
         double squeeze = 0.86, double most = double.MaxValue, bool bold = true) {
         // The cases' lettering has tall small letters: a word in small letters is drawn bigger.
@@ -787,7 +997,9 @@ internal sealed class PocketView : Panel
                 runs.Add((arrow ? "" : Plain(c).ToString(), raised, arrow, italic));
         }
         runs = runs.Select(r => r.Italic ? (Paint.MathMark + r.Text, r.Raised, r.Arrow, true) : r).ToList();
+        // Small は上付きの字の大きさ（cap に対する割合）、Gap は区切りの間のすき間（cap に対する割合）。
         const double Small = 0.74, Gap = 0.1;
+        // 区切り1つの幅（矢印は cap の 0.9 倍、上付きは小さく、斜体でない字は squeeze 倍）。
         double Width((string Text, bool Raised, bool Arrow, bool Italic) r) => r.Arrow
             ? cap * 0.9
             : Paint.InkWidth(r.Text, bold) * cap * (r.Raised ? Small : 1) * (r.Italic ? 1 : squeeze);
@@ -806,6 +1018,12 @@ internal sealed class PocketView : Panel
         }
     }
     /// <summary>実機の印字の太い右向きの矢印（➔）。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="left">左端。</param>
+    /// <param name="right">右端（矢の先）。</param>
+    /// <param name="y">縦の中心。</param>
+    /// <param name="cap">大文字の高さ（軸と矢じりの太さを決める）。</param>
+    /// <param name="colour">色。</param>
     static void FatArrow(DrawingContext g, double left, double right, double y, double cap, Color colour) {
         double w = right - left, bar = cap * 0.24, head = cap * 0.36;
         var brush = Paint.Solid(colour);
@@ -813,6 +1031,12 @@ internal sealed class PocketView : Panel
         Triangle(g, brush, new(left + w * 0.42, y - head), new(right, y), new(left + w * 0.42, y + head));
     }
     /// <summary>↓ ↑ キーの印字（太い軸の矢印）。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="up">上向きなら <c>true</c>。</param>
+    /// <param name="cx">中心の x。</param>
+    /// <param name="cy">中心の y。</param>
+    /// <param name="size">矢印の長さ。</param>
+    /// <param name="colour">色。</param>
     static void DrawStraightArrow(DrawingContext g, bool up, double cx, double cy, double size, Color colour) {
         double half = size / 2, shaft = size * 0.12, head = size * 0.42, wing = size * 0.3, dir = up ? -1 : 1;
         var brush = Paint.Solid(colour);
@@ -821,15 +1045,22 @@ internal sealed class PocketView : Panel
         Triangle(g, brush, new(cx, cy + dir * half), new(cx - wing, wingY), new(cx + wing, wingY));
     }
     /// <summary>ENTER の印字（下へ降りて左へ曲がる矢印）。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="face">キーの面の範囲。</param>
+    /// <param name="colour">色。</param>
     void DrawEnter(DrawingContext g, Rect face, Color colour) {
         // The arrow is drawn on a grid 37 wide and 50 high, laid over the key's face.
         // 矢印は幅 37・高さ 50 の格子で描き、キーの面に合わせて伸ばす。
         double sx = face.Width / 37, sy = face.Height / 50, x = face.X + face.Width * 0.64, y = face.Y + face.Height * 0.14;
+        // 格子の点 (dx, dy) を、キーの面の上の点にする。
         Point P(double dx, double dy) => new(x + dx * sx, y + dy * sy);
         Lines(g, Paint.Pen(colour, 1.1),
             P(0, 0), P(0, 25), P(-9, 25), P(-9, 19.5), P(-17, 28.5), P(-9, 37.5), P(-9, 32), P(6, 32), P(6, 0), P(0, 0));
     }
     /// <summary>↕ キーの印字：上向きと下向きの塗った三角を上下にほぼ接して並べた形。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="r">キーの面の範囲。</param>
+    /// <param name="colour">色。</param>
     static void DrawTextKey(DrawingContext g, Rect r, Color colour) {
         double cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
         double half = r.Height * 0.32, tall = r.Height * 0.3, gap = r.Height * 0.03;
@@ -837,6 +1068,12 @@ internal sealed class PocketView : Panel
         Triangle(g, Paint.Solid(colour), new(cx - half, cy + gap), new(cx + half, cy + gap), new(cx, cy + gap + tall));
     }
     /// <summary>塗った三角の矢印（◀ ▶ ▼ ▲）。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="arrow">"◀"、"▶"、"▼"（ほかは ▲ として描く）。</param>
+    /// <param name="cx">中心の x。</param>
+    /// <param name="cy">中心の y。</param>
+    /// <param name="fh">キーの面の高さ。</param>
+    /// <param name="colour">色。</param>
     static void DrawArrow(DrawingContext g, string arrow, double cx, double cy, double fh, Color colour) {
         double a = fh * 0.36, b = fh * 0.3;
         var brush = Paint.Solid(colour);
@@ -856,6 +1093,11 @@ internal sealed class PocketView : Panel
         }
     }
     /// <summary>√ キーの印字（根号と上の横棒）。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="cx">中心の x。</param>
+    /// <param name="cy">中心の y。</param>
+    /// <param name="fh">キーの面の高さ。</param>
+    /// <param name="colour">色。</param>
     static void DrawRoot(DrawingContext g, double cx, double cy, double fh, Color colour) {
         double h = fh * 0.3;
         var pen = Paint.Pen(colour, 1.3);
@@ -864,6 +1106,10 @@ internal sealed class PocketView : Panel
             new(cx + h * 0.3, cy - h), new(cx + h * 1.8, cy - h));
     }
     /// <summary>キーの右下に、かなの句読点（「 」 、 。 ・）を描く。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="mark">"「"、"」"、"、"、"。"（ほかは ・ として描く）。</param>
+    /// <param name="r">キーの範囲。</param>
+    /// <param name="colour">色。</param>
     static void DrawKanaMark(DrawingContext g, string mark, Rect r, Color colour) {
         var pen = Paint.Pen(colour, 0.8);
         if (mark is "「" or "」") {

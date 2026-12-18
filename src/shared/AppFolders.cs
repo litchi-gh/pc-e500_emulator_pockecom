@@ -20,6 +20,8 @@ internal static class AppFolders
     /// <summary>インストール版か（exe のフォルダに目印のファイルがあるか）。</summary>
     internal static bool Installed => IsInstalled(AppContext.BaseDirectory);
     /// <summary>フォルダに目印のファイルがあるか。</summary>
+    /// <param name="programFolder">プログラムのフォルダ。</param>
+    /// <returns><see cref="Marker"/> のファイルがあれば true（インストール版）。</returns>
     internal static bool IsInstalled(string programFolder) => File.Exists(Path.Combine(programFolder, Marker));
     // A development build runs from src/avalonia/bin, so it walks up to the
     // folder that holds rom/ - or the app/ folder that does.
@@ -27,6 +29,10 @@ internal static class AppFolders
     /// プログラムのフォルダ（manual がある）。インストール版は exe のフォルダ、
     /// それ以外は rom フォルダを持つフォルダか app フォルダ。
     /// </summary>
+    /// <remarks>
+    /// exe の横に rom か manual があればそこ。上のフォルダへ探しに行くのは、src/avalonia/bin の下で動く開発中のビルドだけ。
+    /// </remarks>
+    /// <returns>プログラムのフォルダの絶対パス。見つからなければ exe のフォルダ。</returns>
     internal static string Program() {
         string here = AppContext.BaseDirectory;
         // A release (the zip, or the app folder) has its rom or manual folder
@@ -50,6 +56,7 @@ internal static class AppFolders
     /// <summary>データのフォルダ（rom・ram・drive-x・state を持つ）。</summary>
     /// <param name="programFolder">プログラムのフォルダ</param>
     /// <param name="localAppData">%LocalAppData%（テストでは別の場所を渡す）</param>
+    /// <returns>インストール版なら %LocalAppData%\PockeComE500、そうでなければ <paramref name="programFolder"/> そのもの。フォルダは作らない。</returns>
     internal static string Data(string programFolder, string? localAppData = null) {
         if (!IsInstalled(programFolder))
             return programFolder;
@@ -69,6 +76,10 @@ internal static class AppFolders
     /// <summary>データのフォルダを使う権利を取る（ほかのものが持っていれば null）。プロセスが終わるまで持っておく。</summary>
     /// <param name="data">データのフォルダ</param>
     /// <returns>手放すときに Dispose するもの。ほかのものが動いていれば null</returns>
+    /// <remarks>
+    /// state\running.lock を共有なしで開く。ほかのものが持っていれば、<see cref="Restarted"/> があれば 20 秒、なければ 2 秒待つ。
+    /// 書けないフォルダではロックを取らずに、何もしないものを返す。
+    /// </remarks>
     internal static IDisposable? Hold(string data) {
         // A copy started again waits for the old one to close; one started by hand
         // says so soon. 起動し直したものは長く待ち、手で起動したものはすぐ知らせる。
@@ -95,6 +106,7 @@ internal static class AppFolders
     /// <summary>ロックを取れないフォルダで、何も持たずに起動するときの代わり。</summary>
     sealed class Unlocked : IDisposable
     {
+        /// <summary>何もしない（手放すロックがない）。</summary>
         public void Dispose() {
         }
     }
@@ -105,6 +117,7 @@ internal static class AppFolders
     // An installed copy starts with an empty data folder: the folders are made
     // at once, so that the rom folder is there to put a ROM in.
     /// <summary>データのフォルダと、その中の rom・ram・drive-x・state を作る（なければ）。</summary>
+    /// <param name="data">データのフォルダ。</param>
     /// <returns>データのフォルダ</returns>
     internal static string Prepare(string data) {
         foreach (var folder in Folders)
@@ -115,6 +128,7 @@ internal static class AppFolders
     // the folder of whoever runs it, even when installed for all users.
     /// <summary>データのフォルダ（または、その中の rom などのフォルダ）をエクスプローラーで開く。</summary>
     /// <param name="sub">開く中のフォルダ（空ならデータのフォルダ）</param>
+    /// <remarks><see cref="Folders"/> にない名前ならデータのフォルダを開く。フォルダがなければ作ってから開く。</remarks>
     internal static void Open(string sub = "") {
         string data = Prepare(Data(Program()));
         string folder = Folders.Contains(sub) ? Path.Combine(data, sub) : data;

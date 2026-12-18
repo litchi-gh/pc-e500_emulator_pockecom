@@ -10,6 +10,7 @@ namespace PokeCom;
 internal static class Program
 {
     // Options that go with any command: how the machine is made, and what is done with the end of it.
+    /// <summary>どのコマンドにも付けられるオプション（構成、終わりの状態・画面の保存、JSON、言語、ヘルプ）。</summary>
     static readonly Field[] Common = [
         new("rom", Kind.Text, "ROM image (else POKECOM_E500_ROM, or one in a rom folder)"),
         new("ram", Kind.Integer, "Internal RAM in KB (32)"),
@@ -23,8 +24,18 @@ internal static class Program
         new("lang", Kind.Text, "Language of the messages: ja or en"),
         new("help", Kind.Flag, "Show help")];
     // The machine of the script and MCP modes lives as long as they do, so these only make sense there.
+    /// <summary>script と mcp の中だけで使える操作の名前（1回のコマンドでは断る）。</summary>
     static readonly string[] Lasting = ["start", "key_down", "key_up"];
 
+    /// <summary>pokecom-e500 の入口。コマンドを1つ行い、終了コードを返す。</summary>
+    /// <remarks>
+    /// 標準入出力を BOM なしの UTF-8 にし、言語を表示言語から決める。利用者の誤りの例外はメッセージを標準エラー出力に書いて終わる。
+    /// ほかの例外（プログラムの誤り）は捕まえない。
+    /// </remarks>
+    /// <param name="args">コマンドラインの引数。</param>
+    /// <returns>
+    /// 終了コード：<c>0</c> 正常、<c>1</c> エラー、<c>2</c> 使い方の誤り、<c>3</c> 時間内に終わらなかった、<c>4</c> BASIC のエラー。
+    /// </returns>
     static int Main(string[] args) {
         Console.OutputEncoding = new UTF8Encoding(false);
         Console.InputEncoding = new UTF8Encoding(false);
@@ -40,10 +51,20 @@ internal static class Program
         }
     }
     /// <summary>利用者に知らせて終わる例外か（ファイル・引数・形式の誤りなど。ほかはプログラムの誤り）。</summary>
+    /// <param name="e">例外。</param>
+    /// <returns>メッセージだけを見せて終わってよければ true。</returns>
     static bool Expected(Exception e) => e
         is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
         or ArgumentException or NotSupportedException or JsonException
         or DllNotFoundException or EntryPointNotFoundException;
+    /// <summary>引数からコマンドを選んで行う（help・version・script・mcp と、表の操作）。</summary>
+    /// <remarks>
+    /// --lang は最初に読む（後の誤りの文もその言語にする）。コマンドは、値を取る共通のオプションの値を飛ばした最初の
+    /// -- で始まらない語。終わりに --png・--state を頼まれていれば残す。
+    /// </remarks>
+    /// <param name="args">コマンドラインの引数。</param>
+    /// <returns>終了コード（<see cref="Main"/> と同じ。コマンドがなければ <c>2</c>、--help だけなら <c>0</c>）。</returns>
+    /// <exception cref="UsageException">知らないコマンド・オプション、script と mcp だけの操作、引数の誤り。</exception>
     static int Run(string[] args) {
         int at = Array.FindIndex(args, a => !a.StartsWith("--", StringComparison.Ordinal));
         // The language first, so that a complaint about the rest is in it.
@@ -106,6 +127,11 @@ internal static class Program
         Finish(one, shared);
         return reply.Code;
     }
+    /// <summary>共通のオプションから構成を作る（ROM はここで探す）。</summary>
+    /// <param name="v">共通のオプションの値（rom・ram・card・disk・disk_read_only・no_printer）。</param>
+    /// <returns>構成（ram の既定は 32KB。card・disk は完全なパス、なければ空）。</returns>
+    /// <exception cref="ArgumentException">ram が決まった容量のどれでもない。</exception>
+    /// <exception cref="FileNotFoundException">ROM が見つからない。</exception>
     static Setup Make(Values v) {
         int ram = v.Integer("ram", 32, 256);
         Ops.CheckRam(ram);
@@ -115,8 +141,13 @@ internal static class Program
         return new Setup(rom, ram, card, disk, v.Flag("disk_read_only") == true, Printer: v.Flag("no_printer") != true);
     }
     /// <summary>--名前 の形の共通のオプション（なければ null）。</summary>
+    /// <param name="arg">コマンドラインの1語（例：<c>--disk-read-only</c>）。</param>
+    /// <returns>その共通のオプション。</returns>
     static Field? CommonOption(string arg) => Common.FirstOrDefault(f => "--" + f.Name.Replace('_', '-') == arg);
     /// <summary>終わりの画面と状態を、頼まれていれば残す。</summary>
+    /// <remarks>本体がまだ起動していなければ、ここで起動する。</remarks>
+    /// <param name="ops">操作の表（その本体）。</param>
+    /// <param name="common">共通のオプションの値（png・state を見る）。</param>
     static void Finish(Ops ops, Values common) {
         string? png = common.Text("png"), state = common.Text("state");
         if (png is not null)
@@ -124,6 +155,14 @@ internal static class Program
         if (state is not null)
             ops.Machine.Core.Save(Path.GetFullPath(state));
     }
+    /// <summary>操作の結果を標準出力に書く（テキストか JSON）。</summary>
+    /// <remarks>
+    /// JSON は code・text と、画面を見せる結果なら screen（行の配列）・symbols を持つ1行。
+    /// テキストは画面を標準出力に、説明を Code が 0 なら標準出力、ほかは標準エラー出力に書く。
+    /// </remarks>
+    /// <param name="ops">操作の表（画面を読む本体）。</param>
+    /// <param name="r">操作の結果。</param>
+    /// <param name="json">JSON で書くか。</param>
     static void Print(Ops ops, Reply r, bool json) {
         if (json) {
             var answer = new JsonObject { ["code"] = r.Code, ["text"] = r.Text };
@@ -142,6 +181,16 @@ internal static class Program
             (r.Code != 0 ? Console.Error : Console.Out).WriteLine(r.Text);
     }
     // A command a line, on one machine from the first to the last.
+    /// <summary>script：ファイルの1行を1つのコマンドとして、同じ本体で順に行う。</summary>
+    /// <remarks>
+    /// 行は <see cref="Words"/> で分け、空の行（とコメントだけの行）は飛ばす。共通のオプションは書けない。
+    /// Code が 0 でない結果が出たら、そこで止める。<paramref name="file"/> が - なら <see cref="Ops.StandardInputTaken"/> にする。
+    /// </remarks>
+    /// <param name="ops">操作の表（その本体）。</param>
+    /// <param name="file">スクリプトのファイル（UTF-8）か、<c>-</c>（標準入力）。</param>
+    /// <param name="json">結果を JSON で書くか。</param>
+    /// <returns>最後の結果の Code（全部の行が正常なら <c>0</c>）。</returns>
+    /// <exception cref="InvalidOperationException">ある行が誤りか失敗した（メッセージの頭に行番号を付ける）。</exception>
     static int Script(Ops ops, string file, bool json) {
         if (file == "-")
             Ops.StandardInputTaken = true;
@@ -173,6 +222,10 @@ internal static class Program
         return 0;
     }
     /// <summary>1行を語に分ける（空白区切り、"..." でまとめる、その中の "" は " 1つ、# から後は読み飛ばす）。</summary>
+    /// <remarks># で読み飛ばすのは、引用符の外で語の頭にあるときだけ（語の途中の # は文字のまま）。</remarks>
+    /// <param name="line">script の1行。</param>
+    /// <returns>語の並び（空の行なら空）。</returns>
+    /// <exception cref="UsageException">引用符が閉じていない。</exception>
     internal static List<string> Words(string line) {
         var words = new List<string>();
         var word = new StringBuilder();
@@ -210,6 +263,16 @@ internal static class Program
         return words;
     }
     /// <summary>コマンドの引数を、操作の値と共通のオプションに分ける。</summary>
+    /// <remarks>
+    /// --名前 の - は _ と同じ。同じ名前なら操作のオプションが共通のものに勝つ。-- のあとは全部を名前なしの引数にする。
+    /// Flag は次の語が true・false・on・off・yes・no なら、操作のオプションに限りその値を取る。
+    /// List の名前なしの引数は、残りの語を全部取る。
+    /// </remarks>
+    /// <param name="op">引数を受け取る操作。</param>
+    /// <param name="args">コマンドの語（コマンドの名前は除く）。</param>
+    /// <param name="common">共通のオプションを受け付けるか（script の行では false）。</param>
+    /// <returns>操作の値と、共通のオプションの値。</returns>
+    /// <exception cref="UsageException">知らないオプション、値のないオプション、余分な引数、操作にない名前、省けない引数がない。</exception>
     static (Values Own, Values Common) Parse(Op op, string[] args, bool common = true) {
         var own = new List<KeyValuePair<string, object>>();
         var shared = new List<KeyValuePair<string, object>>();
@@ -266,11 +329,19 @@ internal static class Program
         }
     }
     // Text to be typed and programs given on the command line have no other way to a new line.
+    /// <summary>打つ文字とプログラムの引数（type・run・load の text・input・program）だけ、\n と \\ を戻す。</summary>
+    /// <param name="op">操作。</param>
+    /// <param name="f">引数。</param>
+    /// <param name="s">コマンドラインの語。</param>
+    /// <returns>戻した文字列か、<paramref name="s"/> のまま。</returns>
     static string Unescape(Op op, Field f, string s) {
         bool typed = f.Name is "text" or "input" or "program" && op.Name is "type" or "run" or "load";
         return typed ? Unescape(s) : s;
     }
     /// <summary>\n と \\ を、改行と \ にする。</summary>
+    /// <remarks>ほかの \ はそのまま残す。</remarks>
+    /// <param name="s">元の文字列。</param>
+    /// <returns>戻した文字列。</returns>
     internal static string Unescape(string s) {
         var text = new StringBuilder();
         for (int i = 0; i < s.Length; i++) {
@@ -284,15 +355,24 @@ internal static class Program
     }
 
     // ---- help ----
+    /// <summary>ヘルプに出すコマンドの書き方（名前の _ は -、名前なしの引数を順に）。</summary>
+    /// <param name="op">操作。</param>
+    /// <returns>例：<c>drive-put &lt;from&gt; [name]</c>。</returns>
     static string Usage(Op op) {
         var placed = op.Fields.Where(f => f.Place > 0).OrderBy(f => f.Place).Select(Placeholder);
         return op.Name.Replace('_', '-') + string.Concat(placed);
     }
     /// <summary>名前なしの引数の書き方（&lt;必須&gt; か [省略可]、リストは ... 付き）。</summary>
+    /// <param name="f">名前なしに書ける引数。</param>
+    /// <returns>先頭に空白を付けた書き方。</returns>
     static string Placeholder(Field f) {
         string n = f.Name + (f.Kind == Kind.List ? "..." : "");
         return f.Required ? $" <{n}>" : $" [{n}]";
     }
+    /// <summary>コマンド1つのヘルプ（書き方、説明、引数の一覧）を作る。</summary>
+    /// <remarks>日本語のときは、英語の説明の前に一覧用の日本語の1行を置く。</remarks>
+    /// <param name="op">操作。</param>
+    /// <returns>ヘルプの文（終わりの改行なし）。</returns>
     static string Help(Op op) {
         string about = L.En ? op.About : About(op) + "\n" + op.About;
         var b = new StringBuilder($"pokecom-e500 {Usage(op)}\n\n{about}\n");
@@ -304,6 +384,8 @@ internal static class Program
         }
         return b.ToString().TrimEnd('\n');
     }
+    /// <summary>全体のヘルプ（書き方、コマンドの一覧、script・mcp、共通のオプション、終了コード）を作る。</summary>
+    /// <returns>ヘルプの文（終わりの改行なし）。</returns>
     static string Help() {
         using var ops = new Ops(new Setup(""));
         var b = new StringBuilder();
@@ -340,6 +422,7 @@ internal static class Program
         return b.ToString().TrimEnd('\n');
     }
     /// <summary>一覧に出す1行の説明（日本語、英語）。</summary>
+    /// <remarks>キーは操作の名前。表の操作は全部ここにないと、<see cref="About"/> が例外になる。</remarks>
     static readonly Dictionary<string, (string Ja, string En)> Summary = new() {
         ["start"] = ("まっさらな本体を起動し直す", "a fresh machine"),
         ["info"] = ("ROM・RAM・周辺機器・空きなどを表示", "ROM, RAM, peripherals, free memory"),
@@ -383,6 +466,10 @@ internal static class Program
         ["save_bin"] = ("メモリをファイルに書き出す", "save memory to a file"),
         ["roms"] = ("見つかった ROM の一覧", "the ROMs found")
     };
+    /// <summary>操作の一覧用の1行の説明を、今の言語で返す。</summary>
+    /// <param name="op">操作。</param>
+    /// <returns><see cref="Summary"/> の日本語か英語。</returns>
+    /// <exception cref="KeyNotFoundException"><see cref="Summary"/> にない操作。</exception>
     internal static string About(Op op) {
         var (ja, en) = Summary[op.Name];
         return L.T(ja, en);
@@ -390,12 +477,16 @@ internal static class Program
 }
 
 /// <summary>コマンドの使い方の誤り。</summary>
+/// <remarks><see cref="Program.Main"/> が捕まえ、メッセージを標準エラー出力に書いて終了コード 2 で終わる。</remarks>
+/// <param name="message">利用者に見せるメッセージ。</param>
 internal sealed class UsageException(string message) : Exception(message);
 
 /// <summary>ROM を探す場所と選び方。</summary>
 internal static class Roms
 {
     /// <summary>rom フォルダの候補（カレント、実行ファイルの横、利用者のデータフォルダ、開発中の app）。</summary>
+    /// <remarks>開発中の app は、実行ファイルが src/cli/bin の下にあるとき、上のフォルダをたどって見つかる app/rom の全部。</remarks>
+    /// <returns>フォルダのパス（あるかどうかは確かめない。同じものが出ることもある）。</returns>
     static IEnumerable<string> Folders() {
         yield return Path.Combine(Environment.CurrentDirectory, "rom");
         string here = AppContext.BaseDirectory;
@@ -409,20 +500,32 @@ internal static class Roms
                     yield return Path.Combine(dir.FullName, "app", "rom");
     }
     /// <summary>フォルダの中の ROM（256KB・384KB のイメージ）。</summary>
+    /// <remarks>大きさだけで選ぶ（256KB、256KB＋16 バイト、384KB）。中身は見ない。</remarks>
+    /// <param name="folder">探すフォルダ（あるもの）。</param>
+    /// <returns>ROM のパス（名前の順、大文字小文字を区別しない）。</returns>
     static List<string> In(string folder) => [
         .. Directory.EnumerateFiles(folder)
             .Where(f => new FileInfo(f).Length is 256 * 1024 or 256 * 1024 + 16 or 384 * 1024)
             .Order(StringComparer.OrdinalIgnoreCase)
     ];
     /// <summary>見つかった ROM。</summary>
+    /// <returns>候補のフォルダ（あるもの）の ROM を、フォルダの順に並べたもの。</returns>
     internal static List<string> All() => [.. Folders().Distinct().Where(Directory.Exists).SelectMany(In)];
     /// <summary>名前「PC-E500(7.2).ROM」の版（その形でなければ null）。</summary>
+    /// <param name="path">ROM のパス（ファイル名だけを見る。大文字小文字を区別しない）。</param>
+    /// <returns>括弧の中の版。</returns>
     static Version? E500Version(string path) {
         var m = System.Text.RegularExpressions.Regex.Match(
             Path.GetFileName(path), @"^PC-E500\((\d+\.\d+)\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         return m.Success && Version.TryParse(m.Groups[1].Value, out var v) ? v : null;
     }
     /// <summary>使う ROM（指定、環境変数 POKECOM_E500_ROM、見つかったものの順）。</summary>
+    /// <remarks>
+    /// 探すときは、ROM のある最初のフォルダで、名前から版が分かる PC-E500 のいちばん新しいもの、なければ名前の順の最初のもの。
+    /// </remarks>
+    /// <param name="asked">指定された ROM のパス（null なら環境変数、それもなければ探す）。</param>
+    /// <returns>ROM のパス。</returns>
+    /// <exception cref="FileNotFoundException">指定されたファイルがない、または ROM が見つからない（探したフォルダを添える）。</exception>
     internal static string Find(string? asked) {
         asked ??= Environment.GetEnvironmentVariable("POKECOM_E500_ROM") is { Length: > 0 } e ? e : null;
         if (asked is not null) {

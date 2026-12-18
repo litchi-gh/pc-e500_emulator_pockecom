@@ -26,10 +26,20 @@ CYCLES_PER_MS = 768.0
 
 
 def has_three(e):
-    """LCD の右端の桁に、どれかの行で「3」が表示されているか。"""
+    """LCD の右端の桁に、どれかの行で「3」が表示されているか。
+
+    ROM の文字の「3」（THREE の 6×8 ドット）と、ドットがすべて同じかで見る。
+
+    Args:
+        e (Emulator): 調べるコア。
+
+    Returns:
+        bool: 4 行のどれかの右端の桁が「3」なら True。
+    """
     pixels = e.pixels()
 
     def three_at(y):
+        """y ドット目から始まる行の右端の桁が「3」か（True / False）。"""
         return all(
             bool(pixels[(y + dy) * LCD_WIDTH + LAST_COLUMN_X + dx]) == (THREE[dy][dx] == '#')
             for dy in range(8)
@@ -40,7 +50,16 @@ def has_three(e):
 
 
 def rom_384k(e500s):
-    """384KB ROM images in app/rom: the PC-E500S's (model code 3, the last byte but 14) or the E650/U6000's."""
+    """384KB ROM images in app/rom: the PC-E500S's (model code 3, the last byte but 14) or the E650/U6000's.
+
+    app/rom の 384KB の ROM（拡張子 .rom）のうち、E500S のもの、または E650・U6000 のものを返す。
+
+    Args:
+        e500s (bool): True なら E500S（末尾から 15 バイト目の機種コードが 3）、False ならそれ以外。
+
+    Returns:
+        list[Path]: 当てはまる ROM のパス（名前の順）。なければ空のリスト。
+    """
     # 384KB の ROM のうち、E500S（機種コード 3）のもの、または E650・U6000 のもの。
     return [
         path
@@ -52,7 +71,11 @@ def rom_384k(e500s):
 
 
 def initialise_and_add(e):
-    """起動して PF1 で初期化し、BASIC の RUN モードで 1+2 を計算する。"""
+    """起動して PF1 で初期化し、BASIC の RUN モードで 1+2 を計算する。
+
+    Args:
+        e (Emulator): 作ったばかりのコア。
+    """
     e.run(10240000)
     e.key('F1')
     e.run(10240000)
@@ -62,7 +85,13 @@ def initialise_and_add(e):
 
 
 def press_enter(e):
-    """ENTER を押し、ROM が読む間待ってから離す（離した後は待たない）。"""
+    """ENTER を押し、ROM が読む間待ってから離す（離した後は待たない）。
+
+    押してから 150000 サイクル進めて離す。離した直後からの動きを測るテストが使う。
+
+    Args:
+        e (Emulator): キーを押すコア。
+    """
     row, bit = KEYS['ENTER']
     e.lib.e500_key(e.m, row, bit, 1)
     e.run(150000)
@@ -70,13 +99,29 @@ def press_enter(e):
 
 
 def click_tone(e, buf):
-    """内部メモリを buf に読み、FDh の bit4-6（0 なら音が出ていない）を返す。"""
+    """内部メモリを buf に読み、FDh の bit4-6（0 なら音が出ていない）を返す。
+
+    Args:
+        e (Emulator): 読むコア。
+        buf (ctypes.Array): 256 バイトの c_ubyte の配列（内部メモリ全体を書き込む）。
+
+    Returns:
+        int: 内部メモリ FDh の bit4-6（0〜7）。
+    """
     e.lib.e500_imem(e.m, buf)
     return (buf[0xFD] >> 4) & 7
 
 
 def wait_for_file(e, path, chunks):
-    """path ができるまで、最大 chunks 回 10240000 サイクルずつ実行する。"""
+    """path ができるまで、最大 chunks 回 10240000 サイクルずつ実行する。
+
+    ファイルができたかは呼んだ側が確かめる（できなくても例外にしない）。
+
+    Args:
+        e (Emulator): 動かすコア。
+        path (Path): 待つファイル。
+        chunks (int): 実行する回数の上限。
+    """
     for _ in range(chunks):
         e.run(10240000)
         if path.exists():
@@ -84,6 +129,12 @@ def wait_for_file(e, path, chunks):
 
 
 class HardwareTests(unittest.TestCase):
+    """ROM・CPU・周辺機器（CE-140F・CE-126P・音）を一緒に動かす通しのテスト。
+
+    既定の ROM（rom_harness.DEFAULT_ROM）を使う。384KB の ROM がないテストは飛ばす。
+    """
+
+    # 結合した 384KB の PC-U6000 の ROM が、20000h〜3FFFFh と C0000h〜FFFFFh に見え、BASIC で計算できる。
     def test_pc_u6000_384k_rom_map_and_basic(self):
         # The merged 384KB image, named model(version).ROM or, as before, PC-U6000-full.rom.
         # 結合した 384KB の PC-U6000 の ROM（「機種名(版).ROM」か、以前の名前の PC-U6000-full.rom）。
@@ -120,6 +171,7 @@ class HardwareTests(unittest.TestCase):
         finally:
             e.close()
 
+    # tests/output の中のフォルダ（OneDrive などの同期フォルダの代わり）を CE-140F にして、SAVE と LOAD ができる。
     def test_workspace_cloud_disk(self):
         with tempfile.TemporaryDirectory(prefix='cloud-disk-', dir=ROOT / 'tests/output') as folder:
             e = Emulator(disk=folder)
@@ -140,6 +192,7 @@ class HardwareTests(unittest.TestCase):
             finally:
                 e.close()
 
+    # 内蔵 RAM・RAM カードの 8〜256KB のどの容量でも、初期化して 1+2 を計算できる。
     def test_all_ram_capacities_and_cards_boot(self):
         for kind in ['ram', 'card']:
             for kb in [8, 16, 32, 64, 128, 256]:
@@ -195,6 +248,7 @@ class HardwareTests(unittest.TestCase):
         """Releasing RESET with ON held reaches the ROM own all-reset prompt."""
 
         def all_reset(e):
+            """ON/BRK を押したまま RESET を離し、オールリセットの問い合わせを出させる（e は Emulator）。"""
             row, bit = KEYS['ON/BRK']
             e.lib.e500_reset(e.m, 0)
             e.lib.e500_key(e.m, row, bit, 1)
@@ -231,6 +285,18 @@ class HardwareTests(unittest.TestCase):
         """
 
         def clicks(key, count):
+            """新しいコアで key を押したままにし、キーのクリック音が鳴り始めた時刻と止んだ時刻を測る。
+
+            64 サイクルずつ進めて内部メモリ FDh を見る。鳴り始めと止みがそれぞれ count 回そろうか、
+            200000 回進めたら終わる。
+
+            Args:
+                key (str): 押したままにするキーの名前。
+                count (int): 集める回数。
+
+            Returns:
+                tuple[list[int], list[int]]: 鳴り始めた時刻と止んだ時刻（押してからのサイクル数）。
+            """
             e = Emulator()
             buf = (c.c_ubyte * 256)()
             try:
@@ -276,6 +342,7 @@ class HardwareTests(unittest.TestCase):
                     last = 0
 
                     def advance(cycles):
+                        """cycles サイクルを 256 サイクルずつ進め、鳴り始めたクリック音の数を clicks に足す。"""
                         nonlocal clicks, last
                         done = 0
                         while done < cycles:
@@ -299,6 +366,7 @@ class HardwareTests(unittest.TestCase):
                 finally:
                     e.close()
 
+    # BEEP 1 の音が 48kHz で 6 サンプルずつの半周期（4kHz）になり、tests/output/beep.wav に書ける。
     def test_beep_waveform(self):
         e = Emulator()
         try:
@@ -357,6 +425,7 @@ class HardwareTests(unittest.TestCase):
         finally:
             e.close()
 
+    # CE-140F に、256 バイトを超えるプログラムを中間コードと ASCII（,A）で SAVE し、LOAD して実行できる。
     def test_ce140f_binary_multiblock_and_ascii(self):
         with tempfile.TemporaryDirectory(prefix='pce500-disk-test-') as folder:
             e = Emulator(disk=folder)
@@ -460,6 +529,7 @@ class HardwareTests(unittest.TestCase):
             finally:
                 e.close()
 
+    # SAVE M で 64KB と 192KB のメモリを CE-140F に書け、16 バイトのヘッダーと中身が正しい。
     def test_ce140f_savem_memory_dumps(self):
         with tempfile.TemporaryDirectory(prefix='savem-dump-', dir=ROOT / 'tests/output') as folder:
             e = Emulator(disk=folder)
@@ -485,6 +555,7 @@ class HardwareTests(unittest.TestCase):
             finally:
                 e.close()
 
+    # CE-140F の順ファイルの読み書き（OPEN・PRINT #・INPUT #）と、COPY・NAME・SET・KILL。
     def test_ce140f_files_and_sequential_io(self):
         with tempfile.TemporaryDirectory(prefix='pce500-disk-test-') as folder:
             e = Emulator(disk=folder)
@@ -521,6 +592,7 @@ class HardwareTests(unittest.TestCase):
                 for path in pathlib.Path(folder).iterdir():
                     path.chmod(0o644)
 
+    # CE-126P への LPRINT・LLIST（24 桁での折り返し、カナと記号）、BEEP で印字しないこと、外したら印字しないこと。
     def test_ce126p_lprint_llist_and_disconnect(self):
         e = Emulator()
         try:
@@ -559,6 +631,7 @@ class HardwareTests(unittest.TestCase):
         finally:
             e.close()
 
+    # CE-126P と CE-140F を一緒につないでも、印字と SAVE・LOAD がどちらもできる。
     def test_ce126p_shares_the_bus_with_ce140f(self):
         with tempfile.TemporaryDirectory(prefix='pce500-disk-test-') as folder:
             e = Emulator(disk=folder)
@@ -596,12 +669,14 @@ class HardwareTests(unittest.TestCase):
             finally:
                 e.close()
 
+    # 印字の途中で保存した状態を読み込むと、その行の続きを印字する（CE-140F なし）。
     def test_ce126p_snapshot_mid_line_resumes_the_line(self):
         # The printer's place on the bus goes into the snapshot, so a save in the
         # middle of a line (paused there, say) is always possible, and restoring
         # it prints the rest of the line instead of ending in a printer error.
         self.snapshot_mid_line(None)
 
+    # 同じことを CE-140F をつないで確かめる。
     def test_ce126p_snapshot_mid_line_with_ce140f(self):
         # The CE-140F handshakes the printer's codes too; it must not refuse a
         # save while one goes by, nor lose its own place in it.
@@ -609,6 +684,14 @@ class HardwareTests(unittest.TestCase):
             self.snapshot_mid_line(folder)
 
     def snapshot_mid_line(self, disk):
+        """2 行の LPRINT の途中で状態を保存し、それを読み込んでも同じ 2 行を印字するか確かめる。
+
+        プリンタが動いている間（e500_printer_status の bit1）は 128 サイクルごとに保存し、どれも保存できること、
+        96 回目に保存した状態から再開して同じ行が印字されることを確かめる。
+
+        Args:
+            disk (str | None): CE-140F のフォルダ。None なら CE-140F をつながない。
+        """
         e = Emulator(disk=disk)
         try:
             for name in ('e500_save', 'e500_load'):
@@ -645,6 +728,7 @@ class HardwareTests(unittest.TestCase):
         finally:
             e.close()
 
+    # CE-140F をつないで BEEP が鳴っている間も、状態を保存できる（e500_can_save が 0 にならない）。
     def test_beep_does_not_hold_off_saves(self):
         # Every high half of a tone looks like the start of a device code to the
         # CE-140F; with a disk on the bus, saving must stay possible.
@@ -666,6 +750,7 @@ class HardwareTests(unittest.TestCase):
             finally:
                 e.close()
 
+    # CE-140F がないときの SAVE "X:" は、CE-126P の有無にかかわらず同じ画面、同じ時点で失敗する。
     def test_ce126p_does_not_stand_in_for_a_missing_ce140f(self):
         # The printer handshakes the bits of every device code, the CE-140F's 41h
         # included. With no disk the ROM must still fail X: access the same way,
@@ -701,6 +786,7 @@ class HardwareTests(unittest.TestCase):
         self.assertLess(abs(results[0][1] - results[1][1]), 51200 * 2)
         self.assertEqual(results[1][2], b'')
 
+    # CE-126P を外したときの LPRINT は、CE-140F の有無にかかわらず同じ画面、同じ時点で読み飛ばされる。
     def test_ce140f_does_not_stand_in_for_a_missing_ce126p(self):
         # The other way round: the disk stays silent through a code whose first
         # bit is 0, the printer's 20h, so with the printer unplugged the ROM passes

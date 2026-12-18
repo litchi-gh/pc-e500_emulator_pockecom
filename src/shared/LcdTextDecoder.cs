@@ -9,10 +9,14 @@ namespace PokeCom;
 /// </summary>
 internal sealed class LcdTextDecoder
 {
+    /// <summary>1文字の形（6 列×8 ビット＝48 ビット）の部分の目隠し。</summary>
     const ulong Mask48 = (1UL << 48) - 1;
+    /// <summary>文字の形（列 x を x×8 ビット目から並べた 48 ビット）から文字を引く表。同じ形は先に加えた文字。</summary>
     readonly Dictionary<ulong, char> exact = [];
+    /// <summary>近い文字を探すときの候補（形と文字。加えた順）。</summary>
     readonly List<(ulong Pattern, char Character)> candidates = [];
     /// <summary>ROM の中にフォントが見つかったか。</summary>
+    /// <value>見つかり、形の違う文字が 95 個以上あれば true。false なら <see cref="Decode"/> は読み取れない旨のメッセージを返す。</value>
     internal bool FontFound {
         get;
     }
@@ -57,6 +61,7 @@ internal sealed class LcdTextDecoder
     };
     // Where the font for 20h-DFh starts in the ROM image, found by the glyphs of 0-3; -1 if absent.
     /// <summary>ROM の中のフォントの位置を探す。</summary>
+    /// <param name="rom">ROM イメージ。</param>
     /// <returns>20h の位置（見つからなければ -1）</returns>
     static int FindFont(byte[] rom) {
         byte[] digits = [
@@ -67,6 +72,11 @@ internal sealed class LcdTextDecoder
         return digitAt < 0 || fontAt < 0 || fontAt + (0xe0 - 0x20) * 6 > rom.Length ? -1 : fontAt;
     }
     /// <summary>文字コード code の形を、読み取りの候補に加える。</summary>
+    /// <remarks>同じ形がもう加えてあれば何もしない（先に加えた文字を使う）。</remarks>
+    /// <param name="rom">ROM イメージ。</param>
+    /// <param name="fontAt">ROM の中のフォントの 20h の位置。</param>
+    /// <param name="code">文字コード（20h〜DFh）。</param>
+    /// <param name="character">その文字の Unicode の文字。</param>
     void Add(byte[] rom, int fontAt, int code, char character) {
         int at = fontAt + (code - 0x20) * 6;
         if (at < 0 || at + 6 > rom.Length)
@@ -79,6 +89,10 @@ internal sealed class LcdTextDecoder
     }
     /// <summary>LCD のドットを 40桁×4行の文字列に読み取る。</summary>
     /// <param name="pixels">240×32 のドット</param>
+    /// <returns>
+    /// 4行の文字列（各行の末尾の空白と、最後の空行は削る。改行は <see cref="Environment.NewLine"/>）。読めない文字は □。
+    /// フォントが見つからなければ、その旨のメッセージ（今の言語）。
+    /// </returns>
     internal string Decode(byte[] pixels) {
         if (!FontFound)
             return L.T("（このROMの文字フォントを検出できません）", "(The character font of this ROM was not found)");
@@ -94,6 +108,10 @@ internal sealed class LcdTextDecoder
     /// <summary>
     /// 1文字分（6×8ドット）を読み取る。完全に一致（反転も可）しなければ、差が2ドット以内の最も近い文字。なければ □。
     /// </summary>
+    /// <param name="pixels">240×32 のドット（y×240＋x の順、0 以外なら点灯）。</param>
+    /// <param name="row">文字の行（0〜3）。</param>
+    /// <param name="col">文字の桁（0〜39）。</param>
+    /// <returns>読み取った文字。</returns>
     char DecodeCell(byte[] pixels, int row, int col) {
         ulong pattern = 0;
         for (int x = 0; x < 6; x++) {

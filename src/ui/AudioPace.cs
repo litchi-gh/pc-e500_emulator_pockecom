@@ -22,15 +22,20 @@ internal sealed class AudioPace
     // How far the pace may move, and how hard it pulls: 2% drains 960 samples a
     // second, so the 1,500 over the target left by a start goes in under 2 s;
     // 40% over the target is already the whole 2%, 10% over is 0.5%.
+    /// <summary>倍率を 1 から動かす最大の幅と、目標からのずれの割合に掛ける強さ。</summary>
     const double Limit = 0.02, Gain = 0.05;
     // The queue changes by a frame's samples at each call: it is smoothed over
     // about 20 calls (0.1 to 0.3 s), so one frame does not swing the pace.
+    /// <summary>たまった量をならす割合（1回の呼び出しで、今の量へ近づける割合）。</summary>
     const double Smooth = 0.05;
+    /// <summary>ならしたたまった量（サンプル数。負なら次の呼び出しの量から始める）。</summary>
     double level = -1;
 
     /// <summary>倍率（1 ± 0.02）。たまっている量 buffered が目標 target より多ければ 1 より小さい。</summary>
     /// <param name="buffered">いまたまっているサンプル数</param>
     /// <param name="target">保ちたいサンプル数</param>
+    /// <returns>本体を進める速さの倍率（0.98〜1.02）。<paramref name="target"/> が 0 以下なら 1。</returns>
+    /// <remarks>コマごとに1回呼ぶ。たまった量は呼ぶたびに少しずつならす（1回の値で大きく動かない）。</remarks>
     internal double Rate(int buffered, int target) {
         if (target <= 0)
             return 1;

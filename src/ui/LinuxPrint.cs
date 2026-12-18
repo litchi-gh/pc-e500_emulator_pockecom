@@ -12,24 +12,42 @@ namespace PokeCom;
 /// <summary>CE-126P の印字を、USB のサーマルプリンタ（/dev/usb/lp*）か CUPS のプリンタへ送る。</summary>
 internal sealed class LinePrinter : IPrintOut
 {
+    /// <summary>
+    /// 印字が止まってから紙を送り・仕事を出すまでの時間（ミリ秒）、1つの仕事にまとめる最大の行数と、最初の行からの最大の秒数。
+    /// </summary>
     const int IdleMs = 3000, JobLines = 60, JobSeconds = 30;
+    /// <summary>送り出しのスレッドにさせる仕事の待ち行列。</summary>
     readonly BlockingCollection<Action> queue = new();
+    /// <summary>送り出しのスレッド（<see cref="Run"/>）。</summary>
     readonly Thread worker;
+    /// <summary>窓が選んだ送り先（どのスレッドからも読む）。</summary>
     volatile PrintTarget? target;
+    /// <inheritdoc/>
     public PrintTarget? Target => target;
+    /// <inheritdoc/>
     public string Status { get; private set; } = L.T("送り先なし", "No printer");
+    /// <summary>送り出しのスレッドが使っている送り先（そのスレッドだけで使う）。</summary>
     PrintTarget? current;
+    /// <summary>開いている USB プリンタ（/dev/usb/lp*）。手放している間は null。</summary>
     FileStream? device;
+    /// <summary>USB プリンタに印字したあと、まだ紙を送っていないか。</summary>
     bool unfed;
+    /// <summary>CUPS のプリンタへ1つの仕事として出す、たまった行。</summary>
     readonly List<byte[]> job = [];
+    /// <summary>たまった行を描くフォント。</summary>
     byte[] jobFont = [];
+    /// <summary>最後に行を受けた時刻と、たまった仕事の最初の行の時刻（UTC）。</summary>
     DateTime last, jobStarted;
+    /// <summary>今までに送った行数（状態の表示に使う）。</summary>
     int sent;
+    /// <summary>送り出しのスレッドを始める（送り先はまだない。<see cref="Select"/> で決める）。</summary>
     internal LinePrinter() {
         worker = new Thread(Run) { IsBackground = true, Name = "PokeCom printer" };
         worker.Start();
     }
     /// <summary>今つながっている USB プリンタと、CUPS のプリンタの一覧。</summary>
+    /// <remarks>USB は /dev/usb/lp*（名前は sysfs の product）、CUPS は <c>lpstat -e</c> の答え（5 秒まで待つ）。CUPS のプリンタの種類は <see cref="PrintTarget.Windows"/>。</remarks>
+    /// <returns>見つかった送り先（Linux 以外や、何もなければ空）。</returns>
     internal static List<PrintTarget> Find() {
         var found = new List<PrintTarget>();
         if (!OperatingSystem.IsLinux())
@@ -62,6 +80,9 @@ internal sealed class LinePrinter : IPrintOut
         } catch (Exception) { }
         return found;
     }
+    /// <summary>送り出しのスレッドに仕事を渡す。</summary>
+    /// <param name="work">させる仕事。</param>
+    /// <returns>渡せたか（閉じたあとなら <c>false</c>）。</returns>
     bool Post(Action work) {
         try {
             queue.Add(work);
@@ -71,6 +92,7 @@ internal sealed class LinePrinter : IPrintOut
     /// <summary>USB の送り先が別のパスで見つかったとき（Linux では探し直さないので、起きない）。</summary>
     public event Action<PrintTarget>? Moved { add { } remove { } }
     /// <summary>送り先を変える（前の送り先にたまった分は先に出す）。</summary>
+    /// <param name="next">新しい送り先。null なら送るのをやめる。</param>
     public void Select(PrintTarget? next) {
         target = next;
         Post(() => {
@@ -80,11 +102,15 @@ internal sealed class LinePrinter : IPrintOut
         });
     }
     /// <summary>印字された1行を送る（送り先がなければ何もしない）。</summary>
+    /// <param name="line">PC-E500 の文字コードの1行。</param>
+    /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
     public void Line(byte[] line, byte[] font) {
         if (target is not null)
             Post(() => Send([line], font));
     }
     /// <summary>紙の全体を今の送り先へ送る。</summary>
+    /// <param name="lines">紙の行（古い順）。呼んだときに写すので、あとで変わってよい。</param>
+    /// <param name="font">ROM の文字フォント。</param>
     public void Sheet(IReadOnlyList<byte[]> lines, byte[] font) {
         byte[][] copy = [.. lines];
         if (copy.Length > 0)
@@ -95,6 +121,8 @@ internal sealed class LinePrinter : IPrintOut
             });
     }
     /// <summary>たまった分をすぐに出し、終わるまで待つ（終了のため）。</summary>
+    /// <param name="timeout">待つ長さの上限（ミリ秒）。</param>
+    /// <returns>出し終えたか、送り先がなければ <c>true</c>。時間切れか閉じたあとなら <c>false</c>。</returns>
     public bool Flush(int timeout) {
         if (target is null)
             return true;
@@ -104,6 +132,7 @@ internal sealed class LinePrinter : IPrintOut
             done.Set();
         }) && done.Wait(timeout);
     }
+    /// <summary>送り出しのスレッドの本体：仕事を順にこなし、止まって <see cref="IdleMs"/> たつか仕事が大きくなったら出し切る。</summary>
     void Run() {
         try {
             while (!queue.IsCompleted) {
@@ -118,6 +147,10 @@ internal sealed class LinePrinter : IPrintOut
         } catch (InvalidOperationException) { }
         Settle();
     }
+    /// <summary>行を今の送り先へ送る：USB ならすぐ書き、CUPS なら仕事にためる。</summary>
+    /// <remarks>送り出しのスレッドから呼ぶ。USB に書けなければ状態に理由を入れ、プリンタを手放す。</remarks>
+    /// <param name="lines">送る行。</param>
+    /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
     void Send(IReadOnlyList<byte[]> lines, byte[] font) {
         if (current is null)
             return;
@@ -147,6 +180,7 @@ internal sealed class LinePrinter : IPrintOut
             Drop();
         }
     }
+    /// <summary>USB プリンタを閉じる（閉じるときの失敗は無視する）。</summary>
     void Drop() {
         try {
             device?.Dispose();
@@ -158,6 +192,7 @@ internal sealed class LinePrinter : IPrintOut
         FeedAndRelease();
         PrintJob();
     }
+    /// <summary>USB プリンタに印字したあとなら紙を <see cref="ThermalRaster.FeedDots"/> ドット送り、プリンタを閉じる。</summary>
     void FeedAndRelease() {
         try {
             if (device is not null && unfed) {
@@ -171,6 +206,8 @@ internal sealed class LinePrinter : IPrintOut
             Drop();
         }
     }
+    /// <summary>たまった行を PBM の絵（横 384 ドット、203 dpi）にし、<c>lp</c> で CUPS のプリンタへ1つの仕事として出す。</summary>
+    /// <remarks>lp が失敗すれば状態に理由を入れる。一時ファイルは出したあと消す。</remarks>
     void PrintJob() {
         if (job.Count == 0 || current is not { Kind: PrintTarget.Windows } printer)
             return;
@@ -203,7 +240,10 @@ internal sealed class LinePrinter : IPrintOut
             } catch (Exception) { }
         }
     }
+    /// <summary>状態を「印刷できません」と理由にする。</summary>
+    /// <param name="ex">起きた例外。</param>
     void Fail(Exception ex) => Status = L.T("印刷できません: ", "Could not print: ") + ex.Message;
+    /// <summary>仕事の受け付けを終え、残りを出し切るのを最大5秒待つ。</summary>
     public void Dispose() {
         queue.CompleteAdding();
         worker.Join(5000);

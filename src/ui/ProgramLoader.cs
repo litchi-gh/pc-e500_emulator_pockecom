@@ -11,6 +11,10 @@ namespace PokeCom;
 /// <param name="notify">メッセージを知らせる</param>
 /// <param name="refreshed">メモリを書き換えたあと、画面を更新する</param>
 /// <param name="ask">はい・いいえを聞く（題、質問、取り消しも選べるか）</param>
+/// <remarks>
+/// MainWindow が1つ持ち、UI のスレッドから使う。読み込みは1つずつ：機械語エリアの確保を待つ BIN は
+/// <see cref="Finish"/>（コマごとに呼ぶ）が確保のあとで書き込む。
+/// </remarks>
 internal sealed class ProgramLoader(
     Func<Core?> getCore,
     IKeyInput input,
@@ -21,14 +25,17 @@ internal sealed class ProgramLoader(
     Func<string, string, bool, Task<ProgramLoader.Answer>> ask)
 {
     /// <summary>質問の答え。</summary>
+    /// <remarks><c>Cancel</c> は「取り消し」も選べる質問のときだけ返る。</remarks>
     internal enum Answer
     {
         Yes, No, Cancel
     }
+    /// <summary>本体の CPU のクロック（Hz）。確保のあと BASIC キーを押すまで待つ長さ（1秒）に使う。</summary>
     const int CpuHz = 768000;
     // The LCD symbols at e500_symbols(0), as LcdGlass lights them: BUSY while a
     // program runs, RUN or PRO while BASIC is at its prompt.
     // e500_symbols(0) の表示シンボル（LcdGlass と同じ）：プログラムの実行中は BUSY、BASIC の入力待ちは RUN か PRO。
+    /// <summary>e500_symbols(0) の BUSY のビットと、RUN・PRO のビット。</summary>
     const int SymbolBusy = 1, SymbolRunOrPro = 2 | 4;
     /// <summary>e500_disk_status の、CE-140F がつながっているビット。</summary>
     const int DiskConnected = 1;
@@ -42,17 +49,31 @@ internal sealed class ProgramLoader(
     internal static string MachineCodeTitle => L.T("機械語エリア", "Machine-code area");
     /// <summary>実行アドレスについての質問の題。</summary>
     internal static string RunAddressTitle => L.T("実行アドレス", "Run address");
+    /// <summary>読み込みをやめたときのメッセージ。</summary>
     static string Cancelled => L.T("読み込みをやめました。", "Loading was cancelled.");
     /// <summary>確保が終わるのを待って書き込む BIN（名前、ファイルの中身、確保する大きさ、書いたあと CALL する番地）。</summary>
     (string Name, byte[] Data, int Size, int? Call)? pendingBin;
+    /// <summary>表示シンボルのバイト 0（BUSY・RUN・PRO など）を読む。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>e500_symbols(0) の値。</returns>
     static int Symbols(Core core) => Native.e500_symbols(core.Handle, 0);
+    /// <summary>プログラムの実行中か（BUSY が点いている）。</summary>
+    /// <param name="symbols"><see cref="Symbols"/> の値。</param>
+    /// <returns>BUSY が点いていれば <c>true</c>。</returns>
     static bool ProgramRunning(int symbols) => (symbols & SymbolBusy) != 0;
+    /// <summary>BASIC の入力待ちか（RUN か PRO が点いている）。</summary>
+    /// <param name="symbols"><see cref="Symbols"/> の値。</param>
+    /// <returns>RUN か PRO が点いていれば <c>true</c>。</returns>
     static bool AtBasicPrompt(int symbols) => (symbols & SymbolRunOrPro) != 0;
     /// <summary>CALL を打てるか（BASIC の RUN か PRO の表示で、プログラムが動いていない）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>打てれば <c>true</c>（一時停止中は <c>false</c>）。</returns>
     bool CanCall(Core core) {
         int symbols = Symbols(core);
         return !ProgramRunning(symbols) && AtBasicPrompt(symbols) && !paused();
     }
+    /// <summary>C-CE を押してから CALL &amp;H番地 を打つ。</summary>
+    /// <param name="address">CALL する番地（20 ビット）。</param>
     void TypeCall(int address) {
         input.Tap(Keyboard.Codes["C-CE"]);
         input.Paste($"CALL &H{address:X5}\n");
@@ -62,6 +83,14 @@ internal sealed class ProgramLoader(
     // 「読み込んだら実行する」なら、確かな番地はすぐ CALL し、推定や複数の CALL のうちの1つは先に聞く。
     // 実行しないときは、CALL する番地をメッセージで知らせる。
     /// <summary>BIN を書いたあとに CALL する番地（しなければ null）と、知らせる言葉を決める。</summary>
+    /// <remarks>番地が推定のときは、実行するかを <c>ask</c> で聞く。</remarks>
+    /// <param name="core">本体。</param>
+    /// <param name="name">ファイル名（質問とメッセージに使う）。</param>
+    /// <param name="file">ファイルの中身（ヘッダーを含む）。</param>
+    /// <param name="start">書く先頭の番地。</param>
+    /// <param name="length">書くバイト数。</param>
+    /// <param name="run">「読み込んだら実行する」か。</param>
+    /// <returns>CALL する番地（しないなら null）と、メッセージに足す文（先頭に空白。なければ ""）。</returns>
     async Task<(int? Call, string Note)> RunPlan(Core core, string name, byte[] file, int start, int length, bool run) {
         var located = EntryFinder.Locate(core, file, start, length);
         if (located is not { } entry)
@@ -105,6 +134,15 @@ internal sealed class ProgramLoader(
     // as before; Cancel loads nothing.
     /// <summary>機械語エリアの外に書く BIN なら、確保してから読み込むかを聞く。確保するなら始めたことのメッセージ、
     /// このまま読み込むなら null を返す（やめたら例外）。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="name">ファイル名（質問とメッセージに使う）。</param>
+    /// <param name="start">書く先頭の番地。</param>
+    /// <param name="length">書くバイト数（0 以下なら何も聞かずに null）。</param>
+    /// <returns>確保を始めたなら、そのメッセージ。このまま読み込むなら null。</returns>
+    /// <exception cref="InvalidDataException">
+    /// 範囲が本体の RAM（内蔵 RAM・RAM カード）にないとき。使用中の所に重なり、確保でもよけられないとき。
+    /// </exception>
+    /// <exception cref="OperationCanceledException">質問で読み込みをやめたとき。</exception>
     async Task<string?> MachineCodeOffer(Core core, string name, int start, int length) {
         if (length <= 0)
             return null;
@@ -180,12 +218,20 @@ internal sealed class ProgramLoader(
         Reserve(size);
         return ReservingThenLoading(size, name);
     }
+    /// <summary>確保してから読み込むことを知らせるメッセージ。</summary>
+    /// <param name="size">確保する大きさ（バイト）。</param>
+    /// <param name="name">ファイル名。</param>
+    /// <returns>メッセージ（表示中の言語）。</returns>
     static string ReservingThenLoading(int size, string name) => L.T(
         $"機械語エリアを {size:X}h バイト確保してから、{name} を読み込みます。",
         $"Reserving {size:X}h bytes for machine code, then loading {name}.");
     // Once the typed reservation has gone through (nothing left to type), the BIN
     // goes in if the area came out as asked; otherwise nothing is written.
     /// <summary>確保を待っている BIN があれば、確保が終わったところで書き込む。</summary>
+    /// <remarks>
+    /// MainWindow がコマごとに呼ぶ。キー入力の待ち行列が空になってから、機械語エリアが足りていれば書き込み、
+    /// 結果を <c>notify</c> で知らせる（足りなければ書かない）。
+    /// </remarks>
     internal void Finish() {
         if (pendingBin is not { } job || getCore() is not { } core || !input.Idle)
             return;
@@ -215,7 +261,12 @@ internal sealed class ProgramLoader(
         } catch (Exception ex) { notify(ex.Message); }
     }
     /// <summary>機械語エリアを size バイトにする（ROM の確保の処理を打ち込み、メインメニューから BASIC に戻す）。</summary>
+    /// <param name="size">機械語エリアの大きさ（バイト。0 なら返す）。</param>
     /// <returns>結果のメッセージ</returns>
+    /// <exception cref="InvalidOperationException">
+    /// 本体がない、一時停止中、機械語エリアが読めない、大きすぎる（または負）、プログラムの実行中、BASIC の入力待ちでないとき。
+    /// </exception>
+    /// <remarks>キーを打ち込むだけで、確保が終わるのは本体がそれを処理したあと。今と同じ大きさなら何も打たない。</remarks>
     internal string Reserve(int size) {
         if (getCore() is not { } core)
             throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
@@ -254,6 +305,7 @@ internal sealed class ProgramLoader(
                 $"機械語エリアを {size:X}h バイト（{size} バイト）にしています。",
                 $"Making the machine-code area {size:X}h bytes ({size} bytes).");
     }
+    /// <summary>プログラムの実行中で読み込めないときのメッセージ。</summary>
     static string ProgramRunningOnLoad => L.T(
         "プログラムの実行中です。BRK（Esc）で止めてから読み込んでください。",
         "A program is running. Stop it with BRK (Esc) first.");
@@ -268,6 +320,18 @@ internal sealed class ProgramLoader(
     /// <param name="path">読み込むファイル</param>
     /// <param name="run">BAS なら読み込んだあと実行する（LOAD "X:...",R）</param>
     /// <returns>結果のメッセージ</returns>
+    /// <remarks>
+    /// SAVE M のヘッダーのある機械語はそのアドレスへ書き、本体が保存した形の BASIC は RAM に直接入れ、
+    /// ほかの BAS は CE-140F のフォルダに置いて LOAD を打つ。UI のスレッドから呼ぶ。
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// 本体がない、一時停止中、前の読み込みのキー入力が残っている、プログラムの実行中、CE-140F がない、BASIC の入力待ちでないとき。
+    /// </exception>
+    /// <exception cref="FileNotFoundException">ファイルがないとき。</exception>
+    /// <exception cref="InvalidDataException">
+    /// 1MB を超えるとき、ヘッダーのない BIN、書く範囲が RAM にないか使用中の所に重なるとき。
+    /// </exception>
+    /// <exception cref="OperationCanceledException">機械語エリアの質問で読み込みをやめたとき。</exception>
     internal async Task<string> Load(string path, bool run) {
         if (getCore() is not { } core)
             throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
@@ -324,6 +388,15 @@ internal sealed class ProgramLoader(
         return await LoadThroughDrive(core, info, data, run);
     }
     /// <summary>SAVE M のヘッダーがある BIN を、ヘッダーのアドレスへ書く（先に機械語エリアを確保するなら、確保のあとで書く）。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="fileName">ファイル名。</param>
+    /// <param name="data">ファイルの中身（ヘッダーを含む）。</param>
+    /// <param name="binStart">ヘッダーの書く先頭の番地。</param>
+    /// <param name="binLength">ヘッダーの書くバイト数。</param>
+    /// <param name="run">「読み込んだら実行する」か。</param>
+    /// <returns>結果のメッセージ。</returns>
+    /// <exception cref="InvalidDataException">書く範囲が RAM にないか、使用中の所に重なるとき。</exception>
+    /// <exception cref="OperationCanceledException">質問で読み込みをやめたとき。</exception>
     async Task<string> LoadMachineCode(Core core, string fileName, byte[] data, int binStart, int binLength, bool run) {
         // Machine code outside the machine-code area sits in BASIC's free space,
         // where the program, the variables or a later reservation can overwrite
@@ -346,6 +419,13 @@ internal sealed class ProgramLoader(
             $"Wrote {fileName} to {address:X5}-{address + length - 1:X5} ({length} bytes).") + note;
     }
     /// <summary>BASIC のプログラムを CE-140F のフォルダに置き、LOAD "X:..." を打つ。</summary>
+    /// <remarks>フォルダに中身の違う同じ名前のファイルがあれば、上書きするかを聞く。</remarks>
+    /// <param name="core">本体。</param>
+    /// <param name="info">読み込むファイル。</param>
+    /// <param name="data">ファイルの中身。</param>
+    /// <param name="run">読み込んだあと実行するか（LOAD に ,R を付ける）。</param>
+    /// <returns>結果のメッセージ。上書きしないと答えたら、やめたことのメッセージ。</returns>
+    /// <exception cref="InvalidOperationException">CE-140F がない、プログラムの実行中、BASIC の入力待ちでないとき。</exception>
     async Task<string> LoadThroughDrive(Core core, FileInfo info, byte[] data, bool run) {
         // A BASIC program goes through the CE-140F, with the machine at its BASIC prompt.
         if ((Native.e500_disk_status(core.Handle) & DiskConnected) == 0)
@@ -385,7 +465,9 @@ internal sealed class ProgramLoader(
     // that: "my prog.bas" is MYPROG.BAS; one with nothing left is LOAD.BAS.
     /// <summary>PC のファイル名を、CE-140F が受け付ける 8.3 の名前（英大文字・数字・_・-）にする。</summary>
     /// <param name="fileName">PC のファイル名</param>
+    /// <returns>"MYPROG.BAS" の形の名前。拡張子がなければ .BAS、名前が残らなければ LOAD、デバイス名なら前に _ を付ける。</returns>
     internal static string DriveName(string fileName) {
+        // 大文字にし、使える文字だけを max 文字まで残す。
         static string Keep(string text, int max) => new string(text.ToUpperInvariant()
             .Where(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-')
             .Take(max)
@@ -400,6 +482,8 @@ internal sealed class ProgramLoader(
         return extension.Length == 0 ? stem + ".BAS" : stem + "." + extension;
     }
     /// <summary>COM1〜COM9・LPT1〜LPT9 か。</summary>
+    /// <param name="stem">名前（拡張子なし、大文字）。</param>
+    /// <returns>そのデバイス名なら <c>true</c>。</returns>
     static bool IsNumberedDevice(string stem) =>
         stem.Length == 4
         && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal))

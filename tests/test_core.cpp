@@ -10,6 +10,7 @@
 #include <fstream>
 #include <chrono>
 #include <cstddef>
+// テストから呼ぶ公開 API（machine.cpp の e500_* 関数。説明はそちらを参照）。
 extern "C" int e500_state_size();
 extern "C" int e500_can_save(Machine *);
 extern "C" int e500_save(Machine *, BYTE *, int);
@@ -39,12 +40,26 @@ extern "C" int e500_tape_status(Machine *);
 extern "C" int e500_tape_read(Machine *, uint32_t *, BYTE *, int);
 
 // 確認の数と、確認の本体（条件が偽なら message の例外で止める）。
+/// <summary>ここまでに行った確認の数（main が最後に表示する）。</summary>
 int checks = 0;
+/// <summary>
+/// 確認を1つ数え、条件が偽なら message の例外で止める。
+/// </summary>
+/// <param name="condition">確かめる条件。</param>
+/// <param name="message">確認の名前（失敗したときに main が表示する）。</param>
+/// <exception cref="std::runtime_error">condition が偽のとき。</exception>
 void check(bool condition, const char *message) {
     ++checks;
     if (!condition)
         throw std::runtime_error(message);
 }
+/// <summary>
+/// AMC（内部メモリ EFh）の AME で、RAM カード（CE1）の終わりを内蔵 RAM（CE0）の始まりにつなげる番地の変換を確かめる。
+/// </summary>
+/// <remarks>
+/// 公式の例（CE0 32KB・CE1 64KB）、AM5..0 の各値とカードの各容量、予約のビット6、AME を落としたときのミラー、
+/// デバッガの書き込み・読み出しが境目をまたぐこと、境目をまたぐ命令の実行、状態保存、リセット、カードがないときを見る。
+/// </remarks>
 void testAmc() {
     auto joined = std::make_unique<Machine>();
     auto &r = joined->cpu;
@@ -140,11 +155,18 @@ extern "C" int e500_debug_call(Machine *, int, int, int);
 extern "C" void e500_debug_watch_reads(Machine *, const uint32_t *, int, int);
 extern "C" int e500_debug_read_hit(Machine *);
 extern "C" int e500_debug_write_imem(Machine *, int, const BYTE *, int);
-// LCD の点滅の灰色：ドットごとの点いていた時間の割合（e500_pixels_duty）。
+/// <summary>
+/// LCD の点滅の灰色：ドットごとの点いていた時間の割合（e500_pixels_duty）。
+/// </summary>
+/// <remarks>
+/// 何も点いていない画面、1/3 の時間点いたドット、点いたままのドット、開始行の移動、3コマに1コマ点滅する灰色のならし、
+/// リセットのあとを確かめる。
+/// </remarks>
 void testGrayDuty() {
     auto m = std::make_unique<Machine>();
     auto &c = m->cpu;
     BYTE out[240 * 32];
+    // CPU のサイクル数を cycle にする（時刻を進める）。
     auto at = [&](uint64_t cycle) {
         c.cycles = cycle;
     };
@@ -212,7 +234,10 @@ void testGrayDuty() {
     m->duty(out);
     check(out[0] == 0, "duty: reset");
 }
-// 実機に近い残像：画面の更新の間が 4 フレームを超えても（4x の速さ）、すべての行を今の表示で数える。
+/// <summary>
+/// 実機に近い残像：画面の更新の間が 4 フレームを超えても（4x の速さ）、すべての行を今の表示で数える。
+/// </summary>
+/// <remarks>Machine::pixelsScan を 51200 サイクルおきに2回呼び、点いたドットが 255 で出ることを確かめる。</remarks>
 void testScanAfterLongGap() {
     auto m = std::make_unique<Machine>();
     auto &c = m->cpu;
@@ -233,7 +258,13 @@ void testScanAfterLongGap() {
     check(out[10 * 240] == 255, "scan: still on after another long gap");
 }
 
-// デバッガの API：ブレークポイント、呼び出しの記録、ステップアウト、1命令、レジスタの書き込み、呼び出し。
+/// <summary>
+/// デバッガの API：ブレークポイント、呼び出しの記録、ステップアウト、1命令、レジスタの書き込み、呼び出し。
+/// </summary>
+/// <remarks>
+/// RAM に置いた小さなプログラム（CALL と RET、RETF）で、e500_debug_run の戻り値、e500_debug_call の CALL・CALLF、
+/// 読み出しウォッチとその絞り込み、e500_debug_write_imem の範囲も確かめる。
+/// </remarks>
 void testDebugger() {
     auto m = std::make_unique<Machine>();
     auto &c = m->cpu;
@@ -312,7 +343,13 @@ void testDebugger() {
           "I/O and bad ranges are refused");
 }
 // Cassette: playing pulses from outside, recording CO, snapshots, and the API's argument checks.
-// カセット：外からのパルスの再生、CO の出力の記録、状態保存との関係、API の引数の確認。
+/// <summary>
+/// カセット：外からのパルスの再生、CO の出力の記録、状態保存との関係、API の引数の確認。
+/// </summary>
+/// <remarks>
+/// CI が SCR のビット6 で開くこと、区間の終わりのサイクルで変わること、音のモード6・7 が CI を写すこと、48kHz の音声にも出ること、
+/// 再生・録音中は状態保存を断ること、状態の読み込みとリセットで記録が消えないことも見る。
+/// </remarks>
 void testCassetteRecorder() {
     auto recorder = std::make_unique<Machine>();
     auto &r = recorder->cpu;
@@ -372,7 +409,10 @@ void testCassetteRecorder() {
           "cassette public API rejects malformed buffers/counts");
 }
 // Cassette: tone output edges are recorded at their exact cycle, even inside long peripheral steps.
-// カセット：周辺機器を長く進めても、音の出力の切り替わりを正確な時刻で記録する。
+/// <summary>
+/// カセット：周辺機器を長く進めても、音の出力の切り替わりを正確な時刻で記録する。
+/// </summary>
+/// <remarks>音のモード2（2kHz）を 255 サイクルずつ2回進め、192・192・126 サイクルの区間になることを確かめる。</remarks>
 void testCassetteToneCapture() {
     auto oscillator = std::make_unique<Machine>();
     oscillator->cpu.Reset();
@@ -389,7 +429,10 @@ void testCassetteToneCapture() {
           "2kHz cassette output records exact edges inside long peripheral steps");
 }
 // Cassette: pulses appended while playing follow without a gap.
-// カセット：再生中にパルスを足しても、途切れずに続けて再生する。
+/// <summary>
+/// カセット：再生中にパルスを足しても、途切れずに続けて再生する。
+/// </summary>
+/// <remarks>e500_tape_append で足した区間が、今の区間の終わりから続き、最後の区間のちょうど終わりで再生が止まることを確かめる。</remarks>
 void testCassetteStreaming() {
     auto stream = std::make_unique<Machine>();
     stream->cpu.Reset();
@@ -412,17 +455,25 @@ void testCassetteStreaming() {
     check(!stream->tape.busy(), "streamed cassette input drains at its exact final cycle");
 }
 // Cassette remote: the CE-126P's motor codes start and stop the deck.
-// カセットのリモート：CE-126P のモーターのコードでデッキを動かし、止める。
+/// <summary>
+/// カセットのリモート：CE-126P のモーターのコードでデッキを動かし、止める。
+/// </summary>
+/// <remarks>
+/// 8ビットそろったコード 10h・00h だけがモーターを変えること、止まったモーターが区間の途中で再生を止めること、
+/// プリンタの取り外し、状態の読み込みとリセットでモーターとリモートの設定が戻らないことを確かめる。
+/// </remarks>
 void testCassetteRemote() {
     auto remote = std::make_unique<Machine>();
     auto &r = remote->cpu;
     r.Reset();
+    // 11ピンの XOUT（SCR）・BUSY（EOL）・DOUT（EOH）をポートに書き、1 サイクル進める。
     auto pins = [&](bool xout, bool busy, bool data) {
         r.imem[IMEM_SCR] = xout ? 0x10 : 0;
         r.imem[IMEM_EOL] = busy ? 0x40 : 0;
         r.imem[IMEM_EOH] = data ? 4 : 0;
         r.AddState(1);
     };
+    // ROM のようにデバイスコード value の下位 bits ビットを送る（XOUT を上げ、ビットごとに BUSY を上げ下げし、XOUT を下げる）。
     auto device = [&](BYTE value, int bits = 8) {
         pins(true, false, false);
         for (int n = 0; n < bits; n++) {
@@ -487,7 +538,13 @@ void testCassetteRemote() {
           "CPU reset preserves powered external motor and cable preference");
 }
 // The UART: sending, receiving, waiting on RR, parity and overrun.
-// UART：送信、受信、RR による待ち、パリティ、オーバーラン。
+/// <summary>
+/// UART：送信、受信、RR による待ち、パリティ、オーバーラン。
+/// </summary>
+/// <remarks>
+/// UCR から1文字の時間を求めること、HALT・電源 OFF の間は止まること、RxD を読むと RXR が落ちること、7 ビットの受信、
+/// 状態保存してよいかの判定、UART を止めたときの状態も確かめる。
+/// </remarks>
 void testUart() {
     auto uart = std::make_unique<Machine>();
     auto &u = uart->cpu;
@@ -542,7 +599,12 @@ void testUart() {
     check((u.imem[0xf8] & 0x3f) == 0x18, "UART disabled control resets its status");
 }
 // ROM sizes and each model's memory map, RAM capacities, debugger writes and reads, a peek, and a run of prefixes.
-// ROM の大きさと機種ごとのメモリの配置、RAM の容量、デバッガの書き込みと読み出し、バスの読み出し、続くプリフィクス。
+/// <summary>
+/// ROM の大きさと機種ごとのメモリの配置、RAM の容量、デバッガの書き込みと読み出し、バスの読み出し、続くプリフィクス。
+/// </summary>
+/// <remarks>
+/// メーカーの ROM は使わず、決まった値で埋めた 256KB・384KB のイメージで e500_create・e500_create_config を確かめる。
+/// </remarks>
 void testRomMaps() {
     std::vector<BYTE> mainRom(256 * 1024, 0x5a), familyRom(384 * 1024, 0xff);
     mainRom[mainRom.size() - 3] = 0x34;
@@ -639,7 +701,11 @@ void testRomMaps() {
           "a page of prefix bytes runs without a call per byte");
 }
 // A CE-140F command packet: the bytes and their 8-bit sum.
-// CE-140F のコマンドのパケット：バイト列と、その 8 ビットの和。
+/// <summary>
+/// CE-140F のコマンドのパケット：バイト列と、その 8 ビットの和。
+/// </summary>
+/// <param name="b">コマンドのバイト列。</param>
+/// <returns>b の末尾に、全バイトの和の下位8ビットを足したもの。</returns>
 std::vector<BYTE> withChecksum(std::vector<BYTE> b) {
     BYTE sum = 0;
     for (auto v : b)
@@ -648,7 +714,13 @@ std::vector<BYTE> withChecksum(std::vector<BYTE> b) {
     return b;
 }
 // A CE-140F command with a file name, X: and the 8.3 name padded with spaces.
-// ファイル名を持つ CE-140F のコマンド：X: と、空白で埋めた 8.3 の名前。
+/// <summary>
+/// ファイル名を持つ CE-140F のコマンド：X: と、空白で埋めた 8.3 の名前。
+/// </summary>
+/// <param name="cmd">コマンドの番号。</param>
+/// <param name="stem">名前（8 文字に空白で埋める）。</param>
+/// <param name="ext">拡張子（"." と合わせて 12 文字になるよう空白で埋める）。</param>
+/// <returns>cmd、'X'、':'、12 文字の名前の 15 バイト（チェックサムは付けない）。</returns>
 std::vector<BYTE> fileCommand(BYTE cmd, std::string stem, std::string ext = "BAS") {
     std::vector<BYTE> b{cmd, 'X', ':'};
     stem.resize(8, ' ');
@@ -659,10 +731,19 @@ std::vector<BYTE> fileCommand(BYTE cmd, std::string stem, std::string ext = "BAS
     return b;
 }
 // The drive's fixes of the 2026-11 review, on a disk mounted at path.
-// 2026-11 のレビューで直した CE-140F の動き（path のフォルダをディスクにして）。
+/// <summary>
+/// 2026-11 のレビューで直した CE-140F の動き（path のフォルダをディスクにして）。
+/// </summary>
+/// <remarks>
+/// APPEND・PRINT#・CLOSE、CR だけの行末、テキストの SAVE、256 バイトちょうどの LOAD、拡張子のない名前とデバイス名、
+/// 各エラーの状態のバイト、書き込み禁止、FILES・LOAD・INIT と小文字の名前を確かめる。
+/// </remarks>
+/// <param name="disk">確かめるドライブ（このテストの中で接続し直す）。</param>
+/// <param name="path">ディスクにするフォルダ（TEST.BAS がある）。</param>
 void testCe140fReviewFixes(Ce140f &disk, const std::filesystem::path &path) {
     namespace fs = std::filesystem;
     check(disk.mount(path.c_str(), false), "CE140F mounted for the review checks");
+    // OPEN のパケット（名前、モード、ファイル番号）を送り、応答を返す。
     auto opened = [&](std::string stem, std::string ext, BYTE mode, BYTE number) {
         auto b = fileCommand(0x03, stem, ext);
         b.push_back(mode);
@@ -715,6 +796,7 @@ void testCe140fReviewFixes(Ce140f &disk, const std::filesystem::path &path) {
     // Every error is a status the ROM makes a BASIC error of: FFh, and
     // anything below 10h, pass for success there.
     // エラーは、ROM が BASIC のエラーにする状態で返す（FFh と 10h 未満は成功とみなされる）。
+    // 名前を2つ持つコマンド（NAME・COPY）を送り、応答を返す。
     auto two = [&](BYTE cmd, std::string from, std::string to) {
         auto b = fileCommand(cmd, from), c = fileCommand(0, to);
         b.insert(b.end(), c.begin() + 1, c.end());
@@ -781,7 +863,13 @@ void testCe140fReviewFixes(Ce140f &disk, const std::filesystem::path &path) {
     fs::remove(path / fs::u8path("\xe2\x98\x83.TXT"));
 }
 // CE-140F: a folder as the disk, driven by command packets given directly.
-// CE-140F：フォルダをディスクとして、コマンドのパケットを直接与えて確かめる。
+/// <summary>
+/// CE-140F：フォルダをディスクとして、コマンドのパケットを直接与えて確かめる。
+/// </summary>
+/// <remarks>
+/// 一時フォルダを作り、チェックサムの誤り、SAVE・LOAD、FILES のパターン、フォルダの外を指す名前、開けないフォルダ、
+/// 書き込み禁止、本体の RESET を確かめ、最後に <see cref="testCe140fReviewFixes"/> を呼ぶ。作ったファイルとフォルダは消す。
+/// </remarks>
 void testCe140fDisk() {
     namespace fs = std::filesystem;
     auto path = fs::temp_directory_path() /
@@ -864,17 +952,35 @@ void testCe140fDisk() {
 // The ROM's side of the CE-126P bus: a device code with XOUT high,
 // then data bytes with XOUT low, each bit LSB first on a BUSY strobe.
 // A CE-140F with a folder shares the bus, as it does in the machine.
-// CE-126P のバスを ROM の側から動かす。CE-140F もフォルダをつないで同じバスに置く（本体と同じ）。
+/// <summary>
+/// CE-126P のバスを ROM の側から動かす。CE-140F もフォルダをつないで同じバスに置く（本体と同じ）。
+/// </summary>
+/// <remarks>テストの各段階はメンバー関数で、<see cref="testCe140fBesidePrinter"/> が決まった順に呼ぶ（前の段階の状態を引き継ぐ）。</remarks>
 struct PrinterBusTest {
+    /// <summary>CE-140F のディスクにするフォルダ。</summary>
     std::filesystem::path path;
+    /// <summary>確かめるプリンタ。</summary>
     Ce126p p;
+    /// <summary>同じバスに置くディスクドライブ。</summary>
     Ce140f disk;
+    /// <summary>ROM が出している XOUT。</summary>
     bool xout = false;
+    /// <summary>今の CPU のサイクル数（tick ごとに 100 進む）。</summary>
     uint64_t now = 0;
+    /// <summary>XOUT が High の間に、プリンタが ACK を下げているのに CE-140F が ACK を上げていたことがあるか。</summary>
     bool apart = false;
 
+    /// <summary>
+    /// バスを作る。
+    /// </summary>
+    /// <param name="folder">CE-140F のディスクにするフォルダ（接続は呼ぶ側がする）。</param>
     explicit PrinterBusTest(std::filesystem::path folder) : path(std::move(folder)) {}
 
+    /// <summary>
+    /// 100 サイクル進め、今の XOUT と、BUSY・DOUT を両方の機器に渡す。
+    /// </summary>
+    /// <param name="busy">BUSY。</param>
+    /// <param name="bit">DOUT（CE-140F にはデータ線のビット2として渡す）。</param>
     void tick(bool busy, bool bit) {
         now += 100;
         p.tick(now, xout, busy, bit);
@@ -884,11 +990,20 @@ struct PrinterBusTest {
         // printer has let it down.
         apart |= xout && disk.ack && !p.ack;
     }
+    /// <summary>
+    /// 1ビットを送る：DOUT を bit にして、BUSY を下げ・上げ・下げる。
+    /// </summary>
+    /// <param name="bit">送るビット。</param>
     void strobe(bool bit) {
         tick(false, bit);
         tick(true, bit);
         tick(false, bit);
     }
+    /// <summary>
+    /// ROM のようにデバイスコードを送る：XOUT を上げ、LSB から8ビットを送り、XOUT を下げる。
+    /// </summary>
+    /// <remarks>各ビットの前に、プリンタが ACK を上げていることを確かめる。</remarks>
+    /// <param name="code">デバイスコード。</param>
     void device(BYTE code) {
         xout = true;
         tick(false, false);
@@ -899,29 +1014,50 @@ struct PrinterBusTest {
         xout = false;
         tick(false, false);
     }
+    /// <summary>
+    /// 印字データの1バイトを、LSB から8ビット送る（XOUT はそのまま）。
+    /// </summary>
+    /// <param name="b">送るバイト。</param>
     void data(BYTE b) {
         for (int i = 0; i < 8; i++)
             strobe(b >> i & 1);
     }
     // One nibble of a CE-140F transfer on the data lines, BUSY as given.
-    // CE-140F の転送の 4 ビットを、BUSY を指定してデータ線に出す。
+    /// <summary>
+    /// CE-140F の転送の 4 ビットを、BUSY を指定してデータ線に出す。
+    /// </summary>
+    /// <remarks>100 サイクル進める。プリンタには DOUT を 0 として渡す。</remarks>
+    /// <param name="busy">BUSY。</param>
+    /// <param name="v">データ線の 4 ビット。</param>
     void nibble(bool busy, BYTE v) {
         now += 100;
         p.tick(now, xout, busy, false);
         disk.tick(now, xout, busy, v);
     }
+    /// <summary>
+    /// プリンタが印字した行を取り出す（64 バイトまで）。
+    /// </summary>
+    /// <returns>印字された文字列（各行は '\n' で終わる）。</returns>
     std::string printed() {
         BYTE b[64];
         int n = p.read(b, sizeof(b));
         return std::string(b, b + n);
     }
+    /// <summary>
+    /// CE-140F のトレースを取り出す（4095 バイトまで）。
+    /// </summary>
+    /// <returns>トレースの文字列。</returns>
     std::string trace() {
         char b[4096];
         int n = disk.trace(b, sizeof(b));
         return std::string(b, n);
     }
     // How many times what appears in the CE-140F trace.
-    // CE-140F のトレースに what が出てくる回数。
+    /// <summary>
+    /// CE-140F のトレースに what が出てくる回数。
+    /// </summary>
+    /// <param name="what">探す文字列。</param>
+    /// <returns>出てくる回数。</returns>
     size_t count(const std::string &what) {
         size_t n = 0;
         auto t = trace();
@@ -931,7 +1067,13 @@ struct PrinterBusTest {
     }
 
     // Printer codes and lines go by the disk; the disk's own code and transfer, and BEEP.
-    // プリンタのコードと行は CE-140F を素通りし、CE-140F は自分のコードだけを受ける。BEEP も。
+    /// <summary>
+    /// プリンタのコードと行は CE-140F を素通りし、CE-140F は自分のコードだけを受ける。BEEP も。
+    /// </summary>
+    /// <remarks>
+    /// 有無の確認と1行の印字、待機中のストローブ、41h による CE-140F の選択、転送に割り込む音、プリンタのコードで
+    /// 打ち切られる転送、BEEP で状態保存が妨げられないことを確かめる。
+    /// </remarks>
     void printerAndDiskShareTheBus() {
         std::string before = trace();
         device(0x0f);
@@ -1007,7 +1149,13 @@ struct PrinterBusTest {
         check(p.status() == 1 && !p.ack && !disk.ack && disk.canSnapshot(), "BEEP selects neither device");
     }
     // The printer's snapshot mid-line, an abandoned line, and a full buffer.
-    // 行の途中の CE-126P の状態保存、放り出された行、いっぱいになったバッファ。
+    /// <summary>
+    /// 行の途中の CE-126P の状態保存、放り出された行、いっぱいになったバッファ。
+    /// </summary>
+    /// <remarks>
+    /// ありえない状態（範囲の外、項目どうしが合わない）を Ce126p::restore が断ること、行の途中から続きを印字すること、
+    /// タイムアウトで半端な行を捨てること、紙バッファが 64KB を超えたら古い行から捨てることを確かめる。
+    /// </remarks>
     void printerSnapshotAndTimeout() {
         // A snapshot mid-line carries the printer's place: restored over a
         // printer that has moved on, the line goes on where it was.
@@ -1075,6 +1223,13 @@ struct PrinterBusTest {
                       std::stoi(kept.substr(kept.find_first_not_of('X'))) == 3000 - lines,
               "CE126P full buffer drops the oldest lines");
     }
+    /// <summary>
+    /// XOUT が High のまま、ストローブが来ない（音のモードや、シリアルの線）ときの両方の機器。
+    /// </summary>
+    /// <remarks>
+    /// どちらもタイムアウトのあと、エラーにせず ACK を下げて待機に戻り、次のコードを普通に受けることを確かめる。
+    /// XOUT が High のまま接続したプリンタ・ドライブが応答しないことも見る。
+    /// </remarks>
     void xoutHeldHigh() {
         // XOUT held high by a tone mode or the serial line, with no strobe for
         // longer than either device's timeout, is no code: each lets it go
@@ -1120,6 +1275,13 @@ struct PrinterBusTest {
             drive.mount(nullptr, false);
         }
     }
+    /// <summary>
+    /// デバイスコードの途中の CE-140F の状態保存と、コードの途中での接続し直し。
+    /// </summary>
+    /// <remarks>
+    /// 41h の途中で接続し直しても、復元しても、残りのビットで選ばれること、最後のストローブの前に XOUT が下がった状態も
+    /// 読み込めること、ありえないコードの状態を Ce140f::restoreCode が断ることを確かめる。
+    /// </remarks>
     void codeSnapshots() {
         // A code going by is no transfer of the CE-140F's: it allows a snapshot
         // mid-code and carries its place, so even its own 41h, cut by a
@@ -1179,7 +1341,13 @@ struct PrinterBusTest {
         check(count("Device select 41") == selects + 1, "CE140F accepts its code finished after a restore");
     }
     // Tones across a CE-140F transfer, and an answer dropped for the printer.
-    // CE-140F の転送をまたぐ音と、プリンタのために捨てられる応答。
+    /// <summary>
+    /// CE-140F の転送をまたぐ音と、プリンタのために捨てられる応答。
+    /// </summary>
+    /// <remarks>
+    /// パケット 1Dh（空き容量）を音をまたいで送り、受信・応答の ACK が音のあとで元の手順に戻ること、長い音がパケットの
+    /// 終わりとみなされないこと、応答の途中でプリンタのコードが来たら応答を捨てることを確かめる。
+    /// </remarks>
     void tonesAcrossTransfer() {
         // Tones across a transfer: ACK comes back where the transfer's own
         // handshake has it. Packet 1Dh (free space) and its checksum, low
@@ -1278,6 +1446,13 @@ struct PrinterBusTest {
                       printed() == "Y\n",
               "CE140F drops its answer for the printer's code");
     }
+    /// <summary>
+    /// パケットの間で打ち切られた SAVE、音をまたぐプリンタの行、RESET のあとのプリンタの状態。
+    /// </summary>
+    /// <remarks>
+    /// プリンタのコードで SAVE が終わって状態保存できるようになること、音のあとも行が続くこと、
+    /// サイクル数が戻ったあとの待機の状態が読み込めて時刻を持たないことを確かめる。
+    /// </remarks>
     void droppedSaveAndReset() {
         // A SAVE broken off between its packets (BREAK, then LPRINT) is over
         // too, and no longer holds off snapshots; a file OPENed stays open.
@@ -1320,6 +1495,10 @@ struct PrinterBusTest {
         auto idle = p.save();
         check(idle.lastActivity == 0, "CE126P idle state carries no time");
     }
+    /// <summary>
+    /// プリンタがないバスで、CE-140F が 0Fh（1ビット目が 1）には全ビット応答し、20h（1ビット目が 0）には応答しないこと。
+    /// </summary>
+    /// <remarks>取り外したプリンタが応答しないことも確かめる。</remarks>
     void noPrinterOnTheBus() {
         // With no printer on the bus the disk answers a code that starts with
         // 1, as 41h does (0Fh), all the way, and stays silent through one that
@@ -1351,7 +1530,10 @@ struct PrinterBusTest {
     }
 };
 // The CE-140F and the CE-126P on one bus: their handshakes and snapshots.
-// CE-140F と CE-126P を同じバスにつないだときの、信号のやり取りと状態保存。
+/// <summary>
+/// CE-140F と CE-126P を同じバスにつないだときの、信号のやり取りと状態保存。
+/// </summary>
+/// <remarks>一時フォルダを作って CE-140F を接続し、<see cref="PrinterBusTest"/> の各段階を順に呼び、最後にフォルダを消す。</remarks>
 void testCe140fBesidePrinter() {
     namespace fs = std::filesystem;
     auto path = fs::temp_directory_path() /
@@ -1370,7 +1552,14 @@ void testCe140fBesidePrinter() {
 }
 // The CPU, the bus, the keyboard, the LCD controller and the timers of one machine;
 // the LCD controller tried here then goes into the machine.
-// 1台の CPU・バス・キーボード・LCD コントローラ・タイマー。試した LCD は最後に本体に入れる。
+/// <summary>
+/// 1台の CPU・バス・キーボード・LCD コントローラ・タイマー。試した LCD は最後に本体に入れる。
+/// </summary>
+/// <remarks>
+/// 命令の実行とフラグ、ROM の書き込み禁止、RAM のミラー、内部メモリの折り返しとプリフィクス、キーの行の選択、
+/// LCD の桁の折り返しと読み出し、2つのタイマーの周期を確かめる。
+/// </remarks>
+/// <param name="m">リセットした本体（P が C0100h、内蔵 RAM 32KB、カードなし）。後のテストが続けて使う。</param>
 void testCpuBusBasics(Machine *m) {
     auto &c = m->cpu;
     m->mem[0xc0100] = 0x08;
@@ -1430,7 +1619,15 @@ void testCpuBusBasics(Machine *m) {
 }
 // Snapshots: save, load, the layouts read, and the states refused. Returns the state saved,
 // which the capacity checks after it save over.
-// 状態保存：保存と読み込み、読める形式、断る状態。保存した状態を返す（後の容量の確認で使う）。
+/// <summary>
+/// 状態保存：保存と読み込み、読める形式、断る状態。保存した状態を返す（後の容量の確認で使う）。
+/// </summary>
+/// <remarks>
+/// e500_state_card の形式ごとの読み取り、プリンタとディスクの線の不一致・予約のバイト・別の ROM を断ること、
+/// e500_state_same、形式4 の読み込み、プリフィクスの途中の状態、音の Low の半周期での保存と読み込みを確かめる。
+/// </remarks>
+/// <param name="m"><see cref="testCpuBusBasics"/> のあとの本体。</param>
+/// <returns>保存した今の形式の状態（<see cref="testMemoryCapacities"/> が上書きして使う）。</returns>
 std::vector<BYTE> testSnapshots(Machine *m) {
     auto &c = m->cpu;
     c.pre_1 = 1;
@@ -1557,7 +1754,12 @@ std::vector<BYTE> testSnapshots(Machine *m) {
     return state;
 }
 // Every internal RAM and card capacity: mirrors, the card image, and an OFF snapshot.
-// 内蔵 RAM とカードのすべての容量：ミラー、カードのイメージ、電源 OFF の状態保存。
+/// <summary>
+/// 内蔵 RAM とカードのすべての容量：ミラー、カードのイメージ、電源 OFF の状態保存。
+/// </summary>
+/// <remarks>容量ごとに e500_memory の読み書き、電源 OFF の状態の保存と読み込み、内蔵 RAM を消すリセットでカードが残ることを確かめる。</remarks>
+/// <param name="m">確かめる本体（容量と RAM の中身を書き換える）。</param>
+/// <param name="state">状態の保存先（<see cref="e500_state_size"/> バイト）。</param>
 void testMemoryCapacities(Machine *m, std::vector<BYTE> &state) {
     auto &c = m->cpu;
     for (int kb : {8, 16, 32, 64, 128, 256}) {
@@ -1588,7 +1790,11 @@ void testMemoryCapacities(Machine *m, std::vector<BYTE> &state) {
     }
 }
 // The tone output on XOUT as 48 kHz audio: 2 kHz, 4 kHz BEEP, and silence after it.
-// XOUT の音を 48kHz の音声に：2kHz、4kHz の BEEP、その後の無音。
+/// <summary>
+/// XOUT の音を 48kHz の音声に：2kHz、4kHz の BEEP、その後の無音。
+/// </summary>
+/// <remarks>4kHz の半周期が、長さの違う命令でもちょうど 6 サンプルになることも確かめる。</remarks>
+/// <param name="m">確かめる本体（電源を入れ、音のモードを書き換える）。</param>
 void testToneAudio(Machine *m) {
     auto &c = m->cpu;
     c.off = false;
@@ -1630,6 +1836,13 @@ void testToneAudio(Machine *m) {
     count = e500_audio(m, pcm, 1000);
     check(std::all_of(pcm, pcm + count, [](int16_t v) { return v == -6000; }), "XOUT low after BEEP");
 }
+/// <summary>
+/// すべてのテストを順に実行する。
+/// </summary>
+/// <remarks>
+/// 本体を1台作ってリセットベクタを確かめ、testCpuBusBasics から testToneAudio までは同じ本体で続けて確かめる。
+/// </remarks>
+/// <returns>0：すべて通った（"PASS: 確認の数 ..." を表示）。1：失敗した（"FAIL: 確認の名前" を表示）。</returns>
 int main() {
     try {
         testAmc();

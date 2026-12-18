@@ -5,15 +5,19 @@
 
 // The PC-E500 ROM selects the printer with device code 0Fh (presence check)
 // or 20h (a line follows). Both come one bit at a time on DOUT, LSB first.
-// プリンタを選ぶデバイスコード：0Fh（有無の確認）と 20h（行が続く）。
+/// <summary>
+/// プリンタを選ぶデバイスコード：0Fh（有無の確認）と 20h（行が続く）。
+/// </summary>
+/// <param name="code">受け取ったデバイスコード。</param>
+/// <returns>プリンタを選ぶコードなら true。</returns>
 static bool printerCode(uint8_t code) {
     return code == 0x0f || code == 0x20;
 }
-// 読み出されていない紙バッファの上限（バイト）。
+/// <summary>読み出されていない紙バッファの上限（バイト）。</summary>
 static constexpr size_t MaxPaper = 64 * 1024;
 // A line is a few milliseconds of bits; a second without one means the ROM gave
 // up (BREAK or a timeout), and the half-sent line is dropped.
-// バスが動かないまま選択を終えるまでの時間（1秒）。
+/// <summary>バスが動かないまま選択を終えるまでの時間（1秒、サイクル数）。</summary>
 static constexpr uint64_t Timeout = CpuHz;
 
 // The time goes too: a RESET starts the cycle count over, and an old one would

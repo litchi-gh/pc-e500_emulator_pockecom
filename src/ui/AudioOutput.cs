@@ -8,32 +8,78 @@ namespace PokeCom;
 /// </summary>
 internal sealed class AudioOutput : IDisposable
 {
+    /// <summary>音の形式（WAVEFORMATEX）。</summary>
     [StructLayout(LayoutKind.Sequential, Pack = 2)]
     struct Format
     {
+        /// <summary>形式の種類（1 は PCM）とチャンネル数。</summary>
         public ushort tag, channels;
+        /// <summary>1秒のサンプル数と、1秒のバイト数。</summary>
         public uint rate, bytes;
+        /// <summary>1サンプルのバイト数、1サンプルのビット数、続く追加の情報のバイト数。</summary>
         public ushort align, bits, extra;
     }
+    /// <summary>デバイスに渡すバッファ1つ（WAVEHDR）。</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Header
     {
+        /// <summary>サンプルのある所。</summary>
         public IntPtr data;
+        /// <summary>サンプルのバイト数と、録音で使うバイト数（再生では使わない）。</summary>
         public uint length, recorded;
+        /// <summary>使う側の自由な値（使わない）。</summary>
         public UIntPtr user;
+        /// <summary>WHDR_ のフラグ（再生し終えると <see cref="WHDR_DONE"/>）と、繰り返す回数（使わない）。</summary>
         public uint flags, loops;
+        /// <summary>Windows が使う。</summary>
         public IntPtr next;
+        /// <summary>Windows が使う。</summary>
         public UIntPtr reserved;
     }
+    /// <summary>再生のデバイスを開く。</summary>
+    /// <param name="handle">開いたデバイスのハンドル。</param>
+    /// <param name="device">デバイスの番号（<see cref="uint.MaxValue"/> は WAVE_MAPPER、既定のデバイス）。</param>
+    /// <param name="format">音の形式。</param>
+    /// <param name="callback">知らせの受け先（使わないので <see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="instance">知らせに付ける値（<see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="flags">開き方のフラグ（<c>0</c>）。</param>
+    /// <returns>MMRESULT（成功なら <c>0</c>）。</returns>
     [DllImport("winmm.dll")]
     static extern uint waveOutOpen(
         out IntPtr handle, uint device, ref Format format, IntPtr callback, IntPtr instance, uint flags);
+    /// <summary>バッファを再生に使えるよう準備する。</summary>
+    /// <param name="handle">デバイスのハンドル。</param>
+    /// <param name="header">バッファのヘッダー（<see cref="Header"/>）のある所。</param>
+    /// <param name="size">ヘッダーの大きさ（バイト）。</param>
+    /// <returns>MMRESULT（成功なら <c>0</c>）。</returns>
     [DllImport("winmm.dll")] static extern uint waveOutPrepareHeader(IntPtr handle, IntPtr header, uint size);
+    /// <summary>準備したバッファをデバイスの再生の列に加える（ストリームを始め直すときは長く待たされることがある）。</summary>
+    /// <param name="handle">デバイスのハンドル。</param>
+    /// <param name="header">バッファのヘッダーのある所。</param>
+    /// <param name="size">ヘッダーの大きさ（バイト）。</param>
+    /// <returns>MMRESULT（成功なら <c>0</c>）。</returns>
     [DllImport("winmm.dll")] static extern uint waveOutWrite(IntPtr handle, IntPtr header, uint size);
+    /// <summary>再生し終えたバッファの準備を解く（このあとメモリを放せる）。</summary>
+    /// <param name="handle">デバイスのハンドル。</param>
+    /// <param name="header">バッファのヘッダーのある所。</param>
+    /// <param name="size">ヘッダーの大きさ（バイト）。</param>
+    /// <returns>MMRESULT（成功なら <c>0</c>）。</returns>
     [DllImport("winmm.dll")] static extern uint waveOutUnprepareHeader(IntPtr handle, IntPtr header, uint size);
+    /// <summary>再生を止め、列のバッファをすべて再生し終えた扱いにする。</summary>
+    /// <param name="handle">デバイスのハンドル。</param>
+    /// <returns>MMRESULT（成功なら <c>0</c>）。</returns>
     [DllImport("winmm.dll")] static extern uint waveOutReset(IntPtr handle);
+    /// <summary>デバイスを閉じる。</summary>
+    /// <param name="handle">デバイスのハンドル。</param>
+    /// <returns>MMRESULT（成功なら <c>0</c>）。</returns>
     [DllImport("winmm.dll")] static extern uint waveOutClose(IntPtr handle);
+    /// <summary>Windows のタイマーの細かさを上げる（<see cref="timeEndPeriod"/> と対で呼ぶ）。</summary>
+    /// <param name="period">細かさ（ミリ秒）。</param>
+    /// <returns>成功なら <c>0</c>（TIMERR_NOERROR）。</returns>
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
+    /// <summary><see cref="timeBeginPeriod"/> で上げたタイマーの細かさを戻す。</summary>
+    /// <param name="period"><see cref="timeBeginPeriod"/> に渡したのと同じ値（ミリ秒）。</param>
+    /// <returns>成功なら <c>0</c>。</returns>
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint period);
     /// <summary>ヘッダーの flags：デバイスがバッファを再生し終えた（WHDR_DONE）。</summary>
     const uint WHDR_DONE = 1;
@@ -61,16 +107,30 @@ internal sealed class AudioOutput : IDisposable
     // 97% gets through. Slack is what may queue behind the cushion while a late
     // frame catches up; past that the oldest samples go, because anything kept here
     // is delay that nothing ever drains.
+    /// <summary>
+    /// 1回にデバイスへ渡すサンプル数、デバイスに持たせておくチャンクの数、その後ろに待たせてよいチャンクの数、
+    /// たまってよい最大のサンプル数。
+    /// </summary>
     const int Chunk = 256, Cushion = 8, Slack = 8, MaxBuffered = Chunk * (Cushion + Slack);
+    /// <summary><see cref="queued"/>・<see cref="inFlight"/>・<see cref="primed"/> を守るロック。</summary>
     readonly object gate = new();
+    /// <summary>預けられ、まだデバイスに渡していないサンプル。</summary>
     readonly Queue<short> queued = new();
+    /// <summary>デバイスに渡し、まだ再生し終えていないバッファ（書き込み用のスレッドだけが使う）。</summary>
     readonly List<(IntPtr Header, IntPtr Data)> pending = [];
+    /// <summary>書き込み用のスレッドを起こす合図。</summary>
     readonly ManualResetEventSlim work = new(false);
+    /// <summary>書き込み用のスレッド（<see cref="Pump"/>）。</summary>
     readonly Thread worker;
+    /// <summary>開いたデバイス（開けなければ <see cref="IntPtr.Zero"/>）。</summary>
     IntPtr device;
+    /// <summary>直流分を除くフィルターの、前の入力と前の出力。</summary>
     double previous, filtered;
+    /// <summary>デバイスに最初の分（<see cref="Cushion"/> チャンク）を渡し始めたか。</summary>
     bool primed;
+    /// <summary>書き込み用のスレッドを続けるか、デバイスを止めてやり直すか。</summary>
     volatile bool running = true, resetWanted;
+    /// <summary>デバイスが持っているバッファの数。</summary>
     volatile int outstanding;
     // A chunk taken from the queue but not yet handed to the device. Counted, or
     // a burst landing in that moment filled the queue to the cap again, one chunk over.
@@ -80,6 +140,7 @@ internal sealed class AudioOutput : IDisposable
     // which is silent from the outside apart from the audio being wrong.
     /// <summary>デバイスに渡したサンプル数と、デバイスが空になって再開した回数（テスト用）。</summary>
     internal long Delivered;
+    /// <summary>デバイスが空になり、最初から渡し直した回数（テスト用）。</summary>
     internal int Restarts;
     /// <summary>消音するか。</summary>
     internal bool Muted;
@@ -90,7 +151,9 @@ internal sealed class AudioOutput : IDisposable
         get; private set;
     }
     // What the device is holding, and everything buffered ahead of it.
+    /// <summary>デバイスが持っているバッファの数（1つ <see cref="Chunk"/> サンプル）。</summary>
     internal int PendingCount => outstanding;
+    /// <summary>まだ再生していないサンプル数の合計（預けた分、取り出し中の分、デバイスが持つ分）。</summary>
     internal int BufferedSamples {
         get {
             lock (gate)
@@ -99,12 +162,16 @@ internal sealed class AudioOutput : IDisposable
     }
     // What the pace keeps buffered: the cushion in the device, and two chunks
     // waiting behind it, well under the cap so a stalled frame still fits.
+    /// <summary>速さの調整で保つサンプル数。</summary>
     const int Target = Chunk * (Cushion + 2);
+    /// <summary>たまり具合から本体の速さを決める。</summary>
     readonly AudioPace pace = new();
     /// <summary>本体を進める速さの倍率（たまり具合を目標に戻す。消音中や出力がないときは 1）。UI スレッドから呼ぶ。</summary>
+    /// <returns>倍率（0.98〜1.02）。</returns>
     internal double Pace() => device == IntPtr.Zero || Muted ? 1 : pace.Rate(BufferedSamples, Target);
 
     /// <summary>デバイスを開き、書き込み用のスレッドを始める。</summary>
+    /// <remarks>開けなくても例外は投げず、<see cref="Error"/> に理由を入れる（そのあと預けた音は捨てる）。</remarks>
     internal AudioOutput() {
         // A default Windows timer only fires every ~15.6 ms, which is both the audio
         // cushion this has to keep and the emulator's input latency.
@@ -129,6 +196,7 @@ internal sealed class AudioOutput : IDisposable
     /// <summary>サンプルを預ける。たまりすぎたら古いものから捨てる。</summary>
     /// <param name="samples">サンプル（48kHz）</param>
     /// <param name="count">使うサンプル数</param>
+    /// <remarks>UI のスレッドからコマごとに呼ぶ。写してすぐ戻る。消音中は預けた分も捨てる。</remarks>
     internal void Submit(short[] samples, int count) {
         if (device == IntPtr.Zero)
             return;
@@ -186,6 +254,7 @@ internal sealed class AudioOutput : IDisposable
     // Hold the first chunks back until there is a cushion to hand over: the device
     // goes silent the moment its queue runs out, and every one of those gaps clicks.
     /// <summary>預けたサンプルから1チャンク取り出す（最初は十分たまるまで待つ）。</summary>
+    /// <returns><see cref="Chunk"/> サンプル。足りなければ null。</returns>
     short[]? Take() {
         lock (gate) {
             if (!primed) {
@@ -204,6 +273,8 @@ internal sealed class AudioOutput : IDisposable
     }
 
     /// <summary>1チャンクを、直流分を除いて音量を掛け、デバイスに書く。</summary>
+    /// <remarks>書けなければメモリを放し、<see cref="Error"/> に理由を入れる。書けたら <see cref="Error"/> を消す。</remarks>
+    /// <param name="samples">1チャンクのサンプル。</param>
     void Write(short[] samples) {
         var data = Marshal.AllocHGlobal(samples.Length * 2);
         var header = Marshal.AllocHGlobal(Marshal.SizeOf<Header>());

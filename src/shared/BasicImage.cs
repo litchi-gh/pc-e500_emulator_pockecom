@@ -32,13 +32,25 @@ namespace PokeCom;
 /// <summary>本体が保存した形の BASIC のプログラムを、RAM に直接入れる。</summary>
 internal static class BasicImage
 {
+    /// <summary>
+    /// BlockHeader：区画の頭の大きさ（この後ろが保存したファイルと同じバイト）。ProgramAt：区画の先頭からプログラムの行までの位置
+    /// （保存したファイルの +12h）。ChainStart：内蔵 RAM の下端から区画の並びまでの位置。
+    /// </summary>
     const int BlockHeader = 0x22, ProgramAt = 0x34, ChainStart = 0x18;
     /// <summary>内蔵 RAM の上端の次の番地（下端は、これから内蔵 RAM の容量を引いた番地）。</summary>
     const int InternalRamEnd = 0xc0000;
+    /// <summary>プログラムの区画の名前（+1 からの 12 バイト、8.3 の形）。</summary>
     static readonly byte[] TextName = "TEXT    BAS "u8.ToArray();
     /// <summary>空きに残しておく大きさ（ROM が使う作業の分。LOAD より厳しめ）。</summary>
     const int Margin = 0x100;
+    /// <summary>下位から並んだ3バイトを数にする。</summary>
+    /// <param name="bytes">3 バイト以上の並び（先頭の3バイトを読む）。</param>
+    /// <returns>24 ビットの値。</returns>
     static int Le3(ReadOnlySpan<byte> bytes) => bytes[0] | bytes[1] << 8 | bytes[2] << 16;
+    /// <summary>数を下位から3バイトで書く。</summary>
+    /// <param name="bytes">書き込み先。</param>
+    /// <param name="at">書き始める位置。</param>
+    /// <param name="value">書く値（下位 24 ビット）。</param>
     static void Put3(byte[] bytes, int at, int value) {
         bytes[at] = (byte)value;
         bytes[at + 1] = (byte)(value >> 8);
@@ -50,6 +62,10 @@ internal static class BasicImage
     // lines, FF. Each line is its number (high byte first), its length, the
     // tokens and 0D; the numbers rise.
     /// <summary>本体が保存した形のプログラムか（パスワードなし、行の並びが正しい）。</summary>
+    /// <param name="file">ファイルの中身。</param>
+    /// <returns>
+    /// 頭の形、パスワードなし、行番号が昇順（1〜65279）、各行の長さと 0Dh、最後の FFh がすべて正しければ true。
+    /// </returns>
     internal static bool IsSaved(byte[] file) {
         if (file.Length < 0x14 || file[0] != 0xff || file[1] != 0 || file[2] != 0 || file[3] != 0)
             return false;
@@ -77,8 +93,14 @@ internal static class BasicImage
         return at == linesEnd;
     }
     /// <summary>区画1つ：先頭の番地、大きさ、使っている大きさ。</summary>
+    /// <param name="At">区画の先頭の番地。</param>
+    /// <param name="Size">区画の大きさ（バイト。+11h の値）。</param>
+    /// <param name="Used">使っている大きさ（バイト。+16h の値）。</param>
+    /// <param name="Text">プログラムの区画（TEXT    BAS）か。</param>
     readonly record struct Block(int At, int Size, int Used, bool Text);
     /// <summary>区画の並びを読む（形が違えば null）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>内蔵 RAM の下端 +18h からの区画（最大 64 個）。FBh で始まらない所で終わる。大きさの合わない区画がある、1つもないなら null。</returns>
     static List<Block>? Chain(Core core) {
         int bottom = InternalRamEnd - core.InternalKB * 1024, at = bottom + ChainStart;
         var blocks = new List<Block>();
@@ -98,6 +120,9 @@ internal static class BasicImage
     // (CALL &HBE000 is FE 31 26 48 42 45 30 30 30, the space dropped). A number
     // written in decimal is stored as 1D and BCD and is not looked for.
     /// <summary>RAM の BASIC のプログラムにある `CALL &amp;H…` の番地（出てくる順、重なりなし）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>番地の一覧（16 進 6 桁まで、FFFFFh 以下。10 進で書いた番地は含まない）。プログラムの区画が見つからなければ空。</returns>
+    /// <remarks>プログラムの区画は、内部 RAM の CBh〜CDh が指すものを使う。</remarks>
     internal static List<int> CallAddresses(Core core) {
         var found = new List<int>();
         int at = Le3(core.InternalMemory().AsSpan(0xcb));
@@ -120,6 +145,8 @@ internal static class BasicImage
         return found;
     }
     /// <summary>区画の並びの空き領域（バイト。並びが読めなければ -1）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>各区画の、大きさと使っている大きさの差の合計（バイト）。並びが読めなければ -1。</returns>
     internal static int FreeBytes(Core core) {
         var blocks = Chain(core);
         if (blocks is null)
@@ -129,6 +156,9 @@ internal static class BasicImage
     /// <summary>
     /// テスト用：区画の並び（番地・大きさ・使っている中身）と内部 RAM の CBh〜CDh を1つのバイト列にしたもの。
     /// </summary>
+    /// <remarks>使い方：直接入れたものと LOAD で入れたものを比べるテストで使う。</remarks>
+    /// <param name="core">本体。</param>
+    /// <returns>CBh〜CDh の3バイトに続けて、区画ごとに番地（4 バイト）・大きさ（4 バイト）・使っている中身を並べたもの。</returns>
     internal static byte[] TestImage(Core core) {
         var image = new List<byte>(core.InternalMemory().AsSpan(0xcb, 3).ToArray());
         foreach (var b in Chain(core) ?? []) {
@@ -143,6 +173,10 @@ internal static class BasicImage
     /// <param name="file">本体が保存した形のファイル（IsSaved が true のもの）</param>
     /// <returns>入れたか（RAM の作りが知っているものでなければ false。何も変えていない）</returns>
     /// <exception cref="InvalidOperationException">空きが足りない</exception>
+    /// <remarks>
+    /// 今は状態保存できない（<see cref="Core.CanSnapshot"/> が false）とき、プログラムの区画が1つでない、CBh が区画を指していないときも false。
+    /// 内部 RAM（CBh）を先に書き、次に区画を書く。
+    /// </remarks>
     internal static bool Load(Core core, byte[] file) {
         if (!IsSaved(file) || !core.CanSnapshot)
             return false;

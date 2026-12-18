@@ -1,6 +1,18 @@
 """ROM を使うテストの土台：e500core.dll を ctypes で直接動かす。
 
 既定では app/rom/PC-E500(7.2).ROM（なければ以前の名前の PC-E500.rom）を使う（ROM はリポジトリに含まれない）。
+コアのライブラリは bin/ にビルドしておく。test_hardware.py・test_roms.py が使う。
+
+使い方::
+
+    from rom_harness import Emulator
+    e = Emulator()
+    e.boot()
+    e.type('1+2')
+    e.close()
+
+単独で実行すると（py tests/rom_harness.py）、一時フォルダを CE-140F にして FILES "X:" を試し、
+画面を tests/output/ce-files.png に書いてトレースを表示する。
 """
 
 from pathlib import Path
@@ -67,7 +79,12 @@ _LCD_BYTES = _LCD_WIDTH * _LCD_HEIGHT
 
 
 def _library_path():
-    """この OS 向けに bin/ に作ったコアのライブラリのパス。"""
+    """この OS 向けに bin/ に作ったコアのライブラリのパス。
+
+    Returns:
+        Path: Windows は bin/e500core.dll、macOS は bin/libe500core.dylib、ほかは bin/libe500core.so。
+        ファイルがあるかは確かめない。
+    """
     if os.name == 'nt':
         name = 'e500core.dll'
     elif sys.platform == 'darwin':
@@ -78,7 +95,16 @@ def _library_path():
 
 
 def _strip_savem_header(rom_data):
-    """SAVEM のヘッダーが付いていれば外した ROM のデータを返す。"""
+    """SAVEM のヘッダーが付いていれば外した ROM のデータを返す。
+
+    外すのは、256KB + 16 バイトで、先頭が FF 00 06 01 10、開始アドレスが C0000h のもの（本体 ROM のダンプ）だけ。
+
+    Args:
+        rom_data (bytes): ROM のファイルの中身。
+
+    Returns:
+        bytes: ヘッダーを外したデータ。当てはまらなければ rom_data のまま。
+    """
     # A main ROM dumped with SAVEM keeps its 16-byte header; the desktop takes it off as well.
     # SAVEM のヘッダー付きの本体 ROM（C0000 から 256KB）は、デスクトップと同じくヘッダーを外す。
     if (
@@ -91,9 +117,28 @@ def _strip_savem_header(rom_data):
 
 
 class Emulator:
-    """エミュレーションコア1台。ram・card は内蔵 RAM とカードの容量（KB）、disk は CE-140F のフォルダ、rom は ROM のパス。"""
+    """エミュレーションコア1台。ram・card は内蔵 RAM とカードの容量（KB）、disk は CE-140F のフォルダ、rom は ROM のパス。
+
+    コアのライブラリ（e500core）を ctypes で読み、e500_* の関数を直接呼ぶ。使い終わったら close() を呼ぶ。
+
+    Attributes:
+        lib (ctypes.CDLL): コアのライブラリ。テストは e500_key などをここから直接呼ぶこともある。
+        m (int): e500_create_config が返したコアのハンドル。
+        capture (list | None): リストを入れておくと、run() が音声のサンプル（16 ビット）を足していく。None なら捨てる。
+    """
 
     def __init__(self, ram=32, card=0, disk=None, rom=None):
+        """コアを作り、ROM を読み込む（動かすのは run() から）。tests/output フォルダも作る。
+
+        Args:
+            ram (int): 内蔵 RAM の容量（KB）。取れる値は ROM の機種で違う。
+            card (int): RAM カードの容量（KB）。0 ならカードなし。
+            disk (str | Path | None): CE-140F のフォルダ。None なら CE-140F をつながない。
+            rom (str | Path | None): ROM のパス。None なら DEFAULT_ROM。
+
+        Raises:
+            ValueError: コアが ROM と容量の組み合わせを受け付けなかったとき（e500_create_config が NULL を返した）。
+        """
         self.capture = None
         self.lib = c.CDLL(str(_library_path()))
         lib = self.lib
@@ -112,7 +157,17 @@ class Emulator:
             lib.e500_disk_mount(self.m, os.fsencode(folder) if os.name != 'nt' else str(folder), 0)
 
     def run(self, cycles=1024000):
-        """cycles サイクル実行する（CPU が止まったら例外）。capture がリストなら音声のサンプルを足していく。"""
+        """cycles サイクル実行する（CPU が止まったら例外）。capture がリストなら音声のサンプルを足していく。
+
+        10240000 サイクルずつに分けて e500_run を呼び、そのたびに音声を最大 48000 サンプル読む。
+        768 サイクルが本体の 1 ミリ秒。
+
+        Args:
+            cycles (int): 進めるサイクル数。
+
+        Raises:
+            RuntimeError: CPU が止まったとき（e500_run が 0 以外を返した。メッセージに PC を入れる）。
+        """
         while cycles > 0:
             chunk = min(cycles, _RUN_CHUNK)
             stopped = self.lib.e500_run(self.m, chunk)
@@ -125,7 +180,17 @@ class Emulator:
                 self.capture.extend(audio[:count])
 
     def key(self, key):
-        """キーを1回押して離す（ROM のキー走査に間に合う長さで）。"""
+        """キーを1回押して離す（ROM のキー走査に間に合う長さで）。
+
+        押して 150000 サイクル、離して 180000 サイクル進める。
+
+        Args:
+            key (str): キーの名前（MATRIX の名前。'ENTER'、'BASIC'、'5' など）。
+
+        Raises:
+            KeyError: 知らないキーの名前のとき。
+            RuntimeError: 途中で CPU が止まったとき。
+        """
         row, bit = KEYS[key]
         self.lib.e500_key(self.m, row, bit, 1)
         self.run(150000)
@@ -133,7 +198,18 @@ class Emulator:
         self.run(180000)
 
     def type(self, text, enter=True):
-        """文字列をキーで入力する（必要なら SHIFT 付き）。enter なら最後に ENTER を押して待つ。"""
+        """文字列をキーで入力する（必要なら SHIFT 付き）。enter なら最後に ENTER を押して待つ。
+
+        英字は大文字のキーを押す。空白は SPACE、SHIFT の表にある記号は SHIFT を押しながら元のキーを押す。
+
+        Args:
+            text (str): 入力する文字列（キーにある文字と、SHIFT の表の記号だけ）。
+            enter (bool): True なら最後に ENTER を押し、2048000 サイクル待つ。
+
+        Raises:
+            KeyError: キーで打てない文字があるとき。
+            RuntimeError: 途中で CPU が止まったとき。
+        """
         for ch in text:
             if ch in SHIFT:
                 row, bit = KEYS['SHIFT']
@@ -149,7 +225,10 @@ class Emulator:
             self.run(2048000)
 
     def forget_program(self):
-        """RUN モードから PRO モードで NEW し、RUN モードに戻って画面を消す（RUN モードの NEW は ROM が断る）。"""
+        """RUN モードから PRO モードで NEW し、RUN モードに戻って画面を消す（RUN モードの NEW は ROM が断る）。
+
+        BASIC キーで PRO と RUN を切り替えるので、RUN モードで呼ぶこと。
+        """
         self.key('BASIC')
         self.run()
         self.type('NEW')
@@ -158,7 +237,10 @@ class Emulator:
         self.type('CLS')
 
     def boot(self):
-        """起動して PF1 で初期化し、BASIC の RUN モードにする。"""
+        """起動して PF1 で初期化し、BASIC の RUN モードにする。
+
+        作ったばかりのコアに対して呼ぶ。
+        """
         self.run()
         self.key('F1')
         self.run()
@@ -166,7 +248,14 @@ class Emulator:
         self.run()
 
     def screenshot(self, name):
-        """LCD を5倍に拡大して tests/output/name に保存する。"""
+        """LCD を5倍に拡大して tests/output/name に保存する。
+
+        点灯したドットは濃い灰色、消えたドットは薄い灰色の、1200×160 ピクセルの画像にする。
+
+        Args:
+            name (str): tests/output からの相対パス（拡張子で形式が決まる）。'roms/x.png' のように
+                フォルダを含めてよいが、作るのは 1 段だけ。
+        """
         dots = self.pixels()
         path = ROOT / 'tests/output' / name
         path.parent.mkdir(exist_ok=True)
@@ -175,29 +264,53 @@ class Emulator:
         image.resize((_LCD_WIDTH * 5, _LCD_HEIGHT * 5), Image.Resampling.NEAREST).save(path)
 
     def pixels(self):
-        """LCD の 240×32 ドット（1 なら点灯）。"""
+        """LCD の 240×32 ドット（1 なら点灯）。
+
+        Returns:
+            bytes: 7680 バイト。上の行から、1 行 240 バイト（1 ドット 1 バイト）。
+        """
         buf = (c.c_ubyte * _LCD_BYTES)()
         self.lib.e500_pixels(self.m, buf)
         return bytes(buf)
 
     def symbols(self, index):
-        """表示シンボルの点灯ビット（index は 0・4・5 の段）。"""
+        """表示シンボルの点灯ビット（index は 0・4・5 の段）。
+
+        Args:
+            index (int): 表示シンボルの段（0〜7）。
+
+        Returns:
+            int: その段の点灯ビット（8 ビット）。範囲外か LCD が消えていれば 0。
+        """
         return self.lib.e500_symbols(self.m, index)
 
     def trace(self):
-        """CE-140F のトレース。"""
+        """CE-140F のトレース。
+
+        Returns:
+            str: CE-140F とのやりとりの記録（最大 16384 バイトまで読む）。
+        """
         buf = c.create_string_buffer(16385)
         self.lib.e500_disk_trace(self.m, buf, len(buf))
         return buf.value.decode()
 
     def printed(self):
-        """CE-126P が印字した行を取り出す（PC-E500 の文字コード、行は改行で終わる）。"""
+        """CE-126P が印字した行を取り出す（PC-E500 の文字コード、行は改行で終わる）。
+
+        取り出した分はコアから消えるので、次に呼ぶとそれより後の印字だけが返る。
+
+        Returns:
+            bytes: 印字した行（最大 65536 バイト）。何も印字していなければ b''。
+        """
         buf = c.create_string_buffer(65536)
         length = self.lib.e500_printer_read(self.m, buf, len(buf))
         return buf.raw[:length]
 
     def close(self):
-        """コアを破棄する。"""
+        """コアを破棄する。
+
+        この後、このオブジェクトは使えない。
+        """
         self.lib.e500_destroy(self.m)
 
 

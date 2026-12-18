@@ -23,6 +23,12 @@ namespace PokeCom;
 internal static class SmokeTest
 {
     /// <summary>窓の絵（見えている大きさ、画面の実際のピクセル）。</summary>
+    /// <remarks>
+    /// 大きさはクライアント領域 × <see cref="TopLevel.RenderScaling"/>（1 ピクセル以上）。
+    /// <see cref="ManualShots"/> の画面写真もこれを使う。UI のスレッドから呼ぶ。
+    /// </remarks>
+    /// <param name="w">描く窓。</param>
+    /// <returns>描いた絵。呼んだ側が Dispose する。</returns>
     internal static RenderTargetBitmap Picture(TopLevel w) {
         int width = Math.Max(1, (int)(w.ClientSize.Width * w.RenderScaling));
         int height = Math.Max(1, (int)(w.ClientSize.Height * w.RenderScaling));
@@ -32,11 +38,15 @@ internal static class SmokeTest
         return bitmap;
     }
     /// <summary>窓の絵を PNG で書く。</summary>
+    /// <param name="w">描く窓。</param>
+    /// <param name="path">書く PNG のパス（あれば上書きする）。</param>
     internal static void Save(TopLevel w, string path) {
         using var b = Picture(w);
         b.Save(path, PngBitmapEncoderOptions.Default);
     }
     /// <summary>絵の画素（BGRA、1行 Width×4 バイト）。</summary>
+    /// <param name="b">読む絵。</param>
+    /// <returns>上の行から順に並べた画素（Width×Height×4 バイト）。</returns>
     static byte[] Bytes(Bitmap b) {
         int stride = b.PixelSize.Width * 4;
         var bytes = new byte[stride * b.PixelSize.Height];
@@ -47,6 +57,13 @@ internal static class SmokeTest
         return bytes;
     }
     /// <summary>窓の絵の明るさ（R+G+B）を、コントロール c の座標の点で読むもの。</summary>
+    /// <remarks>絵は呼んだときに 1 回だけ撮る。後で窓が変わっても、返した関数の答えは変わらない。</remarks>
+    /// <param name="w">絵を撮る窓。</param>
+    /// <param name="c">座標の基準にするコントロール（<paramref name="w"/> の中にあるもの）。</param>
+    /// <returns>
+    /// <paramref name="c"/> の座標（論理単位）x・y を受け取り、その点の R+G+B（<c>0</c>〜<c>765</c>）を返す関数。
+    /// 絵の外の点は端の画素で読む。
+    /// </returns>
     static Func<double, double, int> Lights(Window w, Control c) {
         using var picture = Picture(w);
         var bytes = Bytes(picture);
@@ -60,8 +77,12 @@ internal static class SmokeTest
         };
     }
     /// <summary>RAM の容量 kb の大きさの、容量ごとに違う試験用の並び（i×17＋kb の下位 8 ビット）。</summary>
+    /// <param name="kb">RAM の容量（KB）。</param>
+    /// <returns><paramref name="kb"/>×1024 バイトの並び。</returns>
     static byte[] RamPattern(int kb) => Enumerable.Range(0, kb * 1024).Select(i => (byte)(i * 17 + kb)).ToArray();
     /// <summary>窓の中の文字（TextBlock の文字とボタンの文字）。</summary>
+    /// <param name="w">調べる窓。</param>
+    /// <returns>論理ツリーの順の文字。文字のないもの（null）は除く。</returns>
     static IEnumerable<string> Texts(Window w) =>
         w.GetLogicalDescendants()
             .Select(c => c switch {
@@ -71,12 +92,21 @@ internal static class SmokeTest
             })
             .OfType<string>();
     /// <summary>窓の中のボタンの文字。</summary>
+    /// <param name="w">調べる窓。</param>
+    /// <returns>中身が文字列のボタンの文字（論理ツリーの順）。</returns>
     static IEnumerable<string> Buttons(Window w) =>
         w.GetLogicalDescendants().OfType<Button>().Select(b => b.Content as string).OfType<string>();
 
     /// <summary>テストを実行する。終わったらメインウィンドウを閉じる。</summary>
+    /// <remarks>
+    /// <c>--smoke-test ROM 出力先</c> で起動したとき、<see cref="MainWindow"/> が ROM を開いた後に呼ぶ。UI のスレッドで動き、
+    /// 本体はタイマーではなくこの中から動かす。通れば出力先の smoke-result.txt に「PASS: ...」を、
+    /// 失敗すれば例外の内容を書き、<see cref="Environment.ExitCode"/> を <c>1</c> にする。例外は外に投げない。
+    /// 途中の画面の PNG・状態ファイル・設定ファイルも出力先に書く。利用者の自動保存は作らず、上書きもしない。
+    /// </remarks>
     /// <param name="form">試験の起動のメインウィンドウ（ROM を開いたもの）</param>
     /// <param name="output">結果と画像を書くフォルダ</param>
+    /// <returns>テストが終わり、メインウィンドウを閉じたら完了するタスク。</returns>
     internal static async Task Run(MainWindow form, string output) {
         output = Path.GetFullPath(output);
         Directory.CreateDirectory(output);
@@ -93,6 +123,7 @@ internal static class SmokeTest
                 || !form.TestStatus.Contains("ROM Ver." + expectedRomVersion, StringComparison.Ordinal))
                 throw new Exception("ROM trailer version was not shown in the bottom status line");
             var steps = new Steps(form, core, output);
+            // Steps の入力と確かめを、短い名前で呼ぶための別名。
             void Key(string key) => steps.Key(key);
             void Type(string text) => steps.Type(text);
             void Type2(string text) => steps.Type2(text);
@@ -166,6 +197,8 @@ internal static class SmokeTest
             // Every shifted character has to survive whichever phase of the 64 Hz key
             // scan it lands on, typed one at a time and pasted in one run.
             string shifted = "ABC\"DEF:GHI?JKL@MNO!PQR#STU$VWX%YZ&";
+            // ON/BRK の後に send で shifted を入力し、SHIFT の付く文字まで欠けずに画面に出たか確かめる
+            // （how は失敗のメッセージに入れる入力のしかた：typed・pasted）。
             void ExpectShifted(Action send, string how) {
                 Key("ON/BRK");
                 core.Run(1024000);
@@ -224,7 +257,10 @@ internal static class SmokeTest
             // typing and clicking still to come out after the key was released.
             const int TickCycles = 6144, TicksPerRepeat = 4;   // 8 ms ticks, 31 Hz repeat
             int worst = 0, typed = 0;
+            // 画面の文字を行をつないで 1 行にし、末尾のカーソル（_）を除いたもの。
             string Joined() => core.ScreenText().Replace(Environment.NewLine, "").TrimEnd('_');
+            // ms ミリ秒のあいだ 8 ミリ秒（TickCycles サイクル）ずつ進め、4 回に 1 回 repeat を呼び、最後に release を呼んで
+            // さらに 40 回進める。待ち行列の遅れの最大（ミリ秒）を worst に、離したときの文字数を typed に入れる。
             void HoldFor(int ms, Action repeat, Action release) {
                 int ticks = ms / 8;
                 for (int t = 0; t < ticks + 40; t++) {
@@ -1141,9 +1177,18 @@ internal static class SmokeTest
     /// 1 回の試験で使うもの（メインウィンドウ、そのコア、結果を書くフォルダ）と、キーや文字の入力。
     /// Run の大きな段階は、このクラスのメソッドに分けてある（Run が順に呼ぶ）。
     /// </summary>
+    /// <remarks>
+    /// 各段階は、確かめが通らなければメッセージ付きの <see cref="Exception"/> を投げる（<see cref="Run"/> が受けて
+    /// smoke-result.txt に書く）。どれも UI のスレッドから呼ぶ。
+    /// </remarks>
+    /// <param name="form">試験のメインウィンドウ。</param>
+    /// <param name="core">そのコア（試験の初めの <see cref="MainWindow.TestCore"/>）。</param>
+    /// <param name="output">結果と画像を書くフォルダ（絶対パス）。</param>
     sealed class Steps(MainWindow form, Core core, string output)
     {
         /// <summary>キーを1回押して離す（ROM のキー走査に間に合う長さで）。</summary>
+        /// <remarks>押して 100000 サイクル、離して 100000 サイクル本体を進める。</remarks>
+        /// <param name="key">キーの名前（<see cref="Keyboard.Codes"/> のキー。<c>"BASIC"</c>・<c>"ON/BRK"</c> など）。</param>
         internal void Key(string key) {
             int code = Keyboard.Codes[key];
             core.Key(code, true);
@@ -1152,10 +1197,14 @@ internal static class SmokeTest
             core.Run(100000);
         }
         /// <summary>文字列を入力して ENTER を押す（MainWindow.TestText）。</summary>
+        /// <param name="text">入力する文字列（PC のキーボードから 1 文字ずつ打つのと同じ）。</param>
         internal void Type(string text) => form.TestText(text);
         /// <summary>文字列を入力するだけで、ENTER は押さない（MainWindow.TestTypeOnly）。</summary>
+        /// <param name="text">入力する文字列。</param>
         internal void Type2(string text) => form.TestTypeOnly(text);
         /// <summary>LCD に計算の答えの 3 が出ているか確かめる。</summary>
+        /// <remarks>画面の文字のどこかに 3 があればよい（右端の桁かどうかは見ない）。</remarks>
+        /// <exception cref="Exception">画面に 3 がないとき（ROM と RAM の容量、PC、画面の文字をメッセージに入れる）。</exception>
         internal void ExpectThree() {
             core.Refresh();
             string lcd = core.ScreenText();
@@ -1166,11 +1215,19 @@ internal static class SmokeTest
                         + $"LCD={lcd.Replace(Environment.NewLine, " / ")})");
         }
         /// <summary>窓の絵を、結果のフォルダに name の PNG で書く。</summary>
+        /// <param name="w">描く窓。</param>
+        /// <param name="name">ファイル名（<c>"desktop.png"</c> など）。</param>
         internal void Shot(TopLevel w, string name) => Save(w, Path.Combine(output, name));
         /// <summary>
         /// 右クリックのメニュー、データのフォルダ、新しい版、キーのダブルクリック、表示の切り替えと大きさ、
         /// 表示の窓（実機の LCD とコントラスト）、保存した表示の復元。
         /// </summary>
+        /// <remarks>
+        /// 窓の位置を比べる確かめは Windows のときだけ（ほかでは窓の管理役が置き場所を決める）。
+        /// 終わると通常の表示に戻し、窓の位置と大きさも初めと同じにする。
+        /// </remarks>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal async Task WindowViews() {
             // The right-click menu carries every toolbar command, the speeds and the views.
             var surface = form.TestSurface;
@@ -1214,8 +1271,10 @@ internal static class SmokeTest
             // a window manager elsewhere may place it itself (WSLg).
             // 頼んだ位置に窓を戻すのは Windows だけ。ほかでは窓の管理役が自分で置くことがある（WSLg）。
             bool At(PixelPoint want) => !OperatingSystem.IsWindows() || form.Position == want;
+            // LCD の左上の、画面の上の位置（物理ピクセル）。
             PixelPoint Lcd() => surface.PointToScreen(surface.LcdArea.TopLeft);
             var lcd = Lcd();
+            // 2 つの点の違いが、縦横とも 2 ピクセル以内か。
             static bool Near(PixelPoint a, PixelPoint b) => Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2;
             var caseAt = surface.ToView(400, 30);
             form.TestClickAt(caseAt, 1);
@@ -1248,6 +1307,7 @@ internal static class SmokeTest
             // Another case in the case-only view: the window fits it at the same zoom.
             {
                 double zoom = surface.Zoom;
+                // 窓が、幅 width・高さ 400 のケースを同じ倍率で（縁 12 を足して）ちょうど収める大きさか。
                 bool Fits(double width) =>
                     Math.Abs(form.ClientSize.Width - (width * zoom + 12)) <= 2
                     && Math.Abs(form.ClientSize.Height - (400 * zoom + 12)) <= 2
@@ -1283,10 +1343,13 @@ internal static class SmokeTest
             if (OperatingSystem.IsWindows()) {
                 var glass = surface.ShownSize;
                 double s = form.RenderScaling;
+                // 窓の縦横の比が、ガラス（LCD）の比のままか（2 以内）。
                 bool Fits() =>
                     Math.Abs(form.ClientSize.Height - glass.Height * form.ClientSize.Width / glass.Width) <= 2;
+                // 窓の右端・下端の、画面の上の位置（物理ピクセル）。
                 int Right() => form.Position.X + (int)Math.Round(form.ClientSize.Width * s);
                 int Bottom() => form.Position.Y + (int)Math.Round(form.ClientSize.Height * s);
+                // 絵の点 from を押し、画面の上で dx・dy（物理ピクセル）動かして離す。
                 async Task Drag(Point from, int dx, int dy) {
                     var start = surface.PointToScreen(from);
                     form.TestPointerDown(from);
@@ -1333,6 +1396,7 @@ internal static class SmokeTest
             // LCD（240×32 ドット、行ごと）で、横に並んで点いている最初の 2 ドット。
             int pair = Enumerable.Range(0, 240 * 32)
                 .First(i => i % 240 < 239 && core.Pixels[i] != 0 && core.Pixels[i + 1] != 0);
+            // 50 ミリ秒待って窓の絵を撮り、その 2 ドットの左のドットの中ほど（Center）と、右のドットとの境目（Gap）の明るさを読む。
             async Task<(int Center, int Gap)> Sample() {
                 await Task.Delay(50);
                 var light = Lights(form, surface);
@@ -1353,6 +1417,7 @@ internal static class SmokeTest
                 throw new Exception($"LCD gap: packed {packed}, real {real}");
             // The legends that are off share the knob: faded out at the bottom, the
             // usual shade at 50, and at 100 the glass is black, off dots and all.
+            // 色の明るさ（R+G+B）。
             static int Sum(System.Drawing.Color c) => c.R + c.G + c.B;
             var normalOff = LcdGlass.Colors(surface.Contrast, surface.RealLcd).Off;
             display.TestSet(false, 5);
@@ -1433,6 +1498,11 @@ internal static class SmokeTest
                 throw new Exception("Normal window not back after a restored view");
         }
         /// <summary>データのフォルダ：zip 版はプログラムの横、インストール版は利用者ごと。</summary>
+        /// <remarks>
+        /// 一時フォルダの中に作った見せかけのプログラムのフォルダで <see cref="AppFolders"/> を確かめ、
+        /// 最後にこのビルド自身のデータのフォルダも確かめる。一時フォルダは消す（消せなくても失敗にしない）。
+        /// </remarks>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal void DataFolders() {
             // Outside the output folder, which a sync client may hold on to.
             string scratch = Path.Combine(Path.GetTempPath(), "pce500-folders-" + Guid.NewGuid().ToString("N"));
@@ -1460,7 +1530,15 @@ internal static class SmokeTest
             } catch (IOException) { }
         }
         /// <summary>新しい版の確認：GitHub の答えの読み取り、知らせ、ダウンロードの確かめ方、更新のしかた、スキップ。</summary>
+        /// <remarks>
+        /// ネットワークには出ない。GitHub の答えは文字列で作り、ダウンロードは <see cref="MemoryStream"/> で代える。
+        /// 終わった後も、v99.1.2 をスキップしたことがメインウィンドウの設定（<see cref="MainWindow.TestSettings"/>）に残る。
+        /// </remarks>
+        /// <param name="menuTexts">右クリックのメニューの項目の文字（「新しいバージョンを確認...」があるか見る）。</param>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal async Task NewVersions(List<string> menuTexts) {
+            // GitHub の最新リリースの答え（JSON）を作る：タグ tag、リリースのページ url（TAG はタグに置き換える）、pre はプレリリースか。
             string Answer(
                 string tag,
                 string url = "https://github.com/litchi-gh/pc-e500_emulator_pockecom/releases/tag/TAG",
@@ -1521,6 +1599,7 @@ internal static class SmokeTest
             // Release files: only this repository's downloads, with GitHub's SHA-256.
             {
                 string hash = new('a', 64);
+                // リリースのファイル 1 つ分の JSON（名前、ダウンロードの URL、大きさ 5 バイト、digest）。
                 string Asset(string name, string url, string digest) =>
                     $$"""{"name":"{{name}}","browser_download_url":"{{url}}","size":5,"digest":"{{digest}}"}""";
                 string download = UpdateCheck.Releases + "/download/";
@@ -1606,6 +1685,13 @@ internal static class SmokeTest
                 throw new Exception("No way to check for a new version from the menu");
         }
         /// <summary>「プログラムを読み込む」：CE-140F を通した BASIC のテキスト、直接 RAM、BIN。</summary>
+        /// <remarks>
+        /// CE-140F のフォルダを出力先の load-drive にし、中のファイルを消してから使う。途中で <see cref="SerialPort"/>、
+        /// <see cref="DirectLoadMatchesRom"/>、<see cref="CallAddress"/> を呼ぶ。終わると CE-140F はつないだままにし、
+        /// ON/BRK を押しておく。
+        /// </remarks>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal async Task LoadPrograms() {
             var driveNames = new[] {
                 ("my prog.bas", "MYPROG.BAS"),
@@ -1759,6 +1845,13 @@ internal static class SmokeTest
             core.Run(1024000);
         }
         /// <summary>15 ピンのシリアル（COM:）：PC への送信、窓の表示、PC からの LOAD "COM:"。</summary>
+        /// <remarks>
+        /// <see cref="LoadPrograms"/> から呼ぶ。PC をつないで確かめ、外してから、<paramref name="runSource"/> を
+        /// 「読み込んで実行」で読み直す（後の確かめが前提にするプログラムに戻すため）。
+        /// </remarks>
+        /// <param name="runSource">最後に読み直す BASIC のテキストのファイル（1357*3 を表示するもの）。</param>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal async Task SerialPort(string runSource) {
             form.TestSio(true);
             if (!core.SioConnected)
@@ -1800,6 +1893,13 @@ internal static class SmokeTest
             core.Run(768000 * 4);
         }
         /// <summary>直接 RAM に入れたプログラムが、ROM の LOAD と同じになるか確かめる。</summary>
+        /// <remarks>
+        /// 状態を before-direct.e500state に保存し、BASIC で LOAD "X:SAVED.BAS" した結果と、
+        /// <see cref="BasicImage.Load"/> で入れた結果を <see cref="BasicImage.TestImage"/> で比べる。最後に保存した状態に戻す。
+        /// CE-140F のフォルダに SAVED.BAS があること。
+        /// </remarks>
+        /// <param name="saved">本体が SAVE した BASIC のファイル（CE-140F のフォルダの SAVED.BAS）。</param>
+        /// <exception cref="Exception">直接入れられないか、ブロックやプログラムのポインタが LOAD と違うとき。</exception>
         internal void DirectLoadMatchesRom(string saved) {
             string pre = Path.Combine(output, "before-direct.e500state");
             core.Save(pre);
@@ -1814,6 +1914,14 @@ internal static class SmokeTest
             core.Load(pre);
         }
         /// <summary>BIN の CALL する番地：ヘッダーの実行アドレス、推定、BASIC のプログラムの CALL。</summary>
+        /// <remarks>
+        /// <paramref name="at"/> から 9 バイトのコード（データ 1 バイトと MV A,5Ah / MV [at],A / RC / RETF）を置いて確かめ、
+        /// 最後にその 9 バイトを元に戻す。<see cref="LoadPrograms"/> から呼ぶ。RAM には caller.bas のプログラムが残る。
+        /// </remarks>
+        /// <param name="at">コードを置く番地（RAM の空いているところ）。入口は <c>at + 1</c>。</param>
+        /// <param name="bin">BIN を書くファイルのパス（何度も書き直す）。</param>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal async Task CallAddress(int at, string bin) {
             string said;
             int code = at, entry = code + 1;
@@ -1862,8 +1970,15 @@ internal static class SmokeTest
             core.Write(code, keepCode);
         }
         /// <summary>オートパワーオフ：止めていれば切れず、有効なら自分で切れる。</summary>
+        /// <remarks>
+        /// 本体の時間で最大 700 秒ずつ、2 回動かす（1 秒は 768000 サイクル）。最後は ON/BRK で電源を入れ直し、
+        /// オートパワーオフは有効のまま残す。
+        /// </remarks>
+        /// <exception cref="Exception">止めていたのに切れたとき、有効なのに切れないとき、ON で入らないとき。</exception>
         internal void AutoPowerOff() {
+            // 本体の電源が切れているか（e500_status の bit0）。
             bool Off() => (Native.e500_status(core.Handle) & 1) != 0;
+            // 本体の 1 秒ずつ、最大 limit 秒動かし、電源が切れた秒数を返す（切れなければ -1）。
             int SecondsToOff(int limit) {
                 for (int s = 1; s <= limit; s++) {
                     form.TestRunCycles(768000);
@@ -1893,6 +2008,9 @@ internal static class SmokeTest
             core.Run(1024000);
         }
         /// <summary>ステータスバー：状態、各部の欄、速度、常に手前、表示の切り替え。</summary>
+        /// <remarks>終わると速度は 1x、常に手前は切、表示は通常に戻っている。</remarks>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal async Task StatusBar() {
             var bar = form.TestStatusBar;
             form.TestRefresh();
@@ -1919,6 +2037,7 @@ internal static class SmokeTest
                 form.TestWindow(key).Close();
             }
             // The speed lives in the status bar now: clicked, it goes round 0.5x, 1x, 2x, 4x.
+            // ステータスバーを描き直し、速度の欄の文字（「速度 1x」など。欄がなければ空文字列）を返す。
             string Speed() {
                 form.TestRefresh();
                 return bar.TestParts.Select(f => f.Text)
@@ -1959,6 +2078,12 @@ internal static class SmokeTest
             await Task.Delay(500);
         }
         /// <summary>機械語の領域：確保、表示、解放、BIN を読むときの問い合わせ。</summary>
+        /// <remarks>
+        /// 初めに機械語の領域がないこと（大きさ 0）が前提。BIN を読むときの問い合わせは
+        /// <see cref="MainWindow.AskMachineCode"/> で答え、最後に null に戻す。終わると領域は大きさ 0 に戻っている。
+        /// </remarks>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき（初めから領域が確保されているときも）。</exception>
         internal async Task ReserveMachineCode() {
             Key("ON/BRK");
             core.Run(1024000);
@@ -2058,6 +2183,11 @@ internal static class SmokeTest
             core.Run(1024000);
         }
         /// <summary>残像：消えたドットが薄れていくこと、ドットの動き、実機に近い残像。</summary>
+        /// <remarks>
+        /// 時刻（秒）を <see cref="PocketView.UpdateLcd(double)"/> に渡して進めるので、実時間は待たない。
+        /// 状態を afterimage.e500state に保存して何度も戻す。終わると残像を切る。
+        /// </remarks>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal void Afterimage() {
             var lcd = form.TestSurface;
             string blankState = Path.Combine(output, "afterimage.e500state");
@@ -2087,6 +2217,8 @@ internal static class SmokeTest
             // of every other dot stepping a dot, slide over as long as the last step took.
             // (The surface draws the share of time each dot was on, Core.Duty.)
             var dots = core.Duty;
+            // core.Duty を消して試験の絵を描く：x 96 の縦線（行 8〜15）、行 12 の x star の点、
+            // 行 28 の x 0〜159 に 1 ドットおきの帯（band が奇数なら 1 ドットずらす）。
             void Picture(int star, int band) {
                 Array.Clear(dots);
                 for (int y = 8; y < 16; y++)
@@ -2159,6 +2291,8 @@ internal static class SmokeTest
             form.TestRefresh();
         }
         /// <summary>コントローラーの組み込みのプリセットの名前が、表示の言語に従うこと。</summary>
+        /// <remarks>表示の言語を <see cref="L.Set"/> で切り替えて確かめ、最後は日本語（ja）に戻す。</remarks>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal void PresetNames() {
             var names = PadConfig.BuiltinNames;
             try {
@@ -2190,6 +2324,13 @@ internal static class SmokeTest
             } finally { L.Set("ja"); }
         }
         /// <summary>設定の窓：見せない設定の通り抜け、開けないフォルダの拒否、LCD の見た目。</summary>
+        /// <remarks>
+        /// 設定の窓を開いて確かめ、hardware-settings.png を撮って閉じる。CE-140F は出力先の apply-disk に
+        /// つないでから確かめ、最後に外す。
+        /// </remarks>
+        /// <param name="settings">窓に見せる設定（Run が組み立てたもの）。</param>
+        /// <returns>確かめが終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal async Task SettingsDialog(HardwareSettings settings) {
             var dialog = new SettingsWindow(settings, core.StandardRamKB, Path.Combine(output, "memory-roundtrip"));
             dialog.Show(form);
@@ -2246,6 +2387,11 @@ internal static class SmokeTest
             } finally { dialog.Close(); }
         }
         /// <summary>音の待ち行列：ぶれるコマでも目標の量に戻り、上限に近づかないこと。</summary>
+        /// <remarks>
+        /// 音声の機器は使わず、<see cref="PokeCom.AudioPace"/> だけを計算で確かめる。1 コマ 750 サンプル、
+        /// 64 コマを 1 秒として 30 秒分、待ち行列 4096 サンプルから始める。
+        /// </remarks>
+        /// <exception cref="Exception">待ち行列が目標（2560 サンプル）に戻らないか、速さを 2% より大きく変えたとき。</exception>
         internal void AudioPace() {
             // A queue left full by a start stayed full, because the machine makes
             // sound exactly as fast as the device plays it, and every frame a
@@ -2272,11 +2418,17 @@ internal static class SmokeTest
                 throw new Exception("The audio pace moved the machine by more than 2%");
         }
         /// <summary>プリンタへの送り出し：サーマルプリンタのラスター、紙の見本、USB と Windows のプリンタ。</summary>
+        /// <remarks>
+        /// 紙の見本を thermal-preview.png に書く。Windows では <see cref="Printers"/> も呼ぶ。本物のプリンタには
+        /// 何も出さない（書き込みは <see cref="MemoryStream"/> で受ける）。CE-126P の紙に 2 行以上あることが前提。
+        /// </remarks>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal void PrinterOutput() {
             // The lines go on to a printer as well: a USB thermal printer in ESC/POS,
             // or a Windows printer. Never the user's paper here - the writes are caught.
             // 印字はプリンタへも送る（USB のサーマルプリンタか Windows のプリンタ）。テストでは書き込みを横取りする。
             byte[] font = form.TestCore.Font;
+            // 文字列を、1 文字 1 バイトの文字コードにする（下位 8 ビット）。
             byte[] Codes(string s) => [.. s.Select(c => (byte)c)];
             // The raster is the ESP32-S3 build's: GS v 0, 48 bytes by 32 rows, the glyph at three times.
             var raster = ThermalRaster.Line(Codes("A"), font);
@@ -2341,6 +2493,11 @@ internal static class SmokeTest
             }
         }
         /// <summary>自動保存：裏で書いたファイルの中身、変わらない RAM の書き直しなし、書けないときの報告。</summary>
+        /// <remarks>
+        /// <see cref="PersistentWriter"/> で一時フォルダに書いて確かめ、最後にフォルダを消す。利用者の自動保存には触れない。
+        /// </remarks>
+        /// <param name="rom">試験の ROM のパス（書いた状態ファイルを、別のコアで読めるか確かめる）。</param>
+        /// <exception cref="Exception">確かめが通らないとき。</exception>
         internal void Autosave(string rom) {
             // The autosave writes off the UI thread: the files come out as a save on
             // the spot would write them, an unchanged RAM file is not rewritten, and a
@@ -2389,8 +2546,17 @@ internal static class SmokeTest
     // The Windows side of the printer output (PrintOutput.cs): a USB thermal printer, and the Windows printers.
     // プリンタへの送り出しの Windows の側（PrintOutput.cs）：USB のサーマルプリンタと、Windows のプリンタ。
     /// <summary>Windows のプリンタへの送り出しを確かめる（書き込みは横取りし、本物のプリンタには何も出さない）。</summary>
+    /// <remarks>
+    /// <see cref="Steps.PrinterOutput"/> から Windows のときだけ呼ぶ。Windows のプリンタは、入っていれば最初の 1 台を
+    /// 印刷プレビューで使う（紙には出ない）。この PC のプリンタの一覧を出力先の print-targets.txt に書く。
+    /// </remarks>
+    /// <param name="font">ROM の文字のフォント（<see cref="Core.Font"/>）。</param>
+    /// <param name="sample">印字する行の見本（1 行は PC-E500 の文字コードの並び。2 行以上）。</param>
+    /// <param name="output">結果を書くフォルダ。</param>
+    /// <exception cref="Exception">確かめが通らないとき。</exception>
     [System.Runtime.Versioning.SupportedOSPlatform("windows6.1")]
     static void Printers(byte[] font, byte[][] sample, string output) {
+        // 文字列を、1 文字 1 バイトの文字コードにする（下位 8 ビット）。
         static byte[] Codes(string s) => [.. s.Select(c => (byte)c)];
         // A USB printer: reset, the lines, and after the pause the feed, then let go of.
         var caught = new MemoryStream();
@@ -2492,13 +2658,30 @@ internal static class SmokeTest
 /// <summary>書き込みが必ず失敗するストリーム（テスト用）。</summary>
 sealed class FailingStream : MemoryStream
 {
+    /// <summary>書かずに、必ず <see cref="IOException"/> を投げる。</summary>
+    /// <param name="buffer">書くはずのバイト（使わない）。</param>
+    /// <param name="offset">buffer の中の始まり（使わない）。</param>
+    /// <param name="count">書くはずのバイト数（使わない）。</param>
+    /// <exception cref="IOException">いつも（メッセージは write failed）。</exception>
     public override void Write(byte[] buffer, int offset, int count) => throw new IOException("write failed");
+    /// <summary>書かずに、<see cref="IOException"/> で失敗したタスクを返す。</summary>
+    /// <param name="buffer">書くはずのバイト（使わない）。</param>
+    /// <param name="offset">buffer の中の始まり（使わない）。</param>
+    /// <param name="count">書くはずのバイト数（使わない）。</param>
+    /// <param name="token">取り消し（使わない）。</param>
+    /// <returns>IOException（write failed）で失敗したタスク。</returns>
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
         Task.FromException(new IOException("write failed"));
 }
 /// <summary>書き込みが終わらないストリーム（テスト用。取り消しで終わる）。</summary>
 sealed class HangingStream : MemoryStream
 {
+    /// <summary>書かずに、取り消されるまで終わらないタスクを返す。</summary>
+    /// <param name="buffer">書くはずのバイト（使わない）。</param>
+    /// <param name="offset">buffer の中の始まり（使わない）。</param>
+    /// <param name="count">書くはずのバイト数（使わない）。</param>
+    /// <param name="token">これが取り消されると、タスクは取り消しで終わる。</param>
+    /// <returns><paramref name="token"/> が取り消されるまで終わらないタスク。</returns>
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
         Task.Delay(Timeout.Infinite, token);
 }

@@ -17,14 +17,23 @@ namespace PokeCom;
 /// <summary>15 ピンのシリアルと COM ポートの中継。</summary>
 internal sealed class SioComBridge : IDisposable
 {
+    /// <summary>開いた COM ポート。</summary>
     readonly SerialPort port;
+    /// <summary>ポートから受けたまま、本体へまだ渡していない分（受けるスレッドが入れ、UI のスレッドが取り出す）。</summary>
     readonly ConcurrentQueue<byte[]> fromPort = new();
+    /// <summary>本体が送り、まだポートへ出していない分（書くスレッドが取り出す）。</summary>
     readonly BlockingCollection<byte[]> toPort = new();
+    /// <summary>ポートへ書くスレッド（<see cref="Write"/>）。</summary>
     readonly Thread writer;
+    /// <summary>1文字のビット数（スタート・データ・パリティ・ストップ）。1行ごとに待つ長さの計算に使う。</summary>
     readonly int bitsPerChar;
+    /// <summary>ポートの今の速さ（bps）。</summary>
     volatile int baud;
+    /// <summary>語長・ストップビット・パリティの表示（"8 bit, stop 1, parity none" の形）。</summary>
     readonly string form;
+    /// <summary>本体の行末の最後のバイト（ここで1行が終わったとみなす）。</summary>
     readonly byte lineEndLast;
+    /// <summary>まだポートへ出していないバイト数（<see cref="Waiting"/>）。</summary>
     long waiting;
     // A speed the port refused, so it is not tried again every frame.
     // ポートが受け付けなかった速さ（毎コマ試し直さないため）。
@@ -42,6 +51,8 @@ internal sealed class SioComBridge : IDisposable
     internal bool FollowsMachine {
         get; private set;
     }
+    /// <summary>今の設定の表示（速さとその出どころ、語長・ストップビット・パリティ）。</summary>
+    /// <value>"9600 bps（本体の設定と同じ）, 8 bit, stop 1, parity none" の形（表示中の言語）。</value>
     internal string Settings {
         get {
             string source = FollowsMachine
@@ -58,8 +69,14 @@ internal sealed class SioComBridge : IDisposable
     internal volatile bool Paced;
     /// <summary>最後に起きた失敗（抜けたケーブルなど）。</summary>
     internal volatile string? Error;
+    /// <summary><see cref="Paced"/> のとき、1行を出し終わる時間のあとに足して待つ長さ。</summary>
     internal static readonly TimeSpan LineGap = TimeSpan.FromMilliseconds(150);
 
+    /// <summary>COM ポートを本体の設定の形で開き、書くスレッドを始める。</summary>
+    /// <remarks>
+    /// MainWindow が COM ポートをつなぐときに作る。使い終わったら <see cref="Dispose"/> する。
+    /// ポートが開けなければ、<see cref="SerialPort"/> の例外（<see cref="UnauthorizedAccessException"/>、<see cref="IOException"/> など）がそのまま出る。
+    /// </remarks>
     /// <param name="name">COM ポート</param>
     /// <param name="core">設定を読む本体（速さ・語長・パリティ・ストップビット・行末）</param>
     /// <param name="speed">PC 側の速さ（null なら本体の設定の速さ。本体の設定が「なし」なら 1200）</param>
@@ -105,6 +122,9 @@ internal sealed class SioComBridge : IDisposable
         writer.Start();
     }
     /// <summary>PC 側の速さを変える（開いたまま。null なら本体の設定の速さ）。</summary>
+    /// <remarks>ポートが受け付けなければ、速さは変えずに <see cref="Error"/> に理由を入れる。</remarks>
+    /// <param name="speed">PC 側の速さ（bps）。null なら本体の設定の速さ（本体の設定が「なし」なら 1200）。</param>
+    /// <param name="core">設定を読む本体。</param>
     internal void SetSpeed(int? speed, Core core) {
         refused = 0;
         int machine = SioText.PortForm(core).Baud;
@@ -118,6 +138,8 @@ internal sealed class SioComBridge : IDisposable
         }
     }
     /// <summary>本体の設定の速さに合わせているなら、本体が OPEN "COM:" で変えた速さにポートを合わせ直す。</summary>
+    /// <remarks>MainWindow がコマごとに呼ぶ。一度受け付けられなかった速さは、本体の設定がまた変わるまで試さない。</remarks>
+    /// <param name="core">設定を読む本体。</param>
     internal void Follow(Core core) {
         if (!FollowsMachine)
             return;
@@ -128,6 +150,8 @@ internal sealed class SioComBridge : IDisposable
         refused = baud == machine ? 0 : machine;   // a speed the port refused is not tried again every frame
     }
     /// <summary>ポートから受けたバイト（前に本体が受け取れずに戻した分と、受けた分を全部取り出す）。</summary>
+    /// <remarks>UI のスレッドから呼ぶ。本体が受け取りきれなかった分は <see cref="Untaken"/> で戻す。</remarks>
+    /// <returns>戻した分に続けて、受けた順のバイト。なければ空の配列。</returns>
     internal byte[] Take() {
         if (fromPort.IsEmpty && left.Length == 0)
             return [];
@@ -138,6 +162,8 @@ internal sealed class SioComBridge : IDisposable
         return all.ToArray();
     }
     /// <summary>Take で取り出したうち、本体が受け取らなかった taken 以降を戻す。</summary>
+    /// <param name="data"><see cref="Take"/> が返した配列。</param>
+    /// <param name="taken">本体が受け取ったバイト数（data の長さ以上なら何も戻さない）。</param>
     internal void Untaken(byte[] data, int taken) {
         if (taken < data.Length)
             left = data[Math.Max(taken, 0)..];
@@ -145,12 +171,19 @@ internal sealed class SioComBridge : IDisposable
     /// <summary>戻した分を捨てる（「送るのをやめる」）。</summary>
     internal void DropUntaken() => left = [];
     /// <summary>本体が送ったバイトをポートへ出す（裏で）。</summary>
+    /// <remarks>書くスレッドに渡してすぐ戻る。閉じたあとや空のときは何もしない。</remarks>
+    /// <param name="data">本体が送ったバイト。</param>
     internal void Send(byte[] data) {
         if (data.Length == 0 || toPort.IsAddingCompleted)
             return;
         Interlocked.Add(ref waiting, data.Length);
         toPort.Add(data);
     }
+    /// <summary>書くスレッドの本体：本体が送った分を順にポートへ書く。</summary>
+    /// <remarks>
+    /// 行末ごとに区切って書き、<see cref="Paced"/> なら1行を出し終わる時間と <see cref="LineGap"/> だけ待つ。
+    /// ポートの失敗で終わり、閉じたあとでなければ <see cref="Error"/> に理由を入れる。
+    /// </remarks>
     void Write() {
         try {
             foreach (var chunk in toPort.GetConsumingEnumerable()) {
@@ -174,6 +207,7 @@ internal sealed class SioComBridge : IDisposable
                 Error = e.Message;
         }
     }
+    /// <summary>書くのをやめ、ポートを閉じ、書くスレッドの終わりを最大2秒待つ。</summary>
     public void Dispose() {
         toPort.CompleteAdding();
         // A removed USB adapter makes Close throw; closing also ends a write waiting on CTS.

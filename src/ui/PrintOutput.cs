@@ -13,42 +13,92 @@ namespace PokeCom;
 // Where the CE-126P's lines go besides the paper in its window: a USB thermal
 // printer written to directly in ESC/POS (the MPT-II needs no driver and has
 // no print queue), or any Windows printer through its queue.
+// PrintTarget の続き（HardwareSettings.cs）：Windows で送り先を探す部分。
 internal sealed partial record PrintTarget
 {
     // The USB printer class's device interface (GUID_DEVINTERFACE_USBPRINT).
+    /// <summary>USB プリンタのクラスのデバイスインターフェイス（GUID_DEVINTERFACE_USBPRINT）。</summary>
     static readonly Guid UsbPrint = new("28d78fad-5a12-11d1-ae5b-0000f803a8c2");
+    /// <summary>デバイスインターフェイス1つ（SP_DEVICE_INTERFACE_DATA）。Size に構造体の大きさを入れて渡す。</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct InterfaceData
     {
+        /// <summary>構造体の大きさ（バイト）。</summary>
         public int Size;
+        /// <summary>インターフェイスのクラス。</summary>
         public Guid Class;
+        /// <summary>SPINT_ のフラグ。</summary>
         public int Flags;
+        /// <summary>Windows が使う。</summary>
         public IntPtr Reserved;
     }
+    /// <summary>機器1つ（SP_DEVINFO_DATA）。Size に構造体の大きさを入れて渡す。</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct DeviceData
     {
+        /// <summary>構造体の大きさ（バイト）。</summary>
         public int Size;
+        /// <summary>機器のセットアップクラス。</summary>
         public Guid Class;
+        /// <summary>機器のインスタンスのハンドル。</summary>
         public uint Instance;
+        /// <summary>Windows が使う。</summary>
         public IntPtr Reserved;
     }
+    /// <summary>クラスの機器の一覧を作る（setupapi の SetupDiGetClassDevsW）。</summary>
+    /// <param name="guid">クラス（ここでは <see cref="UsbPrint"/>）。</param>
+    /// <param name="enumerator">列挙子（使わないので <see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="parent">親のウィンドウ（<see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="flags">DIGCF_ のフラグ。</param>
+    /// <returns>一覧のハンドル。失敗なら <see cref="InvalidHandle"/>。使い終わったら <see cref="SetupDiDestroyDeviceInfoList"/> で放す。</returns>
     [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr SetupDiGetClassDevsW(ref Guid guid, IntPtr enumerator, IntPtr parent, uint flags);
+    /// <summary>一覧の index 番目のデバイスインターフェイスを読む。</summary>
+    /// <param name="set">一覧のハンドル。</param>
+    /// <param name="device">機器を限るなら、その機器（限らないので <see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="guid">インターフェイスのクラス。</param>
+    /// <param name="index">番号（0 から）。</param>
+    /// <param name="data">読んだインターフェイス（Size を入れて渡す）。</param>
+    /// <returns>読めたか（番号が尽きれば <c>false</c>）。</returns>
     [DllImport("setupapi.dll", SetLastError = true)]
     static extern bool SetupDiEnumDeviceInterfaces(
         IntPtr set, IntPtr device, ref Guid guid, uint index, ref InterfaceData data);
+    /// <summary>デバイスインターフェイスのパスを読む（SP_DEVICE_INTERFACE_DETAIL_DATA_W）。</summary>
+    /// <param name="set">一覧のハンドル。</param>
+    /// <param name="data">インターフェイス。</param>
+    /// <param name="detail">入れ先（<see cref="IntPtr.Zero"/> なら要る大きさだけを返す）。</param>
+    /// <param name="size">入れ先の大きさ（バイト）。</param>
+    /// <param name="required">要る大きさ（バイト）。</param>
+    /// <param name="device">そのインターフェイスの機器（Size を入れて渡す）。</param>
+    /// <returns>読めたか。</returns>
     [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool SetupDiGetDeviceInterfaceDetailW(
         IntPtr set, ref InterfaceData data, IntPtr detail, int size, out int required, ref DeviceData device);
+    /// <summary>機器のレジストリの値（名前など）を読む。</summary>
+    /// <param name="set">一覧のハンドル。</param>
+    /// <param name="device">機器。</param>
+    /// <param name="property">読む値（SPDRP_ の値）。</param>
+    /// <param name="type">値のレジストリの型。</param>
+    /// <param name="buffer">入れ先。</param>
+    /// <param name="size">入れ先の大きさ（バイト）。</param>
+    /// <param name="required">値の大きさ（バイト）。</param>
+    /// <returns>読めたか。</returns>
     [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool SetupDiGetDeviceRegistryPropertyW(
         IntPtr set, ref DeviceData device, uint property, out uint type, byte[] buffer, int size, out int required);
+    /// <summary>機器の一覧を放す。</summary>
+    /// <param name="set">一覧のハンドル。</param>
+    /// <returns>放せたか。</returns>
     [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+    /// <summary>SetupDiGetClassDevsW のフラグ：つながっている機器だけ、デバイスインターフェイスで探す。</summary>
     const uint DIGCF_PRESENT = 0x02, DIGCF_DEVICEINTERFACE = 0x10;
+    /// <summary>SetupDiGetDeviceRegistryPropertyW で読む値：機器の説明、表示名。</summary>
     const uint SPDRP_DEVICEDESC = 0x00, SPDRP_FRIENDLYNAME = 0x0C;
+    /// <summary>失敗を表すハンドル（INVALID_HANDLE_VALUE）。</summary>
     static readonly IntPtr InvalidHandle = new(-1);
     /// <summary>今つながっている USB プリンタと、Windows のプリンタの一覧。</summary>
+    /// <remarks>USB プリンタが先。どちらかが読めなくても、読めた分を返す。</remarks>
+    /// <returns>見つかった送り先。なければ空のリスト。</returns>
     [SupportedOSPlatform("windows")]
     internal static List<PrintTarget> FindWindows() {
         var found = new List<PrintTarget>();
@@ -62,6 +112,7 @@ internal sealed partial record PrintTarget
         return found;
     }
     /// <summary>USB プリンタの機器（パスと名前）。</summary>
+    /// <returns>つながっている USB プリンタ（名前は表示名、なければ説明、なければ "USB printer"）。</returns>
     static IEnumerable<PrintTarget> UsbPrinters() {
         var guid = UsbPrint;
         IntPtr set = SetupDiGetClassDevsW(ref guid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -93,6 +144,11 @@ internal sealed partial record PrintTarget
             }
         } finally { SetupDiDestroyDeviceInfoList(set); }
     }
+    /// <summary>機器のレジストリの文字の値を読む。</summary>
+    /// <param name="set">一覧のハンドル。</param>
+    /// <param name="device">機器。</param>
+    /// <param name="property">読む値（SPDRP_ の値）。</param>
+    /// <returns>値の文字。読めないか空なら null。</returns>
     static string? Property(IntPtr set, ref DeviceData device, uint property) {
         var buffer = new byte[512];
         if (!SetupDiGetDeviceRegistryPropertyW(set, ref device, property, out _, buffer, buffer.Length, out int length))
@@ -105,6 +161,9 @@ internal sealed partial record PrintTarget
     // A USB printer's path changes with the port it is plugged into: one that is
     // not there under its path is looked for under its name.
     /// <summary>保存してある送り先を、今の一覧から探す（USB はパスが変わっていれば同じ名前の機器）。</summary>
+    /// <param name="saved">設定に残した送り先（null なら null を返す）。</param>
+    /// <param name="found">今の一覧。</param>
+    /// <returns>一覧の中の同じ送り先。見つからなければ <paramref name="saved"/> のまま。</returns>
     internal static PrintTarget? Resolve(PrintTarget? saved, IReadOnlyList<PrintTarget> found) {
         if (saved is null)
             return null;
@@ -114,9 +173,13 @@ internal sealed partial record PrintTarget
     }
 }
 
+// ThermalRaster の続き（ThermalRaster.cs）：Windows で絵をビットマップにする部分。
 internal static partial class ThermalRaster
 {
     /// <summary>絵の行（height 行 × Bytes バイト、1 が黒）を、白黒のビットマップにする。</summary>
+    /// <param name="rows">絵（<see cref="Rows"/> の形）。</param>
+    /// <param name="height">行の数（0 なら高さ 1 の白いビットマップ）。</param>
+    /// <returns>横 <see cref="Dots"/> ドットの 1 ビットのビットマップ。呼んだ側が Dispose する。</returns>
     [SupportedOSPlatform("windows")]
     internal static Bitmap Picture(byte[] rows, int height) {
         var bitmap = new Bitmap(Dots, Math.Max(1, height), PixelFormat.Format1bppIndexed);
@@ -144,6 +207,7 @@ internal static partial class ThermalRaster
 [SupportedOSPlatform("windows")]
 internal static class PagePrint
 {
+    /// <summary>1字の幅、1行の高さ、字の1ドット（mm）。</summary>
     const float CellMm = 2f, LineMm = 4f, DotMm = CellMm * ThermalRaster.Scale / ThermalRaster.Cell;
     /// <summary>1/100 インチを mm にする倍率（MarginBounds と HardMargin の単位）。</summary>
     const float MmPerHundredthInch = 0.254f;
@@ -151,6 +215,7 @@ internal static class PagePrint
     /// <param name="printer">プリンタの名前</param>
     /// <param name="lines">PC-E500 の文字コードの行</param>
     /// <param name="font">ROM の文字フォント（空なら、ふつうの文字で印刷する）</param>
+    /// <returns>印刷の文書。呼んだ側が Print し、Dispose する。</returns>
     internal static PrintDocument Document(string printer, IReadOnlyList<byte[]> lines, byte[] font) {
         var document = new PrintDocument {
             DocumentName = "CE-126P",
@@ -202,14 +267,29 @@ internal static class PagePrint
 [SupportedOSPlatform("windows")]
 internal sealed class PrintOutput : IPrintOut
 {
+    /// <summary>印字が止まってから、USB は紙を送り、ふつうのプリンタは印刷するまでの時間（ミリ秒）。</summary>
     internal const int IdleMs = 3000;
+    /// <summary>送り出しのスレッドにさせる仕事。</summary>
     abstract record Work;
+    /// <summary>1行を送る仕事。</summary>
+    /// <param name="Line">PC-E500 の文字コードの1行。</param>
+    /// <param name="Font">ROM の文字フォント。</param>
     sealed record LineWork(byte[] Line, byte[] Font) : Work;
+    /// <summary>紙の全体を送る仕事。</summary>
+    /// <param name="Lines">紙の行（写したもの）。</param>
+    /// <param name="Font">ROM の文字フォント。</param>
     sealed record SheetWork(byte[][] Lines, byte[] Font) : Work;
+    /// <summary>送り先を変える仕事。</summary>
+    /// <param name="Target">新しい送り先（null なら送らない）。</param>
     sealed record TargetWork(PrintTarget? Target) : Work;
+    /// <summary>たまった分を出し切り、終わったら知らせる仕事。</summary>
+    /// <param name="Done">出し切ったときに Set する。</param>
     sealed record FlushWork(ManualResetEventSlim Done) : Work;
+    /// <summary>送り出しのスレッドにさせる仕事の待ち行列。</summary>
     readonly BlockingCollection<Work> queue = new();
+    /// <summary>送り出しのスレッド（<see cref="Run"/>）。</summary>
     readonly Thread worker;
+    /// <summary>窓が選んだ送り先（どのスレッドからも読む）。</summary>
     volatile PrintTarget? target;
     /// <summary>今の送り先（null なら送らない）。</summary>
     public PrintTarget? Target => target;
@@ -217,6 +297,9 @@ internal sealed class PrintOutput : IPrintOut
     /// <summary>USB の機器を開く処理（テストでは差し替える）。</summary>
     internal Func<string, Stream> OpenUsb = OpenDevice;
     /// <summary>USB プリンタの機器を書き込み用に開く（テスト用：開けるかを確かめる）。</summary>
+    /// <param name="path">機器のパス（<see cref="PrintTarget.Id"/>）。</param>
+    /// <returns>書き込み用のストリーム。呼んだ側が Dispose する。</returns>
+    /// <exception cref="IOException">開けないとき（つながっていない、ほかで使用中）。</exception>
     internal static Stream TestOpen(string path) => OpenDevice(path);
     /// <summary>ふつうのプリンタで印刷する処理（テストでは差し替える）。</summary>
     internal Action<PrintDocument> PrintPages = document => document.Print();
@@ -231,15 +314,22 @@ internal sealed class PrintOutput : IPrintOut
         get; private set;
     }
     // Worker's own state.
+    /// <summary>開いている USB プリンタ。手放している間は null。</summary>
     Stream? device;
+    /// <summary>USB プリンタに印字したあと、まだ紙を送っていないか。</summary>
     bool unfed;
+    /// <summary>ふつうのプリンタへ1つの印刷として出す、たまった行。</summary>
     readonly List<byte[]> job = [];
+    /// <summary>たまった行を描くフォント。</summary>
     byte[] jobFont = [];
+    /// <summary>最後に行を受けた時刻と、たまった印刷の最初の行の時刻（UTC）。</summary>
     DateTime last, jobStarted;
+    /// <summary>送り出しのスレッドが使っている送り先。</summary>
     PrintTarget? current;
     // A program that prints more often than the pause never paused: nothing came
     // out until it ended. A page's worth, or half a minute, prints all the same.
     // 3秒より短い間隔で印字し続けても、1ページ分（60行）か30秒で印刷する。
+    /// <summary>1つの印刷にまとめる最大の行数と、最初の行からの最大の秒数。</summary>
     const int JobLines = 60, JobSeconds = 30;
     // A USB write that the printer does not take (out of paper, cover open) gives up
     // after this, instead of holding the thread - and every later line - for good.
@@ -253,33 +343,44 @@ internal sealed class PrintOutput : IPrintOut
         worker.Start();
     }
     /// <summary>送り先を変える（前の送り先にたまった分は先に出す）。</summary>
+    /// <param name="next">新しい送り先。null なら送るのをやめる。</param>
     public void Select(PrintTarget? next) {
         target = next;
         Add(new TargetWork(next));
     }
     /// <summary>印字された1行を送る（送り先がなければ何もしない）。</summary>
+    /// <param name="line">PC-E500 の文字コードの1行。</param>
+    /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
     public void Line(byte[] line, byte[] font) {
         if (target is not null)
             Add(new LineWork(line, font));
     }
     /// <summary>紙の全体を今の送り先へ送る。</summary>
+    /// <param name="lines">紙の行（古い順）。呼んだときに写すので、あとで変わってよい。</param>
+    /// <param name="font">ROM の文字フォント。</param>
     public void Sheet(IReadOnlyList<byte[]> lines, byte[] font) {
         if (lines.Count > 0)
             Add(new SheetWork([.. lines], font));
     }
     /// <summary>たまった分をすぐに出し、終わるまで待つ（テストと終了のため）。</summary>
+    /// <param name="timeout">待つ長さの上限（ミリ秒）。</param>
+    /// <returns>出し終えたら <c>true</c>。時間切れか、閉じたあとなら <c>false</c>。</returns>
     public bool Flush(int timeout) {
         using var done = new ManualResetEventSlim();
         if (!Add(new FlushWork(done)))
             return false;
         return done.Wait(timeout);
     }
+    /// <summary>送り出しのスレッドに仕事を渡す。</summary>
+    /// <param name="work">させる仕事。</param>
+    /// <returns>渡せたか（閉じたあとなら <c>false</c>）。</returns>
     bool Add(Work work) {
         try {
             queue.Add(work);
             return true;
         } catch (InvalidOperationException) { return false; }
     }
+    /// <summary>送り出しのスレッドの本体：仕事を順にこなし、止まって <see cref="IdleMs"/> たつか印刷が大きくなったら出し切る。</summary>
     void Run() {
         try {
             while (!queue.IsCompleted) {
@@ -294,6 +395,8 @@ internal sealed class PrintOutput : IPrintOut
         } catch (InvalidOperationException) { }
         Settle();
     }
+    /// <summary>仕事1つをこなす（送り出しのスレッドから呼ぶ）。</summary>
+    /// <param name="work">仕事。</param>
     void Do(Work work) {
         switch (work) {
             case TargetWork select:
@@ -319,6 +422,9 @@ internal sealed class PrintOutput : IPrintOut
         }
     }
     /// <summary>行を送り先へ（USB はすぐ印字、ふつうのプリンタは印刷にためる）。</summary>
+    /// <remarks>USB に書けなければ状態に理由を入れ、プリンタを手放す（その行は捨てる）。</remarks>
+    /// <param name="lines">送る行。</param>
+    /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
     void Send(IReadOnlyList<byte[]> lines, byte[] font) {
         if (current is null)
             return;
@@ -353,6 +459,10 @@ internal sealed class PrintOutput : IPrintOut
     // A printer moved to another USB port is there under another path: looked
     // for by its name once, and used from then on.
     /// <summary>USB の送り先を開く（開けなければ、同じ名前の機器を探して開き直す）。</summary>
+    /// <remarks>別のパスで見つかれば、それを今の送り先にして <see cref="Moved"/> を起こす。</remarks>
+    /// <param name="at">送り先。</param>
+    /// <returns>書き込み用のストリーム。</returns>
+    /// <exception cref="IOException">どちらのパスでも開けないとき（<see cref="OpenUsb"/> の例外がそのまま出る）。</exception>
     Stream Open(PrintTarget at) {
         try {
             return OpenUsb(at.Id);
@@ -369,6 +479,9 @@ internal sealed class PrintOutput : IPrintOut
     }
     /// <summary>USB の送り先が、別の差し込み口（別のパス）で見つかったとき（設定に残すため。送り出しのスレッドから呼ぶ）。</summary>
     public event Action<PrintTarget>? Moved;
+    /// <summary>開いている USB プリンタにバイトを書く（<see cref="WriteTimeout"/> まで待つ）。</summary>
+    /// <param name="bytes">書くバイト。</param>
+    /// <exception cref="IOException">時間内に受け付けられないとき（紙切れ、カバーが開いているなど）や、書けないとき。</exception>
     void Write(byte[] bytes) {
         using var cancel = new CancellationTokenSource(WriteTimeout);
         try {
@@ -385,6 +498,7 @@ internal sealed class PrintOutput : IPrintOut
         FeedAndRelease();
         PrintJob();
     }
+    /// <summary>USB プリンタに印字したあとなら紙を <see cref="ThermalRaster.FeedDots"/> ドット送り、プリンタを閉じる。</summary>
     void FeedAndRelease() {
         try {
             if (device is not null && unfed)
@@ -397,6 +511,7 @@ internal sealed class PrintOutput : IPrintOut
             device = null;
         }
     }
+    /// <summary>たまった行を、ふつうのプリンタへ1つの印刷として出す（<see cref="PrintPages"/>）。失敗すれば状態に理由を入れる。</summary>
     void PrintJob() {
         if (job.Count == 0 || current is not { Kind: PrintTarget.Windows } printer)
             return;
@@ -410,18 +525,34 @@ internal sealed class PrintOutput : IPrintOut
             Status = L.T($"印刷しました（{lines.Length}行）: ", $"Printed ({lines.Length} lines): ") + printer.Label;
         } catch (Exception ex) { Fail(ex); }
     }
+    /// <summary>失敗にし、状態を「印刷できません」と理由にする。</summary>
+    /// <param name="ex">起きた例外。</param>
     void Fail(Exception ex) {
         Failed = true;
         Status = L.T("印刷できません: ", "Could not print: ") + ex.Message;
     }
     // A raw write to the printer class's interface, the way the device works
     // with it: no driver, no queue. Shared, so a print queue on it is not blocked.
+    /// <summary>ファイルや機器を開く（kernel32 の CreateFileW）。</summary>
+    /// <param name="name">パス。</param>
+    /// <param name="access">GENERIC_ のアクセス。</param>
+    /// <param name="share">FILE_SHARE_ の共有。</param>
+    /// <param name="security">セキュリティ属性（<see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="creation">開き方（<see cref="OPEN_EXISTING"/>）。</param>
+    /// <param name="flags">FILE_FLAG_ のフラグ。</param>
+    /// <param name="template">テンプレート（<see cref="IntPtr.Zero"/>）。</param>
+    /// <returns>ハンドル。失敗なら IsInvalid のハンドル。</returns>
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern SafeFileHandle CreateFileW(
         string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    /// <summary>CreateFileW の値：書き込み、読み・書きの共有を許す。</summary>
     const uint GENERIC_WRITE = 0x40000000, FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2;
+    /// <summary>CreateFileW の値：あるものだけ開く、非同期（書き込みをあきらめられるように）。</summary>
     const uint OPEN_EXISTING = 3, FILE_FLAG_OVERLAPPED = 0x40000000;
     /// <summary>USB プリンタの機器を書き込み用に開く。</summary>
+    /// <param name="path">機器のパス。</param>
+    /// <returns>非同期の書き込み用のストリーム。</returns>
+    /// <exception cref="IOException">開けないとき（つながっていない、ほかで使用中）。</exception>
     static Stream OpenDevice(string path) {
         var handle = CreateFileW(
             path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero,
@@ -437,6 +568,7 @@ internal sealed class PrintOutput : IPrintOut
         return new FileStream(handle, FileAccess.Write, 1, true);
     }
     /// <summary>送り出しを止める（たまった分は出してから）。</summary>
+    /// <remarks>仕事の受け付けを終え、送り出しのスレッドの終わりを最大5秒待つ。</remarks>
     public void Dispose() {
         queue.CompleteAdding();
         worker.Join(5000);
