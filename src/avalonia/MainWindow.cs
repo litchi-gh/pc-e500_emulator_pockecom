@@ -519,7 +519,8 @@ internal sealed partial class MainWindow : Window
         if(sioWanted) {
             var got=core.SioReceive();sioReceived.AddRange(got);
             // A COM port in place of the PC passes the bytes on both ways.
-            if(com is not null){com.Send(got);var came=com.Take();if(came.Length>0)core.SioSend(came);}
+            // Bytes the machine's queue has no room for wait in the bridge for a later round.
+            if(com is not null){com.Follow(core);com.Send(got);var came=com.Take();if(came.Length>0)com.Untaken(came,core.SioSend(came));}
         }
     }
     /// <summary>自動電源 OFF を止める設定なら、本体の時間で1秒ごとに残り時間を初めの値に戻す。</summary>

@@ -155,6 +155,19 @@ void testGrayDuty() {
     // A reset clears the screen and the counts.
     e500_reset(m.get(),0);m->duty(out);check(out[0]==0,"duty: reset");
 }
+// 実機に近い残像：画面の更新の間が 4 フレームを超えても（4x の速さ）、すべての行を今の表示で数える。
+void testScanAfterLongGap() {
+    auto m=std::make_unique<Machine>();auto &c=m->cpu;
+    BYTE out[240*32];
+    c.cycles=1000;m->scanReset();
+    m->Set_8(0x2000,0x3f);m->Set_8(0x2000,0xc0);           // both on, start line 0
+    c.cycles=2000;                                          // x 0, y 10: controller 2, page 1, column 0, bit 2
+    m->Set_8(0x2004,0xb9);m->Set_8(0x2004,0x40);m->Set_8(0x2006,0x04);
+    c.cycles=2000+51200;m->pixelsScan(out);                 // one 60 Hz frame at 4x
+    check(out[10*240]==255 && out[0]==0,"scan: a long gap counts every row with the current dots");
+    c.cycles+=51200;m->pixelsScan(out);
+    check(out[10*240]==255,"scan: still on after another long gap");
+}
 
 // デバッガの API：ブレークポイント、呼び出しの記録、ステップアウト、1命令、レジスタの書き込み、呼び出し。
 void testDebugger() {
@@ -206,6 +219,7 @@ int main() {
         testAmc();
         testDebugger();
         testGrayDuty();
+        testScanAfterLongGap();
         auto m=std::make_unique<Machine>();auto &c=m->cpu;
         m->mem[0xffffd]=0x00;m->mem[0xffffe]=0x01;m->mem[0xfffff]=0x0c;
         c.Reset();check(c.reg.x.p==0xc0100,"reset vector");
@@ -345,7 +359,10 @@ int main() {
             uart->serial.tick(uart->serial.frameCycles(0x6e),true,u.imem);
             check(u.imem[0xf9]==0x7f && (u.imem[0xf8]&1),"UART seven-bit receive and parity status");
             incoming='C';uart->serial.inject(&incoming,1);
-            check(!uart->serial.quiescent(),"UART in-flight host input cannot be snapshotted");
+            check(!uart->serial.quiescent(u.imem),"UART in-flight host input cannot be snapshotted");
+            u.imem[0xf1]&=uint8_t(~0x20);
+            check(uart->serial.quiescent(u.imem),"UART input held off by RR down does not block snapshots");
+            u.imem[0xf1]|=0x20;
             uart->serial.tick(uart->serial.frameCycles(0x6e),true,u.imem);
             check(u.imem[0xf8]&2,"UART unread receive reports overrun");
             u.Set_i8(0xf7,0,0);

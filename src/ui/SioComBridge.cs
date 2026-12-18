@@ -74,17 +74,34 @@ internal sealed class SioComBridge : IDisposable
     }
     /// <summary>PC 側の速さを変える（開いたまま。null なら本体の設定の速さ）。</summary>
     internal void SetSpeed(int? speed,Core core) {
+        refused=0;
         int machine=SioText.PortForm(core).Baud;
         int b=speed??(machine>0?machine:1200);
         try {port.BaudRate=b;baud=b;FollowsMachine=speed is null;} catch(Exception e) when (e is IOException or ArgumentException or InvalidOperationException) {Error=e.Message;}
     }
-    /// <summary>ポートから受けたバイト（受けた分を全部取り出す）。</summary>
+    /// <summary>本体の設定の速さに合わせているなら、本体が OPEN "COM:" で変えた速さにポートを合わせ直す。</summary>
+    internal void Follow(Core core) {
+        if(!FollowsMachine)return;
+        int machine=SioText.PortForm(core).Baud;
+        if(machine<=0 || machine==baud || machine==refused)return;
+        SetSpeed(null,core);
+        refused=baud==machine?0:machine;   // a speed the port refused is not tried again every frame
+    }
+    int refused;
+    /// <summary>ポートから受けたバイト（前に本体が受け取れずに戻した分と、受けた分を全部取り出す）。</summary>
     internal byte[] Take() {
-        if(fromPort.IsEmpty)return [];
-        var all=new List<byte>();
+        if(fromPort.IsEmpty && left.Length==0)return [];
+        var all=new List<byte>(left);left=[];
         while(fromPort.TryDequeue(out var b))all.AddRange(b);
         return all.ToArray();
     }
+    // What the machine's queue had no room for, handed out again first by the next Take (UI thread only).
+    // 本体の待ち行列に入りきらなかった分。次の Take で先に渡す（UI のスレッドだけで使う）。
+    byte[] left=[];
+    /// <summary>Take で取り出したうち、本体が受け取らなかった taken 以降を戻す。</summary>
+    internal void Untaken(byte[] data,int taken) {if(taken<data.Length)left=data[Math.Max(taken,0)..];}
+    /// <summary>戻した分を捨てる（「送るのをやめる」）。</summary>
+    internal void DropUntaken()=>left=[];
     /// <summary>本体が送ったバイトをポートへ出す（裏で）。</summary>
     internal void Send(byte[] data) {
         if(data.Length==0 || toPort.IsAddingCompleted)return;

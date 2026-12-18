@@ -276,8 +276,12 @@ void Machine::duty(BYTE *out) {
 // 液晶の走査：1 フレームで 64 本の行（左半分の 32 行、続いて右半分の 32 行）を順に選び、選ばれたときの点・消を数える。
 // 表示開始ラインはフレームの頭で取り込む（開始ラインの点滅とフレームのうなりで確かめた）。ドットと表示の ON/OFF は選んだときに読む。
 void Machine::scanUntil(uint64_t cyc) {
-    if(cyc<scanFrame || cyc>scanNext+4*scanCycles) {   // 状態の読み込みなどで時間が飛んだら、追いかけずにそこから
+    if(cyc<scanFrame) {   // 状態の読み込みなどで時間が戻ったら、そこから
         scanFrame=scanNext=cyc;scanRow=0;
+    } else if(cyc>scanNext+4*scanCycles) {
+        // 長く呼ばれなかった（4x の速さ、遅い画面の更新）。表示は scanNext から変わっていない（変える前に必ずここを呼ぶ）ので、
+        // 追いかけずに、今の表示で最後の 1 フレーム（64 行すべて）を数える
+        scanFrame=scanNext=cyc-scanCycles;scanRow=0;
     }
     while(scanNext<=cyc) {
         if(scanRow==0){scanStart[0]=lcd[0].start;scanStart[1]=lcd[1].start;}
@@ -745,10 +749,10 @@ API int e500_state_same(const BYTE *a,const BYTE *b,int size) {
 // printer, and the CE-140F's part in its codes, go into the snapshot, so the
 // printer never holds one off.
 // 状態保存してよいか（CPU のエラー中や CE-140F の転送中・ファイルを開いている間は不可）。
-API int e500_can_save(Machine *m) {return m && !m->cpu.fault && m->disk.canSnapshot() && m->serial.quiescent() && !m->tape.busy();}
+API int e500_can_save(Machine *m) {return m && !m->cpu.fault && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !m->tape.busy();}
 // Restoring cannot resume a CE-140F transfer or open file.
 // 状態を読み込んでよいか（CE-140F の転送中・ファイルを開いている間は不可）。
-API int e500_can_load(Machine *m) {return m && m->disk.canSnapshot() && m->serial.quiescent() && !m->tape.busy();}
+API int e500_can_load(Machine *m) {return m && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !m->tape.busy();}
 // 状態を out に保存する。size は e500_state_size と同じであること。保存できない状態なら 0。
 API int e500_save(Machine *m,BYTE *out,int size) {
     if(!out || size!=sizeof(SnapshotV5) || !e500_can_save(m))return 0;

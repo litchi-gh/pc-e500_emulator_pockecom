@@ -18,7 +18,13 @@ struct SerialPort {
     void connect(bool on,bool cs,bool carrier,bool loop) {
         reset();connected=on;cts=on&&cs;cd=on&&carrier;loopback=loop;
     }
-    bool quiescent() const {return !holding&&!shifting&&!rxRead&&input.empty();}
+    /// Nothing on the line. Bytes still queued at the PC end are not the machine's state (a
+    /// snapshot leaves them out, loading one drops them), so while the machine holds them off with
+    /// RR down (before OPEN "COM:", after CLOSE) they do not keep it from being saved.
+    /// 線の上に何もない。PC の側に残った文字は本体の状態ではないので、本体が RR を下げて止めている間は保存を妨げない。
+    bool quiescent(const uint8_t *imem) const {
+        return !holding&&!shifting&&!rxRead&&!rxCycles&&(input.empty()||!(imem[0xf1]&0x20));
+    }
     /// Bit 0 plugged in, 1 the machine is sending a character, 2 a character is coming in,
     /// 4-6 the machine's RS, RR and ER (F1h bits 4-6, the pins 4, 11 and 14).
     int status(const uint8_t *imem) const {
