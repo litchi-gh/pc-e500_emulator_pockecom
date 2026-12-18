@@ -86,7 +86,7 @@ internal static class SmokeTest
             Shot(form,"desktop-dot-lines.png");
             form.TestDotLines(false);
             // The title names the running version.
-            if(!(form.Title??"").Contains("v"+UpdateCheck.Current,StringComparison.Ordinal) || form.Title!=MainWindow.TitleOf(form.TestSettings.Appearance))throw new Exception("The window title lacks the version: "+form.Title);
+            if(!(form.Title??"").Contains("v"+UpdateCheck.Current,StringComparison.Ordinal) || form.Title!=MainWindow.TitleOf(form.TestShown))throw new Exception("The window title lacks the version: "+form.Title);
             {
                 // The right-click menu carries every toolbar command, the speeds and the views.
                 var surface=form.TestSurface;
@@ -225,9 +225,9 @@ internal static class SmokeTest
                     double zoom=surface.Zoom;
                     bool Fits(double width)=>Math.Abs(form.ClientSize.Width-(width*zoom+12))<=2 && Math.Abs(form.ClientSize.Height-(400*zoom+12))<=2 && Math.Abs(surface.Zoom-zoom)<0.01;
                     form.TestAppearance("PC-E650");await Task.Delay(1000);
-                    if(!Fits(860))throw new Exception($"Case-only window {form.ClientSize} not refitted to the E650 case at zoom {zoom}");
+                    if(!Fits(809))throw new Exception($"Case-only window {form.ClientSize} not refitted to the E650 case at zoom {zoom}");
                     form.TestAppearance("PC-E500");await Task.Delay(1000);
-                    if(!Fits(744))throw new Exception($"Case-only window {form.ClientSize} not refitted to the E500 case at zoom {zoom}");
+                    if(!Fits(775))throw new Exception($"Case-only window {form.ClientSize} not refitted to the E500 case at zoom {zoom}");
                     lcd=Lcd();
                 }
                 form.TestDoubleClick();await Task.Delay(1000);
@@ -911,8 +911,21 @@ internal static class SmokeTest
             File.WriteAllText(config,File.ReadAllText(config).Replace($"\"InternalKB\": {settings.InternalKB}","\"InternalKB\": 7").Replace($"\"Appearance\": \"{settings.Appearance}\"","\"Appearance\": \"PC-9999\""));
             if(!File.ReadAllText(config).Contains("\"InternalKB\": 7",StringComparison.Ordinal) || !File.ReadAllText(config).Contains("PC-9999",StringComparison.Ordinal))throw new Exception("The settings test file did not take the bad values");
             var coerced=HardwareSettings.LoadOrReset(config,out string? fine,out _);
-            if(fine is not null || coerced.InternalKB!=32 || coerced.Appearance!="PC-E500" || coerced.DiskFolder!=settings.DiskFolder || coerced.CardPath!=settings.CardPath)
+            if(fine is not null || coerced.InternalKB!=32 || coerced.Appearance!=HardwareSettings.Auto || coerced.DiskFolder!=settings.DiskFolder || coerced.CardPath!=settings.CardPath)
                 throw new Exception("A settings file with one bad value was not kept with that value at its default");
+            // The case follows the ROM: by its file name when that fits the ROM, else by its version, else by its model code.
+            // ケースは ROM に合わせる：ファイル名が ROM の中身に合えばそれ、なければ版、知らない版なら機種コードから。
+            foreach(var (file,kb,code,version,want) in new[]{("PC-E500PJ(6.2)",256,2,"6.2","PC-E500BL(PJ)"),("PC-E500BL",256,2,"6.2","PC-E500BL(PJ)"),("rom",256,2,"6.2","PC-E500BL(PJ)"),
+                ("rom",256,2,"7.2","PC-E500"),("PC-E500(6.2)",256,2,"6.2","PC-E500"),("rom",256,3,"7.3","PC-E500"),("PC-E500S",256,5,"7.5","PC-E550"),("rom",256,1,"2.1","PC-1480U"),
+                ("rom",256,4,"6.4","PC-1490UII"),("PC-1490U",256,4,"6.4","PC-1490U"),("PC-1490UII(6.4)",256,4,"6.4","PC-1490UII"),("rom",256,9,"9.9","PC-E500"),
+                ("rom",384,3,"8.3","PC-E500S"),("PC-E650",384,4,"8.4","PC-U6000"),("rom",384,5,"8.5","PC-E650"),("rom",384,9,"9.9","PC-E650")})
+                if(PocketLayout.LookOfRom(file,kb,code,version)!=want)throw new Exception($"The case for the ROM {file} ({version}) is not {want}");
+            {
+                // A settings file from before the PC-E500PJ was called PC-E500BL(PJ). PC-E500BL(PJ) の名前より前の設定ファイル。
+                string old=Path.Combine(output,"settings-e500pj.json");File.WriteAllText(old,"{\"Appearance\": \"PC-E500PJ\"}");
+                if(HardwareSettings.Load(old).Appearance!="PC-E500BL(PJ)")throw new Exception("A stored PC-E500PJ appearance did not become PC-E500BL(PJ)");
+                File.Delete(old);
+            }
             {
                 var dialog=new SettingsWindow(settings,core.StandardRamKB,Path.Combine(output,"memory-roundtrip"));dialog.Show(form);await Task.Delay(300);
                 try {

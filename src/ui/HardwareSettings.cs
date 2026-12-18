@@ -38,7 +38,7 @@ internal sealed partial record PrintTarget(string Kind,string Id,string Name)
 /// <param name="Muted">消音するか</param>
 /// <param name="Volume">音量（0〜100）</param>
 /// <param name="LcdDotLines">LCD をリアル表示（ドットの間をあける）にするか（名前は以前の「ドット間の線」のまま）</param>
-/// <param name="Appearance">外観（PC-E500 か PC-E650）</param>
+/// <param name="Appearance">外観（型番。選べるものは Appearances。Auto なら開いた ROM に合わせる）</param>
 /// <param name="Language">表示言語（ja か en）</param>
 /// <param name="PrinterConnected">CE-126P を接続するか</param>
 /// <param name="LcdContrast">LCD のコントラスト（0〜100、50 が既定）</param>
@@ -57,7 +57,7 @@ internal sealed partial record PrintTarget(string Kind,string Id,string Name)
 /// <param name="Theme">見た目のテーマ（System は Windows に合わせる、Light、Dark）</param>
 /// <param name="TopMost">メインウィンドウを常にほかのウィンドウより手前に出すか</param>
 /// <param name="LcdAfterimageReal">残像を、見やすい残像（フレーム補完）ではなく、実機に近い残像にするか</param>
-internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",bool DiskEnabled=true,bool DiskReadOnly=false,string DiskFolder="",bool Muted=false,int Volume=50,bool LcdDotLines=false,string Appearance="PC-E500",string Language="",bool PrinterConnected=true,int LcdContrast=LcdGlass.DefaultContrast,
+internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",bool DiskEnabled=true,bool DiskReadOnly=false,string DiskFolder="",bool Muted=false,int Volume=50,bool LcdDotLines=false,string Appearance=HardwareSettings.Auto,string Language="",bool PrinterConnected=true,int LcdContrast=LcdGlass.DefaultContrast,
     WindowView View=WindowView.Normal,float ViewZoom=0,int ViewLeft=0,int ViewTop=0,
     bool CheckUpdates=true,DateTime UpdateCheckedAt=default,string SkippedUpdate="",PrintTarget? PrintTo=null,string RomFile="",bool AutoPowerOff=true,bool LcdAfterimage=true,bool LoadRun=false,string Theme="System",bool TopMost=false,bool LcdAfterimageReal=false)
 {
@@ -65,10 +65,10 @@ internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",boo
     internal static int[] Sizes=>RamSizes.Sizes;
     internal static int[] InternalSizes(int standardKB)=>RamSizes.InternalSizes(standardKB);
     internal static int CoerceInternal(int standardKB,int kb)=>RamSizes.CoerceInternal(standardKB,kb);
-    // The PC-U6000 case is a PC-E650 with a different nameplate, so it is not
-    // offered as its own appearance; stored settings naming it fall back to E650.
-    /// <summary>選べる外観。</summary>
-    internal static readonly string[] Appearances=["PC-E500","PC-E650"];
+    /// <summary>外観を開いた ROM に合わせる設定値。</summary>
+    internal const string Auto="Auto";
+    /// <summary>選べる外観（型番）。</summary>
+    internal static readonly string[] Appearances=PocketLayout.Looks.Select(l=>l.Model).ToArray();
     /// <summary>選べるテーマ：システムに合わせる・ライト・ダーク。</summary>
     internal static readonly string[] Themes=["System","Light","Dark"];
     /// <summary>設定ファイルを読む（なければ既定の設定）。古い値や受け付けない値は直し、JSON として読めなければ例外。</summary>
@@ -78,7 +78,10 @@ internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",boo
     internal static HardwareSettings Load(string path) {
         if(!File.Exists(path))return Defaults;
         var s=JsonSerializer.Deserialize<HardwareSettings>(File.ReadAllText(path))??throw new InvalidDataException(L.T("設定ファイルが不正です。","The settings file is invalid."));
-        if(string.IsNullOrWhiteSpace(s.Appearance)||s.Appearance=="PC-U6000")s=s with{Appearance=s.Appearance=="PC-U6000"?"PC-E650":"PC-E500"};
+        if(string.IsNullOrWhiteSpace(s.Appearance))s=s with{Appearance=Auto};
+        // The PC-E500PJ is called by its model number now, PC-E500BL(PJ).
+        // PC-E500PJ は型番の PC-E500BL(PJ) に名前を変えた。
+        if(s.Appearance=="PC-E500PJ")s=s with{Appearance="PC-E500BL(PJ)"};
         if(string.IsNullOrWhiteSpace(s.CardPath))s=s with{CardPath=""};
         if(string.IsNullOrWhiteSpace(s.RomFile))s=s with{RomFile=""};
         if(!L.Codes.Contains(s.Language))s=s with{Language=L.Default};
@@ -96,7 +99,7 @@ internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",boo
         // この版で受け付けない値（新しい版や手で書いたもの）は、その項目だけ既定値にする（ほかの項目は残す）。
         if(!Sizes.Contains(s.InternalKB))s=s with{InternalKB=32};
         if(s.Volume<0||s.Volume>100)s=s with{Volume=50};
-        if(!Appearances.Contains(s.Appearance))s=s with{Appearance="PC-E500"};
+        if(s.Appearance!=Auto && !Appearances.Contains(s.Appearance))s=s with{Appearance=Auto};
         if(!Themes.Contains(s.Theme))s=s with{Theme="System"};
         return s;
     }

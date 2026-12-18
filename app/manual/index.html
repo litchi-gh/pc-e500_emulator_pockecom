@@ -40,6 +40,7 @@
   .tip{background:var(--tip);border-color:var(--accent)}
   .warn{background:var(--warn);border-color:#e0a300}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .grid.cases{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
   .swatch{display:inline-block;width:14px;height:14px;border:1px solid #999;vertical-align:-2px;margin-right:6px}
   footer{max-width:1240px;margin:0 auto;padding:0 20px 40px;color:var(--sub);font-size:13px}
   @media (max-width:860px){.wrap{flex-direction:column}nav{position:static;flex:none}}
@@ -48,7 +49,7 @@
 <body>
 <header>
   <h1>PC-E500 シリーズ エミュレータ 取扱説明書</h1>
-  <p>対応機種：PC-E500・PC-E550・PC-1480U・PC-1490U・PC-1490UII（256KB ROM）、PC-E500S・PC-E650・PC-U6000（384KB ROM）</p>
+  <p>対応機種：PC-E500・PC-E500BL(PJ)・PC-E550・PC-1480U・PC-1490U・PC-1490UII（256KB ROM）、PC-E500S・PC-E650・PC-U6000（384KB ROM）</p>
   <p>Windows用デスクトップエミュレータ「PokeComE500」の使い方 &nbsp;·&nbsp; <a href="index_en.html" style="color:#c8d0da">English</a></p>
 </header>
 
@@ -67,8 +68,10 @@
     <li class="sub"><a href="#ramcard-swap">入れ替える・外す</a></li>
     <li><a href="#settings">6. 設定</a></li>
     <li class="sub"><a href="#display">画面設定（液晶の表示・コントラスト）</a></li>
-    <li><a href="#disk">7. CE-140F と CE-126P</a></li>
+    <li class="sub"><a href="#appearances">本体の外観（9 機種）</a></li>
+    <li><a href="#disk">7. CE-140F・CE-126P・シリアル</a></li>
     <li class="sub"><a href="#printer">CE-126P（プリンタ）</a></li>
+    <li class="sub"><a href="#serial">15ピンのシリアル（COM:）</a></li>
     <li><a href="#text">8. 文字のコピーと貼り付け</a></li>
     <li><a href="#reset">9. リセット</a></li>
     <li><a href="#debug">10. デバッグ</a></li>
@@ -179,7 +182,7 @@
 <figure><img src="images/toolbar.png" alt="ツールバー"><figcaption>ツールバー</figcaption></figure>
 <table>
 <tr><th>ボタン</th><th>働き</th></tr>
-<tr><td>ROMを開く</td><td>別のROMイメージ（PC-E500・E550・1480U・1490U・1490UIIの256KB、またはPC-E500S/PC-E650/PC-U6000の384KB）に切り替えます</td></tr>
+<tr><td>ROMを開く</td><td>別のROMイメージ（PC-E500・E500BL(PJ)・E550・1480U・1490U・1490UIIの256KB、またはPC-E500S/PC-E650/PC-U6000の384KB）に切り替えます</td></tr>
 <tr><td>プログラム読込</td><td>PC の BAS・BIN のファイルを本体に読み込みます。ウィンドウへのドラッグ＆ドロップでも同じです（<a href="#load-file">7章</a>）</td></tr>
 <tr><td>一時停止 / 再開</td><td>機械の実行を止めます。止めている間はキー入力を受け付けません</td></tr>
 <tr><td>ステータス保存 / ステータス読込</td><td>現在の状態をスナップショットとしてファイルへ保存・復元します（<a href="#save">11章</a>）</td></tr>
@@ -259,7 +262,7 @@
 <tr><th>項目</th><th>内容</th></tr>
 <tr><td>言語 / Language</td><td>すべてのウィンドウとメッセージを日本語または英語にします。適用するとエミュレータを再起動します（状態は保存されます）</td></tr>
 <tr><td>テーマ</td><td>ウィンドウの明るさを、システムに合わせる（既定）・ライト・ダークから選びます。適用するとエミュレータを再起動します</td></tr>
-<tr><td>本体の外観</td><td>PC-E500 / PC-E650 の筐体を切り替えます。PC-U6000はPC-E650と同じ筐体です。PC-E500S・PC-E550・PC-1480U・PC-1490U・PC-1490UIIは、PC-E500の外観で使ってください。外観を変えてもROMは自動で変わらないので、機種に合うROMは「ROMを開く」で選んでください</td></tr>
+<tr><td>本体の外観</td><td>ケースの形と色、液晶とキーの位置、キーと印字の色、上の帯の型番やロゴを切り替えます。既定の <b>自動（ROM に合わせる）</b> では、開いた ROM の機種のケースになります。機種は ROM の大きさと版の下の桁（機種コード）で絞り、ファイル名がその中の型番を名乗っていればそれ（<code>PC-1490U(…).ROM</code> なら PC-1490U）、名乗っていなければ版で決めます（6.2 は PC-E500BL(PJ)、6.4 は PC-1490UII、7.5 は PC-E550 など）。型番を選ぶと、どの ROM を開いてもそのケースのままです。外観を変えても ROM も RAM の容量も変わらないので、機種の ROM は「ROMを開く」で選んでください</td></tr>
 <tr><td>内蔵RAM (KB)</td><td>8〜256KB。容量ごとに内容を別々に保持するので、元の容量に戻せば以前の内容が戻ります。E650/U6000（384KB ROM）では実機標準の64KBと、増設改造相当の128KB・256KBから選びます</td></tr>
 <tr><td>RAMカード</td><td><a href="#ramcard">5章</a>を参照</td></tr>
 <tr><td>CE-140Fを接続 (X:)</td><td>X:ドライブの接続と、書込み禁止、保存フォルダ</td></tr>
@@ -282,10 +285,23 @@
 <figure><img src="images/main-e650.png" alt="PC-E650の外観"><figcaption>外観をPC-E650にしたところ</figcaption></figure>
 <figure><img src="images/lcd-dot-lines.png" alt="リアル表示"><figcaption>液晶をリアル表示にしたところ</figcaption></figure>
 </div>
+<h3 id="appearances">本体の外観</h3>
+<p>選べる外観は次の 9 機種です。PC-E500 から PC-1490UII までの 6 機種は PC-E500 の形のケース、PC-E500S・PC-E650・PC-U6000 はふたの付く PC-E650 の形のケースです。</p>
+<div class="grid cases">
+<figure><img src="images/case-pc-e500.png" alt="PC-E500の外観"><figcaption>PC-E500</figcaption></figure>
+<figure><img src="images/case-pc-e500bl.png" alt="PC-E500BL(PJ)の外観"><figcaption>PC-E500BL(PJ)</figcaption></figure>
+<figure><img src="images/case-pc-e550.png" alt="PC-E550の外観"><figcaption>PC-E550</figcaption></figure>
+<figure><img src="images/case-pc-1480u.png" alt="PC-1480Uの外観"><figcaption>PC-1480U</figcaption></figure>
+<figure><img src="images/case-pc-1490u.png" alt="PC-1490Uの外観"><figcaption>PC-1490U</figcaption></figure>
+<figure><img src="images/case-pc-1490uii.png" alt="PC-1490UIIの外観"><figcaption>PC-1490UII</figcaption></figure>
+<figure><img src="images/case-pc-e500s.png" alt="PC-E500Sの外観"><figcaption>PC-E500S</figcaption></figure>
+<figure><img src="images/case-pc-e650.png" alt="PC-E650の外観"><figcaption>PC-E650</figcaption></figure>
+<figure><img src="images/case-pc-u6000.png" alt="PC-U6000の外観"><figcaption>PC-U6000</figcaption></figure>
+</div>
 </section>
 
 <section id="disk">
-<h2>7. CE-140F と CE-126P</h2>
+<h2>7. CE-140F・CE-126P・シリアル</h2>
 <h3 id="disk-x">CE-140F（X:ドライブ）</h3>
 <p>フロッピーディスクドライブ CE-140F をエミュレートし、PCのフォルダをディスクとして使います。既定の保存先はデータフォルダ（<a href="#start">1章</a>）の <code>drive-x\</code> です。「設定」で別のフォルダにできます。</p>
 <pre>SAVE "X:TEST.BAS"        ' プログラムを保存
@@ -318,6 +334,16 @@ PRINT=LPRINT             ' PRINT の出力をプリンタへ（PRINT=PRINT で�
 <li>CE-140F と同じ11ピンにつないだ状態で、両方とも使えます。</li>
 <li>紙は最大2000行で、古い行から消えます。紙は状態保存には含めません（印字の途中で保存した状態を読み込むと、その行をもう一度最後まで印字します）。</li>
 <li>印字にかかる時間は再現していません（すぐに印字します）。テキストで保存すると、<code>¥</code> などの記号も印字のとおりになります。</li>
+</ul>
+<h3 id="serial">15ピンのシリアル（COM:）</h3>
+<p>本体の 15 ピンのシリアル（<code>COM:</code>）に PC をつなげます。右クリックのメニューの <b>15ピン通信（シリアル）...</b> か、ステータスバーの「シリアル」の欄で開きます。</p>
+<figure><img src="images/serial.png" alt="15ピン通信（シリアル）のウィンドウ"><figcaption>「15ピン通信（シリアル）」ウィンドウ。PRINT #1 で本体が送ったもの</figcaption></figure>
+<ul>
+<li><b>PC をつなぐ</b> に印を付けると、本体から見て CS・CD が上がり、PC がつながった状態になります。</li>
+<li>PC → 本体：ファイルか、欄に書いた文字を送ります。本体は <code>LOAD "COM:"</code> や、<code>OPEN "COM:"</code> のあとの <code>INPUT #</code> で受けます。<b>テキストとして送る</b> に印を付けると、改行を本体の行末にし、最後に EOF のコードを付けます。</li>
+<li>本体 → PC：<code>SAVE "COM:"</code> や <code>PRINT #</code> で本体が送ったものを表示し、<b>保存...</b> でファイルにできます。</li>
+<li>速さ、語長などの形、行末、EOF、5Ch（¥）と 7Ch（¦）、カナ、語長 7 ビットのときのシフト（SO・SI）は、本体の <code>OPEN "COM:"</code> の設定に合わせます。本体の RR が上がっている間だけ送るので、ROM の 10 文字の受信バッファがあふれません。</li>
+<li><b>COM ポート</b> の欄で、PC の COM ポートとつなげます。本体が送るものを COM ポートから出し、COM ポートに来たものを本体に渡します。フロー制御は RTS/CTS で、ポートの速さ（<b>PC 側の速さ</b>）はつないだままでも変えられます。制御の線をつながずに実機へ送るときは <b>1 行ごとに少し待つ</b> に印を付けます。実機の 15 ピンは CMOS レベルなので、PC の RS-232C との間にはレベル変換器が要ります。</li>
 </ul>
 </section>
 
@@ -414,7 +440,7 @@ PRINT=LPRINT             ' PRINT の出力をプリンタへ（PRINT=PRINT で�
 <tr><th>ステータス読込で「RAMカードが異なります」と出る</th><td>保存時と同じ容量のカードを装着（または取り外し）してから読み込んでください（<a href="#save">11章</a>）</td></tr>
 <tr><th>内蔵RAMを全部消したい</th><td>オールリセットで <b>Y</b> と答えてください。直前の状態は自動でバックアップされます（<a href="#reset">9章</a>）</td></tr>
 <tr><th>間違ってメモリを壊した</th><td>データフォルダの <code>state\before-reset-*.e500state</code> や自分で保存したスナップショットを「ステータス読込」で戻せます</td></tr>
-<tr><th>PC-E500S / PC-E650 / PC-U6000 で使いたい</th><td>S3A と S3B を結合した384KBのROMイメージ（<a href="#romdump">13章</a>）をデータフォルダの <code>rom\</code> に置いて「ROMを開く」で選び、設定で外観をPC-E650にしてください（PC-E500S は PC-E500 の外観で使ってください）</td></tr>
+<tr><th>PC-E500S / PC-E650 / PC-U6000 で使いたい</th><td>S3A と S3B を結合した384KBのROMイメージ（<a href="#romdump">13章</a>）をデータフォルダの <code>rom\</code> に置いて「ROMを開く」で選んでください。外観が「自動（ROM に合わせる）」なら、本体の絵もその機種になります</td></tr>
 <tr><th>Ver.8 の 256KB の ROM で、起動すると横線が出たまま止まる</th><td>Ver.8 系（E650/U6000、E500S）の ROM は、本体（S3A）と拡張（S3B）の組です。本体だけでは起動しません。同じ機械から S3B も吸い出し、結合した 384KB のイメージにしてください（<a href="#romdump">13章</a>）</td></tr>
 <tr><th>ROMやデータをどこに置けばよいか分からない</th><td>右クリックのメニューの <b>データフォルダを開く</b> で開いたフォルダの <code>rom\</code> に置きます（インストーラーで入れた場合は <code>%LocalAppData%\PockeComE500\</code>、zip の場合は <code>PC-E500.exe</code> の横。<a href="#start">1章</a>）</td></tr>
 <tr><th>コントローラーが効かない</th><td>メインウィンドウが前にあるかを確かめてください（ほかのウィンドウが前だと効きません）。「コントローラー」の <b>コントローラーを使う</b> と、ステータスバーの「接続中」も確認してください（<a href="#pad">3章</a>）</td></tr>
@@ -444,7 +470,7 @@ PRINT=LPRINT             ' PRINT の出力をプリンタへ（PRINT=PRINT で�
 
 <h3>SAVEMで吸い出すのに必要なもの</h3>
 <table>
-<tr><th>実機</th><td>PC-E500 / PC-E550 / PC-1480U / PC-1490U / PC-1490UII（256KB ROM）、または PC-E500S / PC-E650 / PC-U6000（384KB ROM）</td></tr>
+<tr><th>実機</th><td>PC-E500 / PC-E500BL(PJ) / PC-E550 / PC-1480U / PC-1490U / PC-1490UII（256KB ROM）、または PC-E500S / PC-E650 / PC-U6000（384KB ROM）</td></tr>
 <tr><th>保存先の機器</th><td>CE-140F（フロッピー）など、実機の11ピン端子につないでファイルを保存できる機器。PC上でCE-140Fを模擬するソフトを11ピンケーブルで接続する方法もあります。PCで読めるファイルとして取り出せれば何でも構いません</td></tr>
 </table>
 
@@ -514,7 +540,7 @@ PRINT=LPRINT             ' PRINT の出力をプリンタへ（PRINT=PRINT で�
 <p><b>未対応:</b> CE-126P 以外のプリンタ、カセットなど。液晶のBUSY時間と、2000h 台のアドレスで液晶を読み書きするときに実機の CPU が待つ時間（1 回 7 ステート）は省略しています。機械語プログラムや周辺機器を使うプログラムは、実機と動作が異なる場合があります。</p>
 <p>移植元は <a href="https://github.com/matsumo/PockEmul">matsumo/PockEmul</a>（CPU部分 Copyright (C) Matsumo 1998,1999）で、GPL に基づき提供します。詳細は <code>app\LICENSE</code> と <code>app\THIRD_PARTY_NOTICES.md</code> を参照してください。ROMイメージは本ソフトウェアに含まれません。お手持ちの実機から吸い出してください（<a href="#romdump">13章</a>）。</p>
 <p>Ubuntu 版と Mac での使い方、コマンドライン（<code>pokecom-e500</code>）、AI のツールから使う MCP サーバー、ビルドとテストは、<a href="https://github.com/litchi-gh/pc-e500_emulator_pockecom/blob/main/docs/README.md">マニュアル（GitHub）</a>にあります。</p>
-<p>PC-E500・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。</p>
+<p>PC-E500・PC-E500BL(PJ)・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。</p>
 </section>
 
 </main>

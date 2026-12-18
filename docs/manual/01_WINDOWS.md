@@ -18,7 +18,7 @@
 | `app/state/` | 設定、コントローラーの割り当て（`controller.json`）、内蔵RAMの内容、自動保存スナップショット、リセット前のバックアップ |
 | `app/manual/` | 画像付きの取扱説明書（`index.html` 日本語、`index_en.html` 英語）。ツールバーの「使い方」で開きます |
 
-- `app/rom/` にあるROMを読み込みます。「ROMを開く」で256KBまたは384KBのROMを選択できます。実機の `SAVEM` で吸い出したままの16バイトヘッダー付きファイル（256KB+16）もそのまま開けます。PC-E500・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。
+- `app/rom/` にあるROMを読み込みます。「ROMを開く」で256KBまたは384KBのROMを選択できます。実機の `SAVEM` で吸い出したままの16バイトヘッダー付きファイル（256KB+16）もそのまま開けます。PC-E500・PC-E500BL(PJ)・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。
 - 動作環境（OS・CPU・メモリなど）は [README](../../README.md#動作環境) にあります。動作を確かめたのは Windows 11（x64）です。Windows 10 と ARM 版の Windows では確かめていません。
 
 ## 画面のないエミュレータ（pokecom-e500）

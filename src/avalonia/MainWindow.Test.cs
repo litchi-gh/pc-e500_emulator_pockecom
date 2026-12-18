@@ -63,6 +63,7 @@ internal sealed partial class MainWindow
     internal void TestSetView(WindowView next)=>SetView(next);
     internal void TestDoubleClick()=>CycleView();
     internal void TestAppearance(string model)=>SetAppearance(model);
+    internal string TestShown=>Shown;
     internal void TestApplyHardware(HardwareSettings next){ReleaseKeys();ApplySettings(next);}
     internal void TestClearNotice(){notice=null;statusKey=default;ShowStatus();}
     internal void TestAllReset()=>AllReset();

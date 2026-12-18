@@ -10,11 +10,12 @@
 
 | 機種 | ROM | 本体の外観 |
 |---|---|---|
-| PC-E500・PC-E550・PC-1480U・PC-1490U・PC-1490UII | 256KB | PC-E500 |
-| PC-E500S | 384KB（本体の S3A と拡張の S3B を結合） | PC-E500 |
-| PC-E650・PC-U6000 | 384KB（本体の S3A と拡張の S3B を結合） | PC-E650 |
+| PC-E500・PC-E500BL(PJ)・PC-E550・PC-1480U・PC-1490U・PC-1490UII | 256KB | 機種ごと（PC-E500 の形のケース） |
+| PC-E500S・PC-E650・PC-U6000 | 384KB（本体の S3A と拡張の S3B を結合） | 機種ごと（PC-E650 の形のケース） |
 
-**ROM は含まれていません。** お手持ちの実機から吸い出してください。周辺機器がなくても、ブザーの音をスマホで録音して吸い出せる [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper) があります（[吸い出しの手順](docs/manual/04_ROM.md#実機からromを吸い出す)）。PC-E500・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。
+本体の外観は開いた ROM の機種に自動で合わせます。「設定」で型番を選ぶこともできます。
+
+**ROM は含まれていません。** お手持ちの実機から吸い出してください。周辺機器がなくても、ブザーの音をスマホで録音して吸い出せる [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper) があります（[吸い出しの手順](docs/manual/04_ROM.md#実機からromを吸い出す)）。PC-E500・PC-E500BL(PJ)・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。
 
 ## 動作環境
 
@@ -42,7 +43,16 @@ Windows 版の詳細です。
 
 ### 実機そっくりの本体
 
-キーの配置・形・印字、液晶の表示シンボルは、実機の写真で測った位置に合わせています。外観は PC-E500 と PC-E650 の2種類です。キーはマウスでも PC のキーボードでも押せます。
+キーの配置・形・印字、液晶の表示シンボルは、実機の写真で測った位置に合わせています。外観はシリーズの 9 機種分あり、ケースとキーの色、上の帯の型番やロゴも、それぞれの実機の写真に合わせています。キーはマウスでも PC のキーボードでも押せます。
+
+| | | |
+|---|---|---|
+| ![PC-E500](app/manual/images/case-pc-e500.png) | ![PC-E500BL(PJ)](app/manual/images/case-pc-e500bl.png) | ![PC-E550](app/manual/images/case-pc-e550.png) |
+| PC-E500 | PC-E500BL(PJ) | PC-E550 |
+| ![PC-1480U](app/manual/images/case-pc-1480u.png) | ![PC-1490U](app/manual/images/case-pc-1490u.png) | ![PC-1490UII](app/manual/images/case-pc-1490uii.png) |
+| PC-1480U | PC-1490U | PC-1490UII |
+| ![PC-E500S](app/manual/images/case-pc-e500s.png) | ![PC-E650](app/manual/images/case-pc-e650.png) | ![PC-U6000](app/manual/images/case-pc-u6000.png) |
+| PC-E500S | PC-E650 | PC-U6000 |
 
 | | |
 |---|---|

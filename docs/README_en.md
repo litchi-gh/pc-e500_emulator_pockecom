@@ -30,7 +30,7 @@
 | [7. Display and windows](manual_en/07_WINDOW.md) | Status bar, window views, the LCD |
 | [8. Settings and sound](manual_en/08_SETTINGS.md) | What Settings holds, sound |
 | [9. Internal RAM and RAM cards](manual_en/09_RAM.md) | Internal RAM sizes, RAM card images |
-| [10. Programs and text](manual_en/10_PROGRAMS.md) | Loading programs, copying the screen, real machines |
+| [10. Programs and text](manual_en/10_PROGRAMS.md) | Loading programs, copying the screen, real machines, the 15-pin serial port |
 | [11. CE-140F (drive X:)](manual_en/11_CE-140F.md) | Drive X:, errors |
 | [12. CE-126P (printer)](manual_en/12_CE-126P.md) | The paper, printing on a printer |
 | [13. Game controllers](manual_en/13_CONTROLLER.md) | Mapping a gamepad |
