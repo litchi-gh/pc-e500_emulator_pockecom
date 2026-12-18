@@ -88,7 +88,9 @@ internal sealed class PaperView : Panel
     /// <summary>
     /// 最後に描いた紙の高さ（ドット。描くものがなければ 0）。
     /// </summary>
-    internal int RenderedDots { get; private set; }
+    internal int RenderedDots {
+        get; private set;
+    }
     /// <summary>テスト用：line 行目が先頭に来るようにスクロールする。</summary>
     /// <param name="line">紙の行（0 から。スクロールできる範囲に収める）。</param>
     internal void ScrollTo(int line) => scroll.Value = Math.Clamp(line, 0, last);

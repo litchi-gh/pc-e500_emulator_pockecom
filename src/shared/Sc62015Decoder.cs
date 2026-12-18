@@ -161,7 +161,9 @@ internal sealed class Decoder(byte[] data, int origin)
     /// <param name="target">行き先の番地（20 ビット）。</param>
     /// <returns>行き先の付いた行。</returns>
     private DecodedLine Branch(string m, int value, int width, int target) =>
-        Line(m, Hex(value, width)) with { BranchTarget = target };
+        Line(m, Hex(value, width)) with {
+            BranchTarget = target
+        };
     /// <summary>レジスタ2つの命令（ADD BA,X、EX X,Y、MV X,Y など）を読む。</summary>
     /// <param name="m">ニーモニック。</param>
     /// <param name="wide">ED・FD の形か（番号 0・2 を BA、1・3 を I と読む）。</param>

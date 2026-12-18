@@ -461,9 +461,9 @@ internal static class EntryFinder
             // regs のうち、まだ値を入れていない最初のもの（なければ ""）。
             string Need(IEnumerable<string> regs) {
                 foreach (var r in regs)
-                foreach (var p in Parts(r))
-                if (!set.Contains(p))
-                    return r;
+                    foreach (var p in Parts(r))
+                        if (!set.Contains(p))
+                            return r;
                 return "";
             }
             // r に値を入れたことにする（IL に入れたら IH も入れたことにする）。
@@ -472,8 +472,8 @@ internal static class EntryFinder
                     set.Add("IL");
                     set.Add("IH");
                 } else
-                foreach (var p in Parts(r))
-                    set.Add(p);
+                    foreach (var p in Parts(r))
+                        set.Add(p);
             }
             for (int k = 0, s = o; k < 12 && s < n; k++) {
                 var l = lines[s];

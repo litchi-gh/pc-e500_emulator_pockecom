@@ -184,7 +184,8 @@ internal static class SmokeTest
                     core.Load(newer);
                     throw new Exception("A newer state file was loaded");
                 } catch (InvalidDataException ex)
-                    when (ex.Message.Contains(L.T("新しいバージョン", "newer version"), StringComparison.Ordinal)) { }
+                    when (ex.Message.Contains(L.T("新しいバージョン", "newer version"), StringComparison.Ordinal)) {
+                }
             }
             if (!form.TestPaste("2+3\r\n").Contains("4文字"))
                 throw new Exception("Clipboard-style paste queue failed");
