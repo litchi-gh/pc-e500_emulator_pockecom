@@ -41,6 +41,21 @@ On Ubuntu the question whether to run it comes after the file is chosen; a dropp
 
 The emulator saves text as the hardware emulator does: no 1Ah, and CR+LF on every line, the last one too.
 
+
+## The 15-pin serial port (COM:)
+
+A PC can be plugged into the machine's 15-pin serial port (`COM:`). Open it with "15-pin serial..." on the right-click menu, or the Serial field of the status bar.
+
+![The 15-pin serial window](../../app/manual/images-en/serial.png)
+
+- With "Plug in the PC" ticked, CS and CD go up as the machine sees them: a PC is plugged in.
+- PC → machine: send a file, or the text written in the box. The machine takes it with `LOAD "COM:"`, or `INPUT #` after `OPEN "COM:"`. With "Send as text" ticked, newlines become the machine's end of line and its end-of-file code goes last.
+- Machine → PC: what the machine sent with `SAVE "COM:"` or `PRINT #` is shown, and "Save..." puts it in a file.
+- The speed, the word length and the rest of the format, the end of line, the end of file, 5Ch (¥) and 7Ch (¦), kana, and the shift (SO and SI) with 7-bit words all follow the machine's `OPEN "COM:"` setting. Bytes go only while the machine's RR is up, so the ROM's 10-character receive buffer never overflows.
+- The COM port box connects a COM port of the PC: what the machine sends goes out of the port, and what comes in on the port goes to the machine. Flow control is RTS/CTS, and the port's speed ("The PC's speed") can change while it is open. Sending to a real machine without the control lines, tick "Wait a little after each line". The real 15 pins are at CMOS levels: a level converter is needed between them and a PC's RS-232C.
+
+The command line and MCP have `sio-send` and `sio-received` (`sio_send` and `sio_received` in MCP) ([chapter 17](17_CLI_REFERENCE.md#the-15-pin-serial-port-com)).
+
 ---
 
 [← 9. Internal RAM and RAM cards](09_RAM.md) ｜ [Contents](../README_en.md) ｜ [11. CE-140F (drive X:) →](11_CE-140F.md)

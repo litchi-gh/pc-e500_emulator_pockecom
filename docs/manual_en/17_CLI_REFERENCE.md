@@ -317,6 +317,36 @@ pokecom-e500 paper-cut
 
 Cuts the CE-126P's paper: what was printed is gone.
 
+## The 15-pin serial port (COM:)
+
+### sio-send
+
+```
+pokecom-e500 sio-send [file]
+```
+
+Plugs a PC into the 15-pin serial port and gives it bytes to send. The machine takes them with `LOAD "COM:"`, or `INPUT #1` after `OPEN "COM:"`. Text has its newlines made the machine's end of line (`BFD3Bh`) and its end-of-file code (`BFD3Ch`) added; with 7 data bits and shift, codes from 80h up are wrapped in SO and SI. The bytes go while the machine's RR is up, at its speed setting.
+
+| Argument | |
+|---|---|
+| `file` | A file to send |
+| `--text` | Text to send instead of a file |
+| `--raw` | Send the bytes as they are (no end of line or end-of-file changes) |
+| `--seconds` | Emulated seconds to run afterwards (0) |
+
+### sio-received
+
+```
+pokecom-e500 sio-received
+```
+
+Shows what the machine sent on the 15-pin serial port since last asked (`SAVE "COM:"`, `PRINT #1` after `OPEN "COM:"`), and forgets it. Plugs a PC in first if none is.
+
+| Argument | |
+|---|---|
+| `--to` | Save the bytes to this file as they are |
+| `--hex` | Show the bytes in hex instead of as text |
+
 ## CE-140F (X:)
 
 ### drive-files

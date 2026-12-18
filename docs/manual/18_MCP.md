@@ -12,7 +12,7 @@ flowchart LR
 ```
 
 - 通信は標準入出力だけです。ネットワークのポートは開きません。
-- [17章](17_CLI_REFERENCE.md)の操作がすべて MCP のツールになっています（`script` と `mcp` を除く37個）。
+- [17章](17_CLI_REFERENCE.md)の操作がすべて MCP のツールになっています（`script` と `mcp` を除く39個）。
 - 本体は1台です。最初に使われたときに起動し、AI のツールが終わるまで同じ本体を使い続けます。
 - 画面のあるエミュレータの RAM・設定には触れません。開いているウィンドウを操作するものではありません。
 
@@ -156,6 +156,7 @@ env = { POKECOM_E500_ROM = "/home/me/PC-E500(7.2).ROM" }
 | キーと画面 | `type` `key` `key_down` `key_up` `wait` `wait_text` `screen` |
 | 音 | `record` |
 | CE-126P | `printed` `paper_cut` |
+| 15 ピンのシリアル | `sio_send` `sio_received` |
 | CE-140F | `drive_files` `drive_put` `drive_get` `drive_trace` |
 | RAM カード | `card_create` |
 | デバッグ | `registers` `set_register` `memory` `poke` `imem` `poke_imem` `ram_map` `load_bin` `save_bin` |

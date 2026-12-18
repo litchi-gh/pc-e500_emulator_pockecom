@@ -10,11 +10,12 @@ An emulator that runs the SHARP **PC-E500 series** pocket computers on a PC, str
 
 | Model | ROM | Case |
 |---|---|---|
-| PC-E500, PC-E550, PC-1480U, PC-1490U, PC-1490UII | 256KB | PC-E500 |
-| PC-E500S | 384KB (the main S3A merged with the S3B extension) | PC-E500 |
-| PC-E650, PC-U6000 | 384KB (the main S3A merged with the S3B extension) | PC-E650 |
+| PC-E500, PC-E500BL(PJ), PC-E550, PC-1480U, PC-1490U, PC-1490UII | 256KB | Each model's own (the PC-E500's shape) |
+| PC-E500S, PC-E650, PC-U6000 | 384KB (the main S3A merged with the S3B extension) | Each model's own (the PC-E650's shape) |
 
-**ROM images are not included.** Dump the ROM from your own machine ([how](docs/manual_en/04_ROM.md#dumping-the-rom-from-your-machine)); with no peripherals, [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) does it by recording the buzzer with a phone. Verified to work with ROMs of the PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
+The case follows the model of the ROM that is open (or choose a model in Settings).
+
+**ROM images are not included.** Dump the ROM from your own machine ([how](docs/manual_en/04_ROM.md#dumping-the-rom-from-your-machine)); with no peripherals, [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) does it by recording the buzzer with a phone. Verified to work with ROMs of the PC-E500, PC-E500BL(PJ), PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
 
 ## System requirements
 
@@ -30,19 +31,28 @@ On Windows, in detail:
 |---|---|
 | OS | **Windows 10 / 11, 64-bit (x64)**. The .NET runtime is bundled; nothing else to install |
 | CPU | Any x64 CPU; about 2 cores at 2 GHz or more as a guide (any PC from the last ten years or so) |
-| Memory | The app itself uses about 150 MB; 4 GB or more for the PC is recommended |
-| Disk | About 120 MB (plus your ROM, RAM cards and other data) |
+| Memory | The app itself uses about 300 MB (close to 400 MB with several sub-windows open); 4 GB or more for the PC is recommended |
+| Disk | About 110 MB (plus your ROM, RAM cards and other data) |
 | Display | 1280×800 or more recommended (the window can be resized) |
 | Sound | A sound device for BEEP (it runs without one) |
 
-- Measured on a Core i5-1235U: the emulation runs about 50 times faster than the real machine on one core, so normal speed takes about 2% of one core, and 4x about a tenth. The app used about 130 MB of memory at most.
+- Measured on a Core i5-1235U: the emulation runs about 40 to 90 times faster than the real machine on one core (depending on the BASIC program). Running BASIC at normal speed, the whole app takes about a tenth of one core. The app used about 280 MB of memory, and at most about 370 MB with four sub-windows open and the real-like afterimage on.
 - Tested on Windows 11 (x64). Windows 10 and Windows on ARM (which should run it through x64 emulation) have not been tested.
 
 ## Highlights
 
 ### A case like the real one
 
-The keys' layout, shapes and lettering, and the LCD legends, sit where photographs of the real machines put them. Two cases are available, the PC-E500 and the PC-E650. Press the keys with the mouse or on the PC keyboard.
+The keys' layout, shapes and lettering, and the LCD legends, sit where photographs of the real machines put them. There are cases for nine models of the series, with the colours of the case and the keys and the model name and logos on the top band matched to photographs of each. Press the keys with the mouse or on the PC keyboard.
+
+| | | |
+|---|---|---|
+| ![PC-E500](app/manual/images-en/case-pc-e500.png) | ![PC-E500BL(PJ)](app/manual/images-en/case-pc-e500bl.png) | ![PC-E550](app/manual/images-en/case-pc-e550.png) |
+| PC-E500 | PC-E500BL(PJ) | PC-E550 |
+| ![PC-1480U](app/manual/images-en/case-pc-1480u.png) | ![PC-1490U](app/manual/images-en/case-pc-1490u.png) | ![PC-1490UII](app/manual/images-en/case-pc-1490uii.png) |
+| PC-1480U | PC-1490U | PC-1490UII |
+| ![PC-E500S](app/manual/images-en/case-pc-e500s.png) | ![PC-E650](app/manual/images-en/case-pc-e650.png) | ![PC-U6000](app/manual/images-en/case-pc-u6000.png) |
+| PC-E500S | PC-E650 | PC-U6000 |
 
 | | |
 |---|---|
@@ -55,7 +65,11 @@ Choose dots drawn apart as on the real glass, and a contrast from 0 to 100. As o
 
 ### Smooth movement with frame interpolation
 
-With "Afterimage (frame interpolation)" on, something that moves a dot at a time (a game's ship, scrolling stars) is drawn sliding smoothly from its last place to the next. Even when a game redraws the screen only a few times a second, the movement does not jerk. The lines between the dots in the Real look stay still.
+With "Easy-to-read afterimage (frame interpolation)" (the default) chosen under "LCD afterimage" in Display, something that moves a dot at a time (a game's ship, scrolling stars) is drawn sliding smoothly from its last place to the next. Even when a game redraws the screen only a few times a second, the movement does not jerk. The lines between the dots in the Real look stay still.
+
+### An afterimage like the real LCD
+
+"Afterimage like the real LCD" darkens and fades the dots as fast and as far as the real PC-E500 and PC-E650 LCDs do, measured from films at 120 frames a second. Moving things leave a trail, and blinking gives the same greys, or a slow swell of light and dark, as on the real glass. PC-E650, PC-E500S and PC-U6000 ROMs use the PC-E650's LCD; other ROMs the PC-E500's.
 
 ### Playing with a gamepad
 
@@ -142,6 +156,15 @@ What follows is for Windows.
 2. Put the ROM dumped from your machine (with [ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md), for one) in the data folder's `rom`. "Open the data folder" in the right-click menu opens it.
 3. Start it, press **PF1** (F1 on the PC) to initialise memory, then **BASIC** (F7).
 
+## What is new in 0.4.0 (since 0.3.0)
+
+- **15-pin serial**: files and text can go between the machine's `COM:` and the PC. Through a COM port of the PC it also talks to a real machine (a level converter is needed). The command line and MCP have it too.
+- **LCD**: there is a new choice, "Afterimage like the real LCD". The trail behind moving things, and grey made by blinking, look closer to the real machine. The LCD's colour is less yellow.
+- **Case looks**: there are now nine models. With "Auto (from the ROM)" the case is that of the ROM you open.
+- **Models**: the ROM of the PC-E500BL(PJ) (6.2) is supported.
+- **Windows**: the window is now built the same way as on Ubuntu. What it does and how you use it have not changed.
+- **Fixes**: a restart could come up with another ROM, and on Ubuntu some errors were not shown.
+
 ## What is new in 0.3.0 (since 0.2.1)
 
 - **CALL address of a BIN**: loading a BIN with Load program now finds the address to CALL: the run address in the file's header, a `CALL &H…` in the BASIC program in RAM, or a guess from the BIN's contents. With "Run after loading" ticked it runs the BIN with `CALL` (asking first when the address is a guess). For 93 of 95 BINs that were once handed round, the guess was the address in their manuals.
@@ -185,7 +208,8 @@ The full list is in [the change history](docs/CHANGELOG.md) (Japanese).
 |---|---|
 | This project's sources (`src/`, `tests/`, `tools/`) | [GNU General Public License v2.0 or later](LICENSE) |
 | SC62015 CPU core (`src/native/sc62015.*`, `third_party/pockemul/`) | GPL-2.0, ported from [matsumo/PockEmul](https://github.com/matsumo/PockEmul/tree/898c891abb25da94df8951f13a9fc4a0b986c69d). Copyright (C) Matsumo 1998,1999 |
-| .NET runtime / Windows Forms bundled in the build | MIT; notices in `app/DOTNET-LICENSE.txt`, `app/DOTNET-THIRD-PARTY-NOTICES.txt`, `app/WINDOWSDESKTOP-LICENSE.txt` |
+| .NET runtime bundled in the build | MIT; notices in `DOTNET-LICENSE.txt` and `DOTNET-THIRD-PARTY-NOTICES.txt` in `third_party/dotnet/` (also in the packages) |
+| Avalonia, SkiaSharp, HarfBuzzSharp, Tmds.DBus, MicroCom bundled in the build | MIT; ANGLE in the Windows package (`av_libglesv2.dll`) is BSD-3-Clause. Notices in `third_party/avalonia/` (also in the packages) and [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md) |
 | Internal ROM, Technical Reference Manual | **Not included.** Copyright Sharp Corporation; dump the ROM from your own machine. No ROM is downloaded, embedded or redistributed |
 
 Provenance details are in [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md). SHARP, PC-E500, CE-140F and other names are trademarks of their respective owners. This project is not affiliated with Sharp Corporation.

@@ -8,8 +8,12 @@
     <RootNamespace>PokeCom</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Product>PC-E500 Emulator (PokeComE500)</Product>
+    <!-- The exe's icon and manifest, used on Windows (the shortcuts, the installer's uninstall entry).
+         exe のアイコンとマニフェスト（Windows で使う。ショートカット、アンインストールの一覧）。 -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <!-- The core of the system built for: named by the runtime identifier, or the one building. -->
   <PropertyGroup>
@@ -23,11 +27,14 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <!-- It only reports builds to Avalonia's makers; nothing here needs it. -->
     <PackageReference Include="Avalonia.BuildServices" Version="12.0.0" ExcludeAssets="all" PrivateAssets="all" />
+    <!-- The COM port for the 15-pin serial (src/ui/SioComBridge.cs). 15 ピンのシリアルの COM ポート。 -->
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
+    <!-- Windows printing of the CE-126P's lines (src/ui/PrintOutput.cs). CE-126P の印字を Windows のプリンタで印刷する。 -->
+    <PackageReference Include="System.Drawing.Common" Version="10.0.0" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../shared/*.cs" LinkBase="shared" />
     <Compile Include="../ui/*.cs" LinkBase="ui" />
-    <Compile Include="../desktop/AudioOutput.cs" LinkBase="desktop" />
     <EmbeddedResource Include="pc-e500.png" LogicalName="pc-e500.png" />
     <None Include="$(CoreFile)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>

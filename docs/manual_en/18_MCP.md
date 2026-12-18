@@ -12,7 +12,7 @@ flowchart LR
 ```
 
 - It talks over standard input and output only. No network port is opened.
-- Every operation of [chapter 17](17_CLI_REFERENCE.md) is an MCP tool (37 of them, all but `script` and `mcp`).
+- Every operation of [chapter 17](17_CLI_REFERENCE.md) is an MCP tool (39 of them, all but `script` and `mcp`).
 - There is one machine, started the first time it is used and kept until the AI tool ends.
 - The RAM and settings of the emulator with a window are not touched, and an open window is not what is worked.
 
@@ -156,6 +156,7 @@ Their arguments are as in [chapter 17](17_CLI_REFERENCE.md). A `-` in a name is 
 | Keys and screen | `type` `key` `key_down` `key_up` `wait` `wait_text` `screen` |
 | Sound | `record` |
 | CE-126P | `printed` `paper_cut` |
+| 15-pin serial | `sio_send` `sio_received` |
 | CE-140F | `drive_files` `drive_put` `drive_get` `drive_trace` |
 | RAM card | `card_create` |
 | Debugger | `registers` `set_register` `memory` `poke` `imem` `poke_imem` `ram_map` `load_bin` `save_bin` |
