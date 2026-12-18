@@ -273,7 +273,9 @@ internal static class Ui
     /// <param name="title">選ぶ画面の題。</param>
     /// <returns>選んだフォルダのパス。やめたとき、またはローカルのパスにできないときは null。</returns>
     internal static async Task<string?> OpenFolder(TopLevel owner, string title) {
-        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new() { Title = title });
+        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new() {
+            Title = title
+        });
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
     }
     /// <summary>フォルダやページを、システムの既定のもので開く。</summary>

@@ -751,7 +751,9 @@ internal sealed class Ops : IDisposable
             Disk = v.Text("disk") is string d ? Path.GetFullPath(d) : setup.Disk
         };
         if (next.Rom.Length == 0)
-            next = next with { Rom = Roms.Find(null) };
+            next = next with {
+                Rom = Roms.Find(null)
+            };
         // One session at a time: a card's file must not be open in two.
         session?.Dispose();
         session = null;
@@ -779,10 +781,14 @@ internal sealed class Ops : IDisposable
         if (v.Has("ram")) {
             int ram = v.Integer("ram", next.Ram, 256);
             CheckRam(ram);
-            next = next with { Ram = ram };
+            next = next with {
+                Ram = ram
+            };
         }
         if (v.Text("card") is string card)
-            next = next with { Card = card is "none" or "" ? "" : Path.GetFullPath(card) };
+            next = next with {
+                Card = card is "none" or "" ? "" : Path.GetFullPath(card)
+            };
         if (v.Text("disk") is string disk)
             next = disk switch {
                 "none" => next with { DiskConnected = false },
@@ -790,11 +796,17 @@ internal sealed class Ops : IDisposable
                 _ => next with { DiskConnected = true, Disk = Path.GetFullPath(disk) }
             };
         if (v.Flag("disk_read_only") is bool readOnly)
-            next = next with { DiskReadOnly = readOnly };
+            next = next with {
+                DiskReadOnly = readOnly
+            };
         if (v.Flag("printer") is bool printer)
-            next = next with { Printer = printer };
+            next = next with {
+                Printer = printer
+            };
         if (v.Flag("auto_power_off") is bool off)
-            next = next with { AutoPowerOff = off };
+            next = next with {
+                AutoPowerOff = off
+            };
         bool again = s.Configure(next);
         setup = next;
         string switchedOn = again ? L.T("電源を入れ直しました。", "Switched on afresh.") + "\n" : "";

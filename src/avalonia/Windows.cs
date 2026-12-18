@@ -750,14 +750,20 @@ internal sealed class MachineCodeWindow : AppWindow
 internal sealed class UpdateWindow : AppWindow
 {
     /// <summary>「この版は通知しない」を押したか。</summary>
-    internal bool Skip { get; private set; }
+    internal bool Skip {
+        get; private set;
+    }
     /// <summary>新しい版を入れ終えたか（エミュレータを起動し直す）。</summary>
-    internal bool Updated { get; private set; }
+    internal bool Updated {
+        get; private set;
+    }
     /// <summary>新しいインストーラーを起動したか（Windows。エミュレータは状態を保存して終わる）。</summary>
     /// <summary>
     /// ダウンロード中のものを止める元（ダウンロードしていなければ null）。ウィンドウを閉じると止める。
     /// </summary>
-    internal bool Started { get; private set; }
+    internal bool Started {
+        get; private set;
+    }
     CancellationTokenSource? download;
     /// <summary>
     /// 「インストール」の処理の最中か（二度押しを防ぐ）と、install.sh で入れている最中か（その間は閉じさせない）。

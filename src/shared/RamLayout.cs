@@ -154,11 +154,18 @@ internal static partial class RamLayout
         // その間のシステム以外の区画は全体を下げる）。
         Region Moved(Region r) {
             if (r == free)
-                return r with { End = r.End - delta };
+                return r with {
+                    End = r.End - delta
+                };
             if (r.Kind == RegionKind.MachineCode)
-                return r with { Start = r.Start - delta };
+                return r with {
+                    Start = r.Start - delta
+                };
             if (r.Start >= free.End && r.Kind != RegionKind.System)
-                return r with { Start = r.Start - delta, End = r.End - delta };
+                return r with {
+                    Start = r.Start - delta,
+                    End = r.End - delta
+                };
             return r;
         }
         return regions.Select(Moved).Where(r => r.Size > 0).ToList();

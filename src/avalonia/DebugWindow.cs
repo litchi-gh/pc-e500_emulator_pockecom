@@ -939,7 +939,9 @@ internal sealed class BinWindow : AppWindow
     /// <summary>
     /// 今のコアを返す（ROM がなければ null）。
     /// </summary>
-    internal int? Done { get; private set; }
+    internal int? Done {
+        get; private set;
+    }
     readonly Func<Core?> read;
     /// <summary>
     /// 書出し（メモリ → ファイル）なら <c>true</c>、書込み（ファイル → メモリ）なら <c>false</c>。
