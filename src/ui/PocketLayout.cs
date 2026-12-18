@@ -64,9 +64,17 @@ internal static class PocketLayout
         bool ColouredKeys, string[] Functions, bool Timer, bool English,
         Color Science, Color Green, Color Gold, Color Red);
 
+    /// <summary>赤・緑・青（0〜255）から色を作る（<see cref="Looks"/> の表を短く書くため）。</summary>
+    /// <param name="r">赤（0〜255）。</param>
+    /// <param name="g">緑（0〜255）。</param>
+    /// <param name="b">青（0〜255）。</param>
+    /// <returns>不透明の色。</returns>
     static Color C(int r, int g, int b) => Color.FromArgb(r, g, b);
+    /// <summary>PF キーの上の機能名：日本語の機種。</summary>
     static readonly string[] Japanese = ["BASIC", "電卓", "行列", "統計", "エンジニア ソフトウェア"];
+    /// <summary>PF キーの上の機能名：グラフのある機種（PC-1490U 系・PC-U6000）。</summary>
     static readonly string[] Graph = ["BASIC", "電卓", "行列", "統計", "グラフ"];
+    /// <summary>PF キーの上の機能名：英語の機種（PC-E500S）。</summary>
     static readonly string[] English = ["BASIC", "CAL", "MATRIX", "STAT", "ENG"];
     /// <summary>選べる外観（型番）と、その見た目。</summary>
     internal static readonly Look[] Looks = [
@@ -100,13 +108,20 @@ internal static class PocketLayout
             false,Graph,true,false,C(210,193,170),C(92,180,169),C(238,218,186),C(225,120,127))
     ];
     /// <summary>型番の見た目（知らない型番なら PC-E500）。</summary>
+    /// <param name="model">型番（<see cref="Look.Model"/>）。</param>
+    /// <returns>その型番の見た目。知らなければ <see cref="Looks"/> の最初（PC-E500）。</returns>
     internal static Look LookOf(string model) => Looks.FirstOrDefault(l => l.Model == model) ?? Looks[0];
     /// <summary>外観の型番が ROM のファイル名に現れるときの書き方（PC- を除いたもの。PC-E500BL(PJ) は E500BL と E500PJ）。</summary>
+    /// <param name="model">型番。</param>
+    /// <returns>ファイル名での書き方の一覧（1つか2つ）。</returns>
     internal static string[] FileNamesOf(string model) =>
         model == "PC-E500BL(PJ)"
             ? ["E500BL", "E500PJ"]
             : [model.StartsWith("PC-", StringComparison.Ordinal) ? model[3..] : model];
     /// <summary>ファイル名（拡張子なし）が、その書き方の型番を名乗っているか（後ろに英数字が続けば別の型番：E500 は E500S ではない）。</summary>
+    /// <param name="fileName">ファイル名（拡張子なし）。</param>
+    /// <param name="written">型番の書き方（<see cref="FileNamesOf"/> の1つ）。大文字・小文字は区別しない。</param>
+    /// <returns>名乗っていれば <c>true</c>。</returns>
     internal static bool Names(string fileName, string written) {
         int at = fileName.IndexOf(written, StringComparison.OrdinalIgnoreCase);
         if (at < 0)
@@ -117,6 +132,7 @@ internal static class PocketLayout
     // The ROMs at hand, by version (pc-e500_tools docs/analysis 27, the table of models):
     // the upper digit is the revision, the lower one the model code.
     // 手元の ROM の版と機種（解析資料 27 章の機種の一覧。上の桁が改訂、下の桁が機種コード）。
+    /// <summary>手元の ROM の版（「7.2」など）と、その外観の型番。</summary>
     static readonly (string Version, string Model)[] KnownRoms = [("2.1","PC-1480U"),("2.2","PC-E500"),("3.2","PC-E500"),("7.2","PC-E500"),("6.2","PC-E500BL(PJ)"),
         ("5.3","PC-E500"),("6.3","PC-E500"),("7.3","PC-E500"),("8.3","PC-E500S"),("6.4","PC-1490UII"),("8.4","PC-U6000"),("7.5","PC-E550"),("8.5","PC-E650")];
     /// <summary>ROM に合う外観。ROM の大きさと機種コードで候補を絞り、ファイル名がその中の型番を名乗ればそれ、
@@ -125,6 +141,7 @@ internal static class PocketLayout
     /// <param name="romKB">ROM の容量（256 か 384）</param>
     /// <param name="code">機種コード（版の下の桁）</param>
     /// <param name="version">版（「7.2」など）</param>
+    /// <returns>外観の型番（<see cref="Looks"/> のどれか）。</returns>
     internal static string LookOfRom(string fileName, int romKB, int code, string version) {
         // The PC-1490U's ROM is not at hand: a model code 4 one is taken for the PC-1490UII
         // unless its file is named PC-1490U.
@@ -148,16 +165,23 @@ internal static class PocketLayout
         return family[0];
     }
     /// <summary>本体の絵の幅（仮想の座標）。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>809（PC-E650 の形）か 775（PC-E500 の形）。</returns>
     internal static float CanvasWidth(bool wide) => wide ? 809 : 775;
     // The PC-E650 case's keys were measured on a PC-E500S whose lid was put under it, standing
     // out at the sides and the bottom: the case itself (as on the PC-E650 and PC-U6000 with no lid)
     // is narrower, so its picture starts right of and above the origin of those measures.
     /// <summary>本体の絵の左上（仮想の座標）。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>(14.5, -9)（PC-E650 の形）か (0, 0)。</returns>
     internal static PointF CanvasOrigin(bool wide) => wide ? new(14.5f, -9) : new(0, 0);
     /// <summary>ケースの外形（仮想の座標。ふたは含まない）。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>ケースの外形の四角。</returns>
     internal static RectangleF Outline(bool wide) => wide ? new(22.5f, 3, 793, 376) : new(8, 13, 759, 374);
     /// <summary>外観のキーの一覧を作る。</summary>
-    /// <param name="model">外観（型番）</param>
+    /// <param name="model">外観（型番。知らなければ PC-E500）</param>
+    /// <returns>新しいキーの一覧（並べた順）。</returns>
     internal static List<Key> KeysOf(string model) {
         var look = LookOf(model);
         var builder = new Builder(look);
@@ -168,18 +192,30 @@ internal static class PocketLayout
         return builder.Keys;
     }
     /// <summary>キーの絵が届く範囲：上の印字、押したときのずれと影、右下の句読点まで。</summary>
+    /// <param name="key">キー。</param>
+    /// <returns>キーの位置を左右に 12、上に 17、下に 6 広げた四角（仮想の座標）。</returns>
     internal static RectangleF KeyArea(Key key) =>
         new(key.Bounds.X - 12, key.Bounds.Y - 17, key.Bounds.Width + 24, key.Bounds.Height + 23);
     /// <summary>LCD と表示シンボルの範囲（仮想の座標）。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>範囲の四角。</returns>
     internal static RectangleF LcdRegion(bool wide) => wide ? new(91.5f, 82.7f, 402.5f, 96.3f) : new(72, 89, 381, 95);
     /// <summary>LCD の 240×32 ドットの範囲（仮想の座標）。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>範囲の四角。</returns>
     internal static RectangleF DotRegion(bool wide) => wide ? new(98, 100.5f, 392, 65) : new(79.3f, 112.5f, 367.7f, 67);
     /// <summary>LCD のガラス（緑の面）の範囲と、上端・下端の色。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>範囲（<see cref="LcdRegion"/> と同じ）と、上下のグラデーションの色。</returns>
     internal static (RectangleF Rect, Color Top, Color Bottom) GlassPanel(bool wide) =>
         (LcdRegion(wide), Color.FromArgb(185, 211, 164), Color.FromArgb(158, 186, 146));
     /// <summary>LCD の枠（黒い縁）の範囲。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>範囲の四角（仮想の座標）。</returns>
     internal static RectangleF Bezel(bool wide) => wide ? new(52, 70.4f, 488.4f, 117) : new(33, 77, 456, 118);
     /// <summary>◀ ▶ キーを囲む「PLAY BACK」の枠（上の辺は文字の高さの中ほど）。</summary>
+    /// <param name="wide">ふたの付く PC-E650 の形のケースなら <c>true</c>。</param>
+    /// <returns>枠の四角（仮想の座標）。</returns>
     internal static RectangleF TransportFrame(bool wide) => wide ? new(416, 330, 78, 29) : new(373.4f, 348, 71, 29);
     // Printed beside a key the same on every case, by key: the kana punctuation
     // off the lower right corner, and the BASIC character small beside ÷ and ×.
@@ -189,10 +225,21 @@ internal static class PocketLayout
         ["/"] = ("", "/"), ["*"] = ("", "*")
     };
     /// <summary>キーを並べる役。</summary>
+    /// <param name="look">並べる機種の見た目（印字の違いに使う）。</param>
     sealed class Builder(Look look)
     {
+        /// <summary>並べたキー。</summary>
         internal readonly List<Key> Keys = [];
         /// <summary>キーを1つ一覧に加える（引数は Key と同じ。右下の印字と2文字目は Marks から決まる）。</summary>
+        /// <param name="id">キーの名前（Keyboard.Codes のキー）。</param>
+        /// <param name="label">キートップの文字。</param>
+        /// <param name="x">左端（仮想の座標）。</param>
+        /// <param name="y">上端（仮想の座標）。</param>
+        /// <param name="w">幅。</param>
+        /// <param name="h">高さ。</param>
+        /// <param name="shift">キーの上の SHIFT の印字。</param>
+        /// <param name="extra">キーの上の別の印字。</param>
+        /// <param name="style">形と色の種類（<see cref="Key.Style"/>）。</param>
         void Add(
             string id, string label, float x, float y, float w, float h,
             string shift = "", string extra = "", int style = 0) {
@@ -201,18 +248,34 @@ internal static class PocketLayout
                 lower = "";
             Keys.Add(new(id, label, new(x, y, w, h), shift, extra, style, lower, minor));
         }
+        /// <summary>Q〜P の上の SHIFT の印字。</summary>
         static readonly string[] Shifts = ["!", "\"", "#", "$", "%", "&", "'", "<", ">", "@"];
         // M carries no shifted legend on the real cases, though SHIFT+M types ` by the
         // ROM's table, which text input follows (Keyboard.Shifted).
+        /// <summary>いちばん下の文字の段のキー（Z〜;）。</summary>
         static readonly string[] ZRow = ["Z", "X", "C", "V", "B", "N", "M", ",", ";"];
+        /// <summary>A〜L の上の SHIFT の印字（G の上は、かなのない機種なら \、ほかは ¥）。</summary>
         string[] AShifts => ["[", "]", "{", "}", look.English ? "\\" : "¥", "¦", "~", "_", "^"];
+        /// <summary>関数キーの名前（3段×6列）。</summary>
         static readonly string[][] Scientific = [["HYP", "SIN", "COS", "TAN", "FSE", "C-CE"], ["HEX", "DEG", "LN", "LOG", "1/x", "STAT"], ["EXP", "^", "SQRT", "x²", "(", ")"]];
+        /// <summary>関数キーのキートップの文字。</summary>
         static readonly string[][] SciLabels = [["hyp", "sin", "cos", "tan", "FSE", "C·CE"], ["→HEX", "→DEG", "ln", "log", "1/x", "↕"], ["EXP", "yˣ", "√", "x²", "(", ")"]];
+        /// <summary>関数キーの上の印字。</summary>
         static readonly string[][] SciLegends = [["archyp", "sin⁻¹", "cos⁻¹", "tan⁻¹", "TAB", "CA"], ["→DEC", "→D.MS", "eˣ", "10ˣ", "→rθ", "TITLE"], ["π", "x√y", "³√", "%", "→xy", "n!"]];
+        /// <summary>数字キーの名前（4段×5列）。</summary>
         static readonly string[][] Numeric = [["7", "8", "9", "/", "DEL"], ["4", "5", "6", "*", "BS"], ["1", "2", "3", "-", "INS"], ["0", "+/-", ".", "+", "="]];
+        /// <summary>数字キーのキートップの文字。</summary>
         static readonly string[][] NumLabels = [["7", "8", "9", "÷", "DEL"], ["4", "5", "6", "×", "BS"], ["1", "2", "3", "−", "INS"], ["0", "+/−", "•", "+", "="]];
+        /// <summary>数字キーの右端の列の上の印字（段の順）。</summary>
         static readonly string[] Memory = ["x→M", "RM", "M+", ""];
         /// <summary>機種で違う、左下の段（CTRL・CAPS・カナか ANS）。</summary>
+        /// <param name="y">段の上端（仮想の座標）。</param>
+        /// <param name="h">キーの高さ。</param>
+        /// <param name="ctrl">CTRL の左端。</param>
+        /// <param name="ctrlW">CTRL の幅。</param>
+        /// <param name="caps">CAPS の左端。</param>
+        /// <param name="kana">カナ（または ANS）の左端。</param>
+        /// <param name="w">CAPS とカナの幅。</param>
         void LowerRow(float y, float h, float ctrl, float ctrlW, float caps, float kana, float w) {
             Add("CTRL", "CTRL", ctrl, y, ctrlW, h, shift: look.Timer ? "タイマー" : "", style: 8);
             Add("CAPS", "CAPS", caps, y, w, h, shift: look.English ? "" : "小文字", style: 8);
@@ -222,6 +285,7 @@ internal static class PocketLayout
             else
                 Add("KANA", "カナ", kana, y, w, h, shift: "ー", style: 8);
         }
+        /// <summary>PF キーの上の機能名（5つそろっていなければ空の文字を5つ）。</summary>
         string[] Functions => look.Functions.Length == 5 ? look.Functions : ["", "", "", "", ""];
         /// <summary>PC-E500 の形のケースのキーを並べる（位置は PC-E550 の写真で測った値）。</summary>
         internal void E500() {
@@ -306,10 +370,19 @@ internal static class PocketLayout
                         NumericShift(r, c), NumericExtra(r, c), 6);
         }
         /// <summary>関数キーの形と色の種類（C·CE だけは C・CE のキーと同じ）。</summary>
+        /// <param name="row">段（0〜2）。</param>
+        /// <param name="column">列（0〜5）。</param>
+        /// <returns>5（C·CE）か 9。</returns>
         static int ScientificStyle(int row, int column) => row == 0 && column == 5 ? 5 : 9;
         /// <summary>数字キーの上の SHIFT の印字（• の上の DRG だけ）。</summary>
+        /// <param name="row">段（0〜3）。</param>
+        /// <param name="column">列（0〜4）。</param>
+        /// <returns>"DRG" か ""。</returns>
         static string NumericShift(int row, int column) => row == 3 && column == 2 ? "DRG" : "";
         /// <summary>数字キーの上の別の印字（右端の列の x→M・RM・M+）。</summary>
+        /// <param name="row">段（0〜3）。</param>
+        /// <param name="column">列（0〜4）。</param>
+        /// <returns>右端の列なら <see cref="Memory"/> のその段の印字、ほかは ""。</returns>
         static string NumericExtra(int row, int column) => column == 4 ? Memory[row] : "";
     }
 }

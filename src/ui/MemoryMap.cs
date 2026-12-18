@@ -2,6 +2,11 @@
 namespace PokeCom;
 
 /// <summary>メモリの領域の種類（色分けと、書き換えできるかの判断に使う）。</summary>
+/// <remarks>
+/// <c>Unmapped</c>：何もつながっていない（内部エリアや未使用の CE も含む）。
+/// <c>Ram</c>：内蔵 RAM とそのミラー、装着した RAM カード。デバッガで書き換えできる。
+/// <c>Rom</c>：内蔵 ROM と、E650 系の拡張 ROM。
+/// </remarks>
 internal enum MemoryKind
 {
     Unmapped, Ram, Rom
@@ -12,6 +17,13 @@ internal enum MemoryKind
 internal static class MemoryMap
 {
     /// <summary>アドレスの領域の種類。</summary>
+    /// <remarks>デバッガのメモリ表示の色分けと、書き換えてよいかの判断に使う。</remarks>
+    /// <param name="core">カードの容量と機種を見る本体。</param>
+    /// <param name="address">20 ビットのアドレス（00000h〜FFFFFh）。</param>
+    /// <returns>
+    /// C0000h 以上は <see cref="MemoryKind.Rom"/>、80000h 以上は <see cref="MemoryKind.Ram"/>、
+    /// 40000h 以上はカードがあれば Ram、20000h 以上は E650 系なら Rom。ほかは <see cref="MemoryKind.Unmapped"/>。
+    /// </returns>
     internal static MemoryKind Kind(Core core, int address) {
         if (address >= 0xc0000)
             return MemoryKind.Rom;
@@ -24,6 +36,10 @@ internal static class MemoryMap
         return MemoryKind.Unmapped;
     }
     /// <summary>アドレスの領域の名前（表示用）。</summary>
+    /// <remarks>デバッガの状態表示と、書き換えできないときのメッセージに使う。表示中の言語で返す。</remarks>
+    /// <param name="core">内蔵 RAM とカードの容量、機種を見る本体。</param>
+    /// <param name="address">20 ビットのアドレス（00000h〜FFFFFh）。</param>
+    /// <returns>領域の名前（「内蔵RAM 32KB」など、容量を含む）。</returns>
     internal static string Name(Core core, int address) {
         if (address >= 0xc0000)
             return L.T("内蔵ROM (CE2)", "Internal ROM (CE2)");

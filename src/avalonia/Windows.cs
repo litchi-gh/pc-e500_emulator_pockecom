@@ -15,20 +15,44 @@ internal sealed class SettingsWindow : AppWindow
 {
     /// <summary>行の左の見出しの幅。</summary>
     const double LabelWidth = 150;
+    /// <summary>
+    /// 内蔵 RAM の容量（KB）の選択。選べる値は <see cref="SetRom"/> が機種に合わせて入れる。
+    /// </summary>
     readonly ComboBox internalRam = new() { Width = 170 };
+    /// <summary>
+    /// 本体の外観の選択（0 番は「自動（ROM に合わせる）」、続けて <see cref="HardwareSettings.Appearances"/> の順）。
+    /// </summary>
     readonly ComboBox appearance = new() { Width = 220 };
+    /// <summary>
+    /// 表示言語の選択（<see cref="L.Codes"/> の順）。
+    /// </summary>
     readonly ComboBox language = new() { Width = 170 };
+    /// <summary>
+    /// テーマの選択（<see cref="HardwareSettings.Themes"/> の順）。
+    /// </summary>
     readonly ComboBox theme = new() { Width = 220 };
+    /// <summary>
+    /// 装着する RAM カードのイメージファイルのパス（空なら未装着）。手では書けず、ボタンで変える。
+    /// </summary>
     readonly TextBox cardPath = new() { Width = 380, IsReadOnly = true };
+    /// <summary>
+    /// CE-140F の保存フォルダ。
+    /// </summary>
     readonly TextBox folder = new() { Width = 470 };
     readonly CheckBox disk = new() { Content = L.T("CE-140Fを接続 (X:)", "Connect CE-140F (X:)") };
     readonly CheckBox protect = new() { Content = L.T("ディスクを書込み禁止にする", "Write-protect the disk") };
     readonly CheckBox muted = new() { Content = L.T("消音", "Mute") };
     readonly CheckBox autoOff = new() { Content = L.T("自動電源OFF（実機と同じ）", "Auto power off (as the real one)") };
     readonly CheckBox topMost = new() { Content = L.T("常に手前に表示", "Always on top") };
+    /// <summary>
+    /// 「起動時に新しいバージョンを確認する」。
+    /// </summary>
     readonly CheckBox checkUpdates = new() {
         Content = L.T("起動時に新しいバージョンを確認する（1日に1回）", "Check for a new version at start-up (once a day)")
     };
+    /// <summary>
+    /// 音量（0〜100%、5 ずつ）。
+    /// </summary>
     readonly NumericUpDown volume = new() {
         Minimum = 0,
         Maximum = 100,
@@ -36,12 +60,26 @@ internal sealed class SettingsWindow : AppWindow
         FormatString = "0",
         Increment = 5
     };
+    /// <summary>
+    /// 内蔵 RAM の容量の説明（<see cref="SetRom"/> が機種に合わせて書く）。
+    /// </summary>
     readonly TextBlock ramNote = Ui.Note("", 560);
     /// <summary>「適用」で呼ぶ処理。引数は今の設定にウィンドウの値を重ねる関数。false を返すとウィンドウを閉じない。</summary>
+    /// <remarks>
+    /// メインウィンドウが入れる。null なら「適用」はウィンドウを閉じるだけ。
+    /// </remarks>
     internal Func<Func<HardwareSettings, HardwareSettings>, Task<bool>>? Apply;
     /// <summary>今、本体に装着しているカードのファイル（そのファイルには新しいカードを作らせない）。</summary>
+    /// <remarks>
+    /// メインウィンドウが入れる。null、または null を返すなら確かめない。
+    /// </remarks>
     internal Func<string?>? InUse;
     /// <summary>本体の ROM が変わったときに、選べる内蔵 RAM の容量と説明を、その機種に合わせ直す。</summary>
+    /// <remarks>
+    /// コンストラクタと、ウィンドウを開いたまま ROM を開き直したときにメインウィンドウが呼ぶ。
+    /// </remarks>
+    /// <param name="standardKB">その機種の標準の内蔵 RAM（KB）。64 なら増設改造の説明を出す。</param>
+    /// <param name="internalKB">選んでおく容量（KB）。選べる値になければ一覧の最初を選ぶ。</param>
     internal void SetRom(int standardKB, int internalKB) {
         int[] sizes = HardwareSettings.InternalSizes(standardKB);
         internalRam.ItemsSource = sizes;
@@ -55,7 +93,17 @@ internal sealed class SettingsWindow : AppWindow
                 "Kept per capacity; a change restarts. 8 and 16KB leave little room for BASIC.");
     }
     /// <summary>テスト用：今の設定にウィンドウの値を重ねたもの（「適用」で渡すもの）。</summary>
+    /// <param name="current">もとにする設定。</param>
+    /// <returns><see cref="Over"/> の結果。</returns>
     internal HardwareSettings TestOver(HardwareSettings current) => Over(current);
+    /// <summary>
+    /// 設定に、このウィンドウで選んでいる値を重ねる（<see cref="Apply"/> に渡す関数）。
+    /// </summary>
+    /// <remarks>
+    /// このウィンドウにない項目は <paramref name="current"/> のまま。音量が空なら 50 にする。
+    /// </remarks>
+    /// <param name="current">もとにする設定（「適用」のときの今の設定）。</param>
+    /// <returns>ウィンドウの値を重ねた新しい設定。</returns>
     HardwareSettings Over(HardwareSettings current) => current with {
         InternalKB = (int)internalRam.SelectedItem!,
         CardPath = (cardPath.Text ?? "").Trim(),
@@ -73,6 +121,15 @@ internal sealed class SettingsWindow : AppWindow
         Language = L.Codes[Math.Max(0, language.SelectedIndex)],
         Theme = HardwareSettings.Themes[Math.Max(0, theme.SelectedIndex)]
     };
+    /// <summary>
+    /// 今の設定を入れたウィンドウを作る。
+    /// </summary>
+    /// <remarks>
+    /// 開いたあと、<see cref="Apply"/> と <see cref="InUse"/> をメインウィンドウが入れる。
+    /// </remarks>
+    /// <param name="settings">今の設定（欄のはじめの値）。</param>
+    /// <param name="standardKB">本体の機種の標準の内蔵 RAM（KB。<see cref="SetRom"/> に渡す）。</param>
+    /// <param name="cardFolder">RAM カードのイメージを作る・選ぶときに、はじめに開くフォルダ。</param>
     internal SettingsWindow(HardwareSettings settings, int standardKB, string cardFolder)
         : base(L.T("ハードウェア・外観設定", "Hardware and Appearance"), 680, 780) {
         MinWidth = 560;
@@ -111,6 +168,7 @@ internal sealed class SettingsWindow : AppWindow
         Fill(body, Ui.Footer(null, ok, Ui.Button(L.T("閉じる", "Close"), Close)), true);
     }
     /// <summary>「表示」の面：言語とテーマ。</summary>
+    /// <returns>作った面。</returns>
     Border DisplayCard() => Ui.CardOf(L.T("表示", "Display"), Ui.Stack(
         Ui.Row(Ui.Label(L.T("言語 / Language", "Language / 言語"), LabelWidth), language),
         Ui.Row(Ui.Label(L.T("テーマ", "Theme"), LabelWidth), theme),
@@ -120,8 +178,14 @@ internal sealed class SettingsWindow : AppWindow
                 "A new language or theme restarts the emulator when applied (the state is saved)."),
             560)));
     /// <summary>「本体」の面：外観、内蔵 RAM、RAM カード（作成・装着・取り外し）。</summary>
+    /// <remarks>
+    /// 装着・取り外しはカードの欄を書き換えるだけで、本体に効くのは「適用」のとき。
+    /// </remarks>
+    /// <param name="cardFolder">カードのイメージを作る・選ぶときに、はじめに開くフォルダ。</param>
+    /// <returns>作った面。</returns>
     Border MachineCard(string cardFolder) {
         var cardInfo = Ui.Note("", 560);
+        // カードの欄のファイルの状態（未装着、見つからない、大きさ）を、説明の文に書く。
         void Describe() {
             string path = (cardPath.Text ?? "").Trim();
             string state = path.Length == 0 ? L.T("未装着", "not attached")
@@ -151,6 +215,13 @@ internal sealed class SettingsWindow : AppWindow
             cardInfo));
     }
     /// <summary>新しい RAM カードを作って、カードの欄に入れる（装着は「適用」のとき）。</summary>
+    /// <remarks>
+    /// 容量（<see cref="AskSize"/>）と保存先を聞き、<see cref="Core.CreateCardImage"/> でファイルを作る。
+    /// 保存先が本体に装着しているカードのファイル（<see cref="InUse"/>）なら作らずに知らせる。作れなかったときは理由を見せる。
+    /// </remarks>
+    /// <param name="cardFolder">保存先を選ぶときに、はじめに開くフォルダ。</param>
+    /// <param name="ramCards">保存先を選ぶ画面に出すファイルの種類。</param>
+    /// <returns>終わると完了するタスク（途中でやめても完了する）。</returns>
     async Task CreateCard(string cardFolder, FilePickerFileType ramCards) {
         if (await AskSize() is not int kb)
             return;
@@ -174,6 +245,7 @@ internal sealed class SettingsWindow : AppWindow
         }
     }
     /// <summary>「CE-140F」の面：接続、書込み禁止、保存フォルダ。</summary>
+    /// <returns>作った面。</returns>
     Border DiskCard() {
         var browse = Ui.Button(L.T("参照", "Browse"), async () => {
             string title = L.T("CE-140F専用の保存フォルダを選択", "Select a folder dedicated to the CE-140F");
@@ -183,6 +255,10 @@ internal sealed class SettingsWindow : AppWindow
         return Ui.CardOf("CE-140F", Ui.Stack(disk, protect, Ui.Row(folder, browse)));
     }
     /// <summary>「音・電源・その他」の面。</summary>
+    /// <remarks>
+    /// 音量と消音、自動電源 OFF、常に手前に表示、起動時の新しい版の確認。
+    /// </remarks>
+    /// <returns>作った面。</returns>
     Border SoundAndPowerCard() {
         var offNote = Ui.Note(
             L.T(
@@ -198,6 +274,10 @@ internal sealed class SettingsWindow : AppWindow
             checkUpdates));
     }
     /// <summary>新しい RAM カードの容量を聞く（やめたら null）。</summary>
+    /// <remarks>
+    /// <see cref="SizeWindow"/> をこのウィンドウのモーダルのダイアログとして開き、閉じるまで待つ。
+    /// </remarks>
+    /// <returns>選んだ容量（KB）。キャンセルしたか閉じたときは null。</returns>
     async Task<int?> AskSize() {
         int? answer = null;
         var window = SizeWindow(kb => answer = kb);
@@ -205,6 +285,11 @@ internal sealed class SettingsWindow : AppWindow
         return answer;
     }
     /// <summary>新しい RAM カードの容量を聞くウィンドウ（OK で chosen に容量を渡して閉じる。マニュアルの画像にも使う）。</summary>
+    /// <remarks>
+    /// 作るだけで開かない。選べる容量は <see cref="HardwareSettings.Sizes"/>、はじめは 64KB。
+    /// </remarks>
+    /// <param name="chosen">「OK」で呼ぶ処理（選んだ容量、KB）。キャンセルや閉じたときは呼ばない。</param>
+    /// <returns>作ったウィンドウ。</returns>
     internal static AppWindow SizeWindow(Action<int> chosen) {
         var window = new AppWindow(L.T("RAMカード作成", "Create RAM card"), 430);
         var size = new ComboBox { Width = 120, ItemsSource = HardwareSettings.Sizes, SelectedItem = 64 };
@@ -232,6 +317,9 @@ internal sealed class SettingsWindow : AppWindow
 /// <summary>「画面」ウィンドウ（LCD のリアル表示・残像・コントラスト・ウィンドウの表示）。変更はすぐに反映する。</summary>
 internal sealed class DisplayWindow : AppWindow
 {
+    /// <summary>
+    /// 液晶の表示の選択：標準とリアル（どちらかを選ぶ組）。
+    /// </summary>
     readonly RadioButton packed = new() {
         Content = L.T("標準（ドットを詰めて表示）", "Standard (dots packed together)"),
         GroupName = "lcd"
@@ -240,6 +328,9 @@ internal sealed class DisplayWindow : AppWindow
         Content = L.T("リアル（実機の液晶のようにドットの間をあける）", "Real (dots apart, as on the real LCD)"),
         GroupName = "lcd"
     };
+    /// <summary>
+    /// 残像の選択：なし、見やすい残像、実機に近い残像（どれかを選ぶ組）。
+    /// </summary>
     readonly RadioButton noAfterimage = new() {
         Content = L.T("残像なし", "No afterimage"),
         GroupName = "afterimage"
@@ -252,6 +343,9 @@ internal sealed class DisplayWindow : AppWindow
         Content = L.T("実機に近い残像", "Afterimage like the real LCD"),
         GroupName = "afterimage"
     };
+    /// <summary>
+    /// 液晶のコントラストのつまみ（0〜100）。
+    /// </summary>
     readonly Slider contrast = new() {
         Minimum = 0,
         Maximum = 100,
@@ -261,6 +355,9 @@ internal sealed class DisplayWindow : AppWindow
         LargeChange = 10,
         IsSnapToTickEnabled = false
     };
+    /// <summary>
+    /// コントラストの値の表示（つまみの右）。
+    /// </summary>
     readonly TextBlock contrastText = Ui.Label("", 30);
     /// <summary>ウィンドウの表示の選択（WindowView の順）。</summary>
     readonly RadioButton[] views = [
@@ -268,12 +365,33 @@ internal sealed class DisplayWindow : AppWindow
         ViewChoice(L.T("本体だけ", "Case only")),
         ViewChoice(L.T("画面だけ", "Screen only"))
     ];
+    /// <summary>
+    /// <see cref="Sync"/> で欄を合わせている間 <c>true</c>（その間の変更は知らせない）。
+    /// </summary>
     bool syncing;
+    /// <summary>
+    /// 液晶の表示かコントラストを変えたときに呼ぶ処理（リアル表示か、コントラスト 0〜100）。メインウィンドウが入れる。
+    /// </summary>
     internal Action<bool, int>? LcdChanged;
     /// <summary>残像を変えたとき（使うか、実機に近いものか）。</summary>
     internal Action<bool, bool>? AfterimageChanged;
+    /// <summary>
+    /// ウィンドウの表示を変えたときに呼ぶ処理。メインウィンドウが入れる。
+    /// </summary>
     internal Action<WindowView>? ViewChanged;
+    /// <summary>
+    /// ウィンドウの表示の選択肢を1つ作る（3つは同じ組）。
+    /// </summary>
+    /// <param name="text">選択肢の文字。</param>
+    /// <returns>作ったラジオボタン。</returns>
     static RadioButton ViewChoice(string text) => new() { Content = text, GroupName = "view" };
+    /// <summary>
+    /// ウィンドウを作る。
+    /// </summary>
+    /// <remarks>
+    /// 欄は空のまま。作ったあと、メインウィンドウが <see cref="LcdChanged"/>・<see cref="AfterimageChanged"/>・<see cref="ViewChanged"/> を入れ、
+    /// <see cref="Sync"/> で今の値に合わせる。選んだものはすぐにそれぞれの処理に知らせる。
+    /// </remarks>
     internal DisplayWindow() : base(L.T("画面設定", "Display"), 540) {
         var motionNote = Ui.Note(
             L.T(
@@ -312,6 +430,7 @@ internal sealed class DisplayWindow : AppWindow
             }
         };
         Fill(body, Ui.Footer(null, Ui.Button(L.T("閉じる", "Close"), Close)));
+        // コントラストの数字を書き直し、合わせている最中でなければ液晶の表示とコントラストを知らせる。
         void Lcd() {
             contrastText.Text = ((int)contrast.Value).ToString();
             if (!syncing)
@@ -341,13 +460,24 @@ internal sealed class DisplayWindow : AppWindow
         }
     }
     /// <summary>テスト用：液晶の表示とコントラストを選ぶ（押したときと同じに知らせる）。</summary>
+    /// <param name="realLcd"><c>true</c> ならリアル、<c>false</c> なら標準。</param>
+    /// <param name="lcdContrast">コントラスト（0〜100）。</param>
     internal void TestSet(bool realLcd, int lcdContrast) {
         (realLcd ? real : packed).IsChecked = true;
         contrast.Value = lcdContrast;
     }
     /// <summary>テスト用：ウィンドウの表示を選ぶ。</summary>
+    /// <param name="view">選ぶ表示（押したときと同じに <see cref="ViewChanged"/> へ知らせる）。</param>
     internal void TestView(WindowView view) => views[(int)view].IsChecked = true;
     /// <summary>表示を今の値に合わせる（メインウィンドウ側で変わったとき）。変更は知らせない。</summary>
+    /// <remarks>
+    /// ウィンドウを開いたときと、メインウィンドウの側でウィンドウの表示が変わったときにメインウィンドウが呼ぶ。
+    /// </remarks>
+    /// <param name="realLcd"><c>true</c> ならリアル表示。</param>
+    /// <param name="lcdContrast">コントラスト（0〜100）。</param>
+    /// <param name="view">ウィンドウの表示。</param>
+    /// <param name="lcdAfterimage">残像を使うか（<c>false</c> なら「残像なし」）。</param>
+    /// <param name="realLike">実機に近い残像か（<paramref name="lcdAfterimage"/> が <c>true</c> のときだけ使う）。</param>
     internal void Sync(bool realLcd, int lcdContrast, WindowView view, bool lcdAfterimage, bool realLike) {
         syncing = true;
         try {
@@ -363,6 +493,9 @@ internal sealed class DisplayWindow : AppWindow
 /// <summary>CE-140F のトレース（コマンドとエラーの記録）のウィンドウ。</summary>
 internal sealed class DiskWindow : AppWindow
 {
+    /// <summary>
+    /// 保存先と通信の記録の表示（読むだけ。選んでコピーできる）。
+    /// </summary>
     readonly TextBox text = new() {
         IsReadOnly = true,
         AcceptsReturn = true,
@@ -371,10 +504,27 @@ internal sealed class DiskWindow : AppWindow
         BorderThickness = new Thickness(0),
         TextWrapping = TextWrapping.NoWrap
     };
+    /// <summary>
+    /// 「自動更新」（入っていれば 500 ミリ秒ごとに記録を読み直す）。
+    /// </summary>
     readonly CheckBox live = new() { Content = L.T("自動更新", "Auto refresh"), IsChecked = true };
+    /// <summary>
+    /// 自動更新のタイマー（開いている間だけ動く）。
+    /// </summary>
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    /// <summary>
+    /// 今のコアを返す（ROM がなければ null）。
+    /// </summary>
     readonly Func<Core?> read;
+    /// <summary>
+    /// CE-140F の保存フォルダを返す。
+    /// </summary>
     readonly Func<string> folder;
+    /// <summary>
+    /// ウィンドウを作る。開くと記録を読み、自動更新を始める（閉じると止める）。
+    /// </summary>
+    /// <param name="read">今のコアを返す（ROM がなければ null）。</param>
+    /// <param name="folder">CE-140F の保存フォルダを返す（設定が変わっても今のものを読むため関数で渡す）。</param>
     internal DiskWindow(Func<Core?> read, Func<string> folder) : base("CE-140F / X:", 760, 500) {
         this.read = read;
         this.folder = folder;
@@ -405,6 +555,12 @@ internal sealed class DiskWindow : AppWindow
         };
         Closed += (_, _) => timer.Stop();
     }
+    /// <summary>
+    /// 保存先とコアの通信の記録（<see cref="Core.DiskTrace"/>）を読み直して表示する。
+    /// </summary>
+    /// <remarks>
+    /// 中身が同じとき、またはコピーのために文字を選んでいる間は書き換えない。書き換えたらカーソルを最後に置く。
+    /// </remarks>
     void Render() {
         string header = L.T("保存先: ", "Folder: ") + folder();
         string now = header + "\n\n" + (read()?.DiskTrace() ?? L.T("ROMが読み込まれていません。", "No ROM is loaded."));
@@ -419,6 +575,9 @@ internal sealed class DiskWindow : AppWindow
 /// <summary>LCD 文字のコピー・貼り付けのウィンドウ。</summary>
 internal sealed class TextWindow : AppWindow
 {
+    /// <summary>
+    /// 読み取った LCD の文字（読むだけ。選んでコピーできる）。
+    /// </summary>
     readonly TextBox text = new() {
         IsReadOnly = true,
         AcceptsReturn = true,
@@ -428,15 +587,24 @@ internal sealed class TextWindow : AppWindow
         MinHeight = 120,
         BorderThickness = new Thickness(0)
     };
+    /// <summary>
+    /// 操作の結果の文（下の帯の左）。
+    /// </summary>
     readonly TextBlock result = new() {
         FontSize = 12,
         VerticalAlignment = VerticalAlignment.Center,
         Foreground = Paint.Solid(Ui.SubText)
     };
+    /// <summary>
+    /// ウィンドウを作る。開くと画面を読み取る。
+    /// </summary>
+    /// <param name="read">LCD の文字（40 桁 × 4 行）を返す。ROM がなければ空の文字を返す。</param>
+    /// <param name="paste">文字をキー入力として本体へ送り、結果の文を返す（<see cref="IKeyInput.Paste"/> など）。</param>
     internal TextWindow(Func<string> read, Func<string, string> paste)
         : base(L.T("LCD文字のコピー・貼り付け", "LCD text copy and paste"), 760, 400) {
         MinWidth = 600;
         MinHeight = 320;
+        // LCD の文字を読み直して欄に入れる。
         void Refresh() {
             text.Text = read();
             result.Text = L.T("画面を読み取りました。", "Screen read.");
@@ -464,6 +632,10 @@ internal sealed class TextWindow : AppWindow
         Opened += (_, _) => Refresh();
     }
     /// <summary>選んだ文字（選んでいなければ全部）をクリップボードに写す。</summary>
+    /// <remarks>
+    /// 結果（コピーした文字数、写す文字がない、できなかった理由）を下の帯に書く。
+    /// </remarks>
+    /// <returns>終わると完了するタスク（例外は外に出さない）。</returns>
     async Task CopySelection() {
         string value = text.SelectedText is { Length: > 0 } selected ? selected : text.Text ?? "";
         if (value.Length == 0) {
@@ -479,6 +651,8 @@ internal sealed class TextWindow : AppWindow
         }
     }
     /// <summary>クリップボードの文字を paste（キー入力として送る）に渡し、その答えを下の帯に出す。</summary>
+    /// <param name="paste">文字を送り、結果の文を返す処理（コンストラクタで受け取ったもの）。</param>
+    /// <returns>終わると完了するタスク（例外は外に出さず、理由を下の帯に書く）。</returns>
     async Task PasteClipboard(Func<string, string> paste) {
         try {
             string? value = Clipboard is null ? null : await Clipboard.TryGetTextAsync();
@@ -498,9 +672,23 @@ internal sealed class MachineCodeWindow : AppWindow
     const int AreaEnd = 0xbfc00;
     /// <summary>「適用」で呼ぶ処理（新しい大きさ）。false ならウィンドウを閉じない。</summary>
     internal Func<int, Task<bool>>? Apply;
+    /// <summary>
+    /// 大きさの欄（バイト数を16進で）。
+    /// </summary>
     readonly TextBox size = new() { Width = 100, FontFamily = Ui.Mono };
     /// <summary>テスト用：大きさの欄を value（16進で表示）にする。</summary>
+    /// <param name="value">大きさ（バイト）。</param>
     internal void TestSet(int value) => size.Text = value.ToString("X");
+    /// <summary>
+    /// ウィンドウを作る。今の内蔵 RAM の並びと、入力した大きさにしたあとの並びを2本の帯で見せる。
+    /// </summary>
+    /// <remarks>
+    /// 作ったあと、メインウィンドウが <see cref="Apply"/> を入れる。入力した大きさは 0 から
+    /// <paramref name="current"/> と <paramref name="largest"/> の大きいほうまでに収める。
+    /// </remarks>
+    /// <param name="layout">今の内蔵 RAM の並び（<see cref="RamLayout.Internal"/>）。</param>
+    /// <param name="current">今の機械語エリアの大きさ（バイト）。欄のはじめの値。</param>
+    /// <param name="largest">取れる最大の大きさ（バイト）。</param>
     internal MachineCodeWindow(List<Region> layout, int current, int largest)
         : base(L.T("機械語エリア", "Machine-code area"), 640) {
         var now = new MemoryBar { Emphasis = RegionKind.MachineCode, Legend = false };
@@ -513,6 +701,7 @@ internal sealed class MachineCodeWindow : AppWindow
         int Entered() => int.TryParse(size.Text, NumberStyles.HexNumber, null, out int typed)
             ? Math.Clamp(typed, 0, Math.Max(current, largest))
             : current;
+        // 入力した大きさのバイト数、適用後の題と並びを書き直す。
         void Show() {
             int value = Entered();
             bytes.Text = L.T(
@@ -565,10 +754,21 @@ internal sealed class UpdateWindow : AppWindow
     /// <summary>新しい版を入れ終えたか（エミュレータを起動し直す）。</summary>
     internal bool Updated { get; private set; }
     /// <summary>新しいインストーラーを起動したか（Windows。エミュレータは状態を保存して終わる）。</summary>
+    /// <summary>
+    /// ダウンロード中のものを止める元（ダウンロードしていなければ null）。ウィンドウを閉じると止める。
+    /// </summary>
     internal bool Started { get; private set; }
     CancellationTokenSource? download;
+    /// <summary>
+    /// 「インストール」の処理の最中か（二度押しを防ぐ）と、install.sh で入れている最中か（その間は閉じさせない）。
+    /// </summary>
     bool busy, installing;
     /// <summary>ウィンドウを作る。</summary>
+    /// <remarks>
+    /// 閉じたあと、呼んだ側が <see cref="Skip"/>・<see cref="Updated"/>・<see cref="Started"/> を見て次を決める。
+    /// <paramref name="way"/> が <see cref="UpdateWay.Script"/>・<see cref="UpdateWay.Installer"/> なら「インストール」、
+    /// <see cref="UpdateWay.DebCommand"/> なら「コマンドをコピー」のボタンを足す。
+    /// </remarks>
     /// <param name="release">新しい版</param>
     /// <param name="way">更新のしかた</param>
     /// <param name="programFolder">プログラムのフォルダ（Script のときに上書きする所）</param>
@@ -631,6 +831,8 @@ internal sealed class UpdateWindow : AppWindow
         };
     }
     /// <summary>更新のしかたの説明。</summary>
+    /// <param name="way">更新のしかた。<see cref="UpdateWay.Script"/>・<see cref="UpdateWay.Installer"/> 以外は、Windows なら zip を展開する説明になる。</param>
+    /// <returns>表示言語での説明の文。</returns>
     static string HowToUpdate(UpdateWay way) => way switch {
         UpdateWay.Script => L.T(
             "「インストール」を押すと、新しいバージョンをダウンロードして、リリースのものと同じか（SHA-256）を確かめ、install.sh で今のフォルダに上書きしてから起動し直します。ROM・RAM・設定はそのまま残ります。",
@@ -650,6 +852,16 @@ internal sealed class UpdateWindow : AppWindow
             "To update: quit the emulator and unpack the download over its folder. ROMs, RAM and settings stay.")
     };
     /// <summary>「インストール」（ダウンロードして install.sh で今のフォルダに上書きし、起動し直す）。</summary>
+    /// <remarks>
+    /// 押すと <see cref="UpdateCheck.RunInstallScriptAsync"/> を呼ぶ。その間はボタンに進み具合（%、入れている間は「入れています…」）を出し、
+    /// ほかのボタンを押せなくする。終われば <see cref="Updated"/> を <c>true</c> にして閉じる。
+    /// 失敗したら理由を見せ、やめたら何も言わず、どちらもボタンを元に戻す。
+    /// </remarks>
+    /// <param name="release">入れる版。</param>
+    /// <param name="programFolder">上書きするプログラムのフォルダ。</param>
+    /// <param name="open">「ダウンロードのページを開く」（処理の間は押せなくする）。</param>
+    /// <param name="skip">「このバージョンは通知しない」（処理の間は押せなくする）。</param>
+    /// <returns>作ったボタン（強調の色）。</returns>
     Button ScriptButton(Release release, string programFolder, Button open, Button skip) {
         string label = L.T("インストール", "Install");
         Button main = null!;
@@ -685,6 +897,15 @@ internal sealed class UpdateWindow : AppWindow
         return main;
     }
     /// <summary>「インストール」（Windows。新しいインストーラーをダウンロードして起動する）。</summary>
+    /// <remarks>
+    /// 押すと <see cref="UpdateCheck.StartInstallerAsync"/> を呼ぶ。その間はボタンにダウンロードの進み具合（%）を出し、
+    /// ほかのボタンを押せなくする。起動できれば <see cref="Started"/> を <c>true</c> にして閉じる。
+    /// 失敗したら理由を見せ、やめたら何も言わず、どちらもボタンを元に戻す。
+    /// </remarks>
+    /// <param name="release">入れる版。</param>
+    /// <param name="open">「ダウンロードのページを開く」（処理の間は押せなくする）。</param>
+    /// <param name="skip">「このバージョンは通知しない」（処理の間は押せなくする）。</param>
+    /// <returns>作ったボタン（強調の色）。</returns>
     Button InstallerButton(Release release, Button open, Button skip) {
         string label = L.T("インストール", "Install");
         Button main = null!;
@@ -717,6 +938,8 @@ internal sealed class UpdateWindow : AppWindow
         return main;
     }
     /// <summary>「コマンドをコピー」（.deb の更新のコマンド。結果は result に出す）。</summary>
+    /// <param name="result">結果（「コピーしました。」か、できなかった理由）を書く文字。</param>
+    /// <returns>作ったボタン（強調の色）。</returns>
     Button CopyCommandButton(TextBlock result) => Ui.Button(L.T("コマンドをコピー", "Copy the command"), async () => {
         try {
             if (Clipboard is not null)
@@ -731,13 +954,31 @@ internal sealed class UpdateWindow : AppWindow
 /// <summary>RAM のスロット1つを横の帯で描く（左が低い番地）。押すとその区画を知らせる。</summary>
 internal sealed class MemoryBar : Control
 {
+    /// <summary>
+    /// 文字の1行の高さと、帯の高さ（論理ピクセル）。
+    /// </summary>
     const double Line = 17, BarHeight = 30;
+    /// <summary>
+    /// 描く区画（番地の低い順）。
+    /// </summary>
     IReadOnlyList<Region> regions = [];
     /// <summary>描いた区画とその場所（押した所を探すのに使う）。</summary>
     readonly List<(Rect Area, Region Region)> laid = [];
+    /// <summary>
+    /// マウスを重ねている区画（なければ null）。明るく描く。
+    /// </summary>
     Region? hover;
+    /// <summary>
+    /// <see cref="Marker"/> の値。
+    /// </summary>
     int marker = -1;
+    /// <summary>
+    /// <see cref="BarTitle"/> の値。
+    /// </summary>
     string title = "";
+    /// <summary>
+    /// 帯の上に書く題（空なら書かず、その分の高さも取らない）。
+    /// </summary>
     internal string BarTitle {
         get => title;
         set {
@@ -748,7 +989,13 @@ internal sealed class MemoryBar : Control
             InvalidateVisual();
         }
     }
+    /// <summary>
+    /// 目立たせる区画の種類（null ならすべて同じ）。ほかの種類は空き以外を薄く描く。作ったときに決める。
+    /// </summary>
     internal RegionKind? Emphasis;
+    /// <summary>
+    /// 帯の下に区画の種類の凡例を描くか（作ったときに決める）。
+    /// </summary>
     internal bool Legend = true;
     /// <summary>帯の下に印を付ける番地（-1 なら付けない）。</summary>
     internal int Marker {
@@ -760,7 +1007,17 @@ internal sealed class MemoryBar : Control
             }
         }
     }
+    /// <summary>
+    /// 区画を左クリックしたときに、その区画を知らせる（デバッガはその番地へ飛ぶ）。
+    /// </summary>
+    /// <remarks>
+    /// 受け取る処理があれば、区画の上でカーソルが手の形になる。
+    /// </remarks>
     internal event Action<Region>? RegionClicked;
+    /// <summary>
+    /// 描く区画を入れ替える（前と同じ並びなら何もしない）。
+    /// </summary>
+    /// <param name="value">区画（番地の低い順。空なら何も描かない）。</param>
     internal void SetRegions(IReadOnlyList<Region> value) {
         if (regions.SequenceEqual(value))
             return;
@@ -768,6 +1025,13 @@ internal sealed class MemoryBar : Control
         InvalidateMeasure();
         InvalidateVisual();
     }
+    /// <summary>
+    /// 描く文字を作る（UI の書体、12 ポイント）。
+    /// </summary>
+    /// <param name="text">文字。</param>
+    /// <param name="color">文字の色。</param>
+    /// <param name="bold"><c>true</c> ならやや太字。</param>
+    /// <returns>描ける形にした文字。</returns>
     static FormattedText Form(string text, Color color, bool bold = false) => new(
         text,
         CultureInfo.InvariantCulture,
@@ -775,8 +1039,22 @@ internal sealed class MemoryBar : Control
         new Typeface(Paint.Ui, FontStyle.Normal, bold ? FontWeight.SemiBold : FontWeight.Normal),
         12,
         Paint.Solid(color));
+    /// <summary>
+    /// 今の区画にある種類（重なりなし、<see cref="RegionKind"/> の順）。凡例に並べる。
+    /// </summary>
+    /// <returns>種類の並び。</returns>
     IEnumerable<RegionKind> Kinds() => regions.Select(r => r.Kind).Distinct().OrderBy(k => k);
+    /// <summary>
+    /// 凡例の1項目の幅（色の四角と間の 28 と、名前の幅）。
+    /// </summary>
+    /// <param name="kind">区画の種類。</param>
+    /// <returns>幅（論理ピクセル）。</returns>
     static double LegendWidth(RegionKind kind) => 28 + Form(RamLayout.KindName(kind), Colors.Black).Width;
+    /// <summary>
+    /// 凡例を幅 width で折り返したときの行数を数える（<see cref="DrawLegend"/> と同じ折り返し）。
+    /// </summary>
+    /// <param name="width">使える幅（論理ピクセル）。</param>
+    /// <returns>行数（1 以上）。</returns>
     int LegendLines(double width) {
         int lines = 1;
         double x = 0;
@@ -790,12 +1068,21 @@ internal sealed class MemoryBar : Control
         }
         return lines;
     }
+    /// <summary>
+    /// 欲しい大きさを決める：幅は使える幅いっぱい、高さは題・帯・番地・凡例の分。
+    /// </summary>
+    /// <param name="available">使える大きさ（幅が無限なら 560 とする）。</param>
+    /// <returns>欲しい大きさ。</returns>
     protected override Size MeasureOverride(Size available) {
         double width = double.IsInfinity(available.Width) ? 560 : available.Width;
         double titleHeight = title.Length > 0 ? Line + 4 : 0;
         double legendHeight = Legend ? LegendLines(width) * (Line + 3) : 0;
         return new Size(width, titleHeight + BarHeight + 10 + Line + 6 + legendHeight);
     }
+    /// <summary>
+    /// 題、区画の帯、両端の番地（先頭と最後の番地、16進5桁）、印、凡例を描く。
+    /// </summary>
+    /// <param name="g">描く先。</param>
     public override void Render(DrawingContext g) {
         laid.Clear();
         g.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
@@ -819,6 +1106,11 @@ internal sealed class MemoryBar : Control
         DrawLegend(g, y + Line + 6);
     }
     /// <summary>帯の中の区画（色、名前と大きさ）を描き、その場所を laid に入れる。</summary>
+    /// <remarks>
+    /// 区画の幅は <see cref="RamLayout.Widths"/> で決める（小さな区画にも最低 6 の幅）。
+    /// </remarks>
+    /// <param name="g">描く先。</param>
+    /// <param name="bar">帯の場所。</param>
     void DrawRegions(DrawingContext g, Rect bar) {
         var widths = RamLayout.Widths(regions, (int)bar.Width, 6);
         using (g.PushClip(new RoundedRect(bar, 6))) {
@@ -848,6 +1140,11 @@ internal sealed class MemoryBar : Control
         }
     }
     /// <summary>帯の下に、Marker の番地を指す三角を描く。</summary>
+    /// <remarks>
+    /// Marker が負か、どの区画にもない番地なら描かない。区画の中の位置は番地の割合で決める。
+    /// </remarks>
+    /// <param name="g">描く先。</param>
+    /// <param name="bar">帯の場所。</param>
     void DrawMarker(DrawingContext g, Rect bar) {
         if (marker < 0)
             return;
@@ -865,6 +1162,8 @@ internal sealed class MemoryBar : Control
         g.DrawGeometry(Paint.Solid(Ui.Text), null, arrow);
     }
     /// <summary>区画の種類の凡例を top から描く（幅に入らなければ折り返す）。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="top">1行目の上端の y 座標。</param>
     void DrawLegend(DrawingContext g, double top) {
         double x = 0, y = top;
         foreach (var kind in Kinds()) {
@@ -879,7 +1178,16 @@ internal sealed class MemoryBar : Control
             x += w;
         }
     }
+    /// <summary>
+    /// 点 p にある区画を探す（最後に描いたときの場所で）。
+    /// </summary>
+    /// <param name="p">このコントロールの座標の点。</param>
+    /// <returns>その区画。帯の外なら null。</returns>
     Region? At(Point p) => laid.FirstOrDefault(l => l.Area.Contains(p)).Region;
+    /// <summary>
+    /// マウスの下の区画を明るくし、その名前と番地の範囲・大きさをヒントに出す。
+    /// </summary>
+    /// <param name="e">マウスの動き。</param>
     protected override void OnPointerMoved(PointerEventArgs e) {
         base.OnPointerMoved(e);
         var now = At(e.GetPosition(this));
@@ -893,11 +1201,19 @@ internal sealed class MemoryBar : Control
             : $"{now.Name}\n{now.Start:X5}〜{now.End - 1:X5}  ({now.Size:X}h = {now.Size:N0} {L.T("バイト", "bytes")})";
         ToolTip.SetTip(this, tip);
     }
+    /// <summary>
+    /// マウスが出たら、明るくしていた区画を元に戻す。
+    /// </summary>
+    /// <param name="e">マウスの出入り。</param>
     protected override void OnPointerExited(PointerEventArgs e) {
         base.OnPointerExited(e);
         hover = null;
         InvalidateVisual();
     }
+    /// <summary>
+    /// 左ボタンを区画の上で離したら、<see cref="RegionClicked"/> でその区画を知らせる。
+    /// </summary>
+    /// <param name="e">ボタンを離したこと。</param>
     protected override void OnPointerReleased(PointerReleasedEventArgs e) {
         base.OnPointerReleased(e);
         if (e.InitialPressMouseButton == MouseButton.Left && At(e.GetPosition(this)) is { } r)

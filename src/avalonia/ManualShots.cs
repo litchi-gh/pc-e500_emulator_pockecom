@@ -15,9 +15,14 @@ namespace PokeCom;
 internal static class ManualShots
 {
     /// <summary>画像を撮る。終わったら manual-shots.txt に OK（失敗なら理由）を書き、メインウィンドウを閉じる。</summary>
+    /// <remarks>
+    /// 起動の引数 --manual-shots でメインウィンドウが呼ぶ。見本のファイルは一時フォルダに作り、終わったら消す。
+    /// 途中でカレントフォルダを一時フォルダに替えるので、終わったら元に戻す。失敗したら終了コードを 1 にする。
+    /// </remarks>
     /// <param name="form">試験の起動のメインウィンドウ（ROM を開いたもの。言語とテーマは起動の引数のもの）</param>
     /// <param name="output">画像を書くフォルダ</param>
     /// <param name="language">表示言語（ja か en。メインウィンドウが起動のときに選んでいる）</param>
+    /// <returns>撮り終えてメインウィンドウを閉じると完了するタスク（例外は外に出さず、manual-shots.txt に書く）。</returns>
     internal static async Task Run(MainWindow form, string output, string language) {
         output = Path.GetFullPath(output);
         Directory.CreateDirectory(output);
@@ -41,14 +46,29 @@ internal static class ManualShots
     }
 
     /// <summary>1回の撮影：メインウィンドウとそのコア、画像を書くフォルダ、一時フォルダ。</summary>
+    /// <param name="form">試験の起動のメインウィンドウ。</param>
+    /// <param name="output">画像を書くフォルダ（絶対パス）。</param>
+    /// <param name="language">表示言語（ja か en。設定の絵に入れる）。</param>
+    /// <param name="scratch">見本のファイルを置く一時フォルダ（絶対パス）。</param>
     sealed class Shots(MainWindow form, string output, string language, string scratch)
     {
+        /// <summary>
+        /// メインウィンドウのコア（キーを押し、CPU を動かす）。
+        /// </summary>
         readonly Core core = form.TestCore;
+        /// <summary>
+        /// メインウィンドウの本体の絵（LCD の場所を切り抜くのに使う）。
+        /// </summary>
         readonly PocketView surface = form.TestSurface;
         /// <summary>見本のファイルを置くフォルダ（一時フォルダの中。絵には app/drive-x と写る）。</summary>
         readonly string samples = Path.Combine("app", "drive-x");
 
         /// <summary>マニュアルの順に、すべての画像を撮る。</summary>
+        /// <remarks>
+        /// メインウィンドウを 1180×725 にしてから撮る。順番に意味がある（前の場面で入れたプログラムや状態を、次の場面が使う）。
+        /// </remarks>
+        /// <returns>撮り終えると完了するタスク。</returns>
+        /// <exception cref="Exception">撮影の途中でコマンドが失敗したか、本体が止まったとき（<c>TestFailure</c> の内容）。</exception>
         internal async Task TakeAll() {
             form.Width = 1180;
             form.Height = 725;
@@ -71,6 +91,10 @@ internal static class ManualShots
                 throw new Exception("A command failed or the machine stopped while taking the pictures:\n" + failure);
         }
 
+        /// <summary>
+        /// 本体のキーを1回押して離す（押して 100000 サイクル、離して 100000 サイクル動かす）。
+        /// </summary>
+        /// <param name="key">キーの名前（<see cref="Keyboard.Codes"/> のもの。"BASIC"、"F1" など）。</param>
         void Key(string key) {
             int code = Keyboard.Codes[key];
             core.Key(code, true);
@@ -78,21 +102,41 @@ internal static class ManualShots
             core.Key(code, false);
             core.Run(100000);
         }
+        /// <summary>
+        /// メインウィンドウのお知らせを消して表示を更新し、300 ミリ秒待つ。
+        /// </summary>
+        /// <returns>待ち終えると完了するタスク。</returns>
         async Task Settle() {
             form.TestClearNotice();
             form.TestRefresh();
             await Task.Delay(300);
         }
+        /// <summary>
+        /// 400 ミリ秒待ってから、ウィンドウの中を PNG に撮る。
+        /// </summary>
+        /// <param name="window">撮るウィンドウ（ポップアップでもよい）。</param>
+        /// <param name="name">画像の名前（拡張子なし。output の中に name.png で書く）。</param>
+        /// <returns>書き終えると完了するタスク。</returns>
         async Task Take(TopLevel window, string name) {
             await Task.Delay(400);
             SmokeTest.Save(window, Path.Combine(output, name + ".png"));
         }
         // A part of a window, given in the coordinates of one of its controls.
         // ウィンドウの一部（その中のコントロールの座標で）。
+        /// <summary>
+        /// 400 ミリ秒待ってからウィンドウを撮り、その一部を切り抜いて PNG に書く（拡大・縮小はしない）。
+        /// </summary>
+        /// <param name="window">撮るウィンドウ。</param>
+        /// <param name="within">area の座標の元にするコントロール。</param>
+        /// <param name="area">切り抜く所（<paramref name="within"/> の座標、論理ピクセル）。ウィンドウからはみ出す所は除く。</param>
+        /// <param name="name">画像の名前（拡張子なし）。</param>
+        /// <returns>書き終えると完了するタスク。</returns>
+        /// <exception cref="InvalidOperationException">切り抜く所がウィンドウの中にないとき。</exception>
         async Task Crop(Window window, Visual within, Rect area, string name) {
             await Task.Delay(400);
             using var whole = SmokeTest.Picture(window);
             double s = window.RenderScaling;
+            // 論理ピクセルの長さを、画面のピクセルにする。
             int Pixels(double length) => (int)Math.Round(length * s);
             var at = within.TranslatePoint(area.TopLeft, window) ?? area.TopLeft;
             var part = new PixelRect(Pixels(at.X), Pixels(at.Y), Pixels(area.Width), Pixels(area.Height))
@@ -107,9 +151,21 @@ internal static class ManualShots
                 g.DrawImage(whole, from, to);
             crop.Save(Path.Combine(output, name + ".png"), PngBitmapEncoderOptions.Default);
         }
+        /// <summary>
+        /// メインウィンドウの LCD の所だけを撮る。
+        /// </summary>
+        /// <param name="name">画像の名前（拡張子なし）。</param>
+        /// <returns>書き終えると完了するタスク。</returns>
         Task Lcd(string name) => Crop(form, surface, surface.LcdArea, name);
         // A window made smaller to a width, for pictures shown side by side.
         // 横に並べる絵のために、幅を決めて小さくしたウィンドウ。
+        /// <summary>
+        /// 400 ミリ秒待ってからウィンドウを撮り、幅 width ピクセルに縮めて（縦横の比は保つ）PNG に書く。
+        /// </summary>
+        /// <param name="window">撮るウィンドウ。</param>
+        /// <param name="width">画像の幅（ピクセル）。</param>
+        /// <param name="name">画像の名前（拡張子なし）。</param>
+        /// <returns>書き終えると完了するタスク。</returns>
         async Task Small(Window window, int width, string name) {
             await Task.Delay(400);
             using var whole = SmokeTest.Picture(window);
@@ -126,12 +182,22 @@ internal static class ManualShots
         }
         // A window of its own, shown over the main one, taken and closed.
         // 別のウィンドウを開いて撮り、閉じる。
+        /// <summary>
+        /// ウィンドウをメインウィンドウの上に開いて撮り（<see cref="Take"/>）、閉じる。
+        /// </summary>
+        /// <param name="window">撮るウィンドウ（まだ開いていないもの）。</param>
+        /// <param name="name">画像の名前（拡張子なし）。</param>
+        /// <returns>閉じると完了するタスク。</returns>
         async Task Open(Window window, string name) {
             window.Show(form);
             await Take(window, name);
             window.Close();
         }
 
+        /// <summary>
+        /// 初めて起動した本体：NEW CARD の画面、PF1 で初期化した画面、BASIC で 1+2 を計算した画面、メインウィンドウとツールバーを撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task FreshMachine() {
             form.TestAppearance("PC-E500");
             await Settle();
@@ -156,6 +222,10 @@ internal static class ManualShots
             var barBottom = (bar.TranslatePoint(new Point(0, bar.Bounds.Height), form) ?? new Point()).Y;
             await Crop(form, form, new Rect(0, 0, form.ClientSize.Width, barBottom + 4), "toolbar");
         }
+        /// <summary>
+        /// BASIC のプログラムの入力（PRO）と実行（RUN）の画面、PC-E650 の外観、リアル表示の LCD を撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク（外観は PC-E500、リアル表示は切った状態に戻す）。</returns>
         async Task BasicAndLooks() {
             Key("BASIC");
             core.Run(1024000);
@@ -178,6 +248,11 @@ internal static class ManualShots
             form.TestDotLines(false);
             await Settle();
         }
+        /// <summary>
+        /// 本体の右クリックのメニューを開いて撮り、閉じる。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
+        /// <exception cref="InvalidOperationException">メニューがポップアップとして開かなかったとき。</exception>
         async Task ContextMenu() {
             // The right-click menu, opened over the case: a window of its own (a popup).
             // 右クリックのメニュー（本体の上に開く）。それだけのウィンドウ（ポップアップ）になる。
@@ -189,6 +264,10 @@ internal static class ManualShots
             menu.Close();
             await Task.Delay(200);
         }
+        /// <summary>
+        /// 「画面」ウィンドウ、本体だけの表示、すべての外観の本体だけの絵（幅 760 に縮める）、画面だけの表示を撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク（外観は PC-E500、表示は通常に戻す）。</returns>
         async Task Views() {
             // The display window, and the window with only the case, then only the screen, left.
             var display = new DisplayWindow();
@@ -219,6 +298,10 @@ internal static class ManualShots
             await Task.Delay(600);
             await Settle();
         }
+        /// <summary>
+        /// 新しい版のお知らせ（今の版の次の版、インストーラーで更新する形）を撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task UpdateNotice() {
             // The new-version notice, for a release one past this one, as most see it: the installed copy, with Install.
             // 新しい版のお知らせ（今の版の次の版）。多くの人が見るインストール版の形（「インストール」あり）。
@@ -231,6 +314,13 @@ internal static class ManualShots
                 L.T("## 変更点\r\n- （リリースの本文がここに表示されます）", "## Changes\r\n- (the release notes show here)"));
             await Open(new UpdateWindow(sample, UpdateWay.Installer), "update");
         }
+        /// <summary>
+        /// 設定ウィンドウ（64KB の RAM カードと CE-140F を入れたもの）と、RAM カードの容量を聞くウィンドウを撮る。
+        /// </summary>
+        /// <remarks>
+        /// ここでカレントフォルダを一時フォルダに替える（<see cref="Run"/> が最後に戻す）。
+        /// </remarks>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task SettingsWindows() {
             // Settings with a card in the slot, and the create-card prompt. The files are shown by
             // relative app/ram and app/drive-x paths, in a scratch folder: no path of this PC in the pictures.
@@ -255,6 +345,10 @@ internal static class ManualShots
             await Open(new SettingsWindow(shown, core.StandardRamKB, cardFolder), "settings");
             await Open(SettingsWindow.SizeWindow(_ => { }), "card-size");
         }
+        /// <summary>
+        /// CE-140F に見本の TEST.BAS を置いて FILES "X:" を実行し、その通信の記録のウィンドウを撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク（ドライブは外し、ON/BRK を押す）。</returns>
         async Task DiskTrace() {
             // A real FILES exchange in the trace, against a scratch folder, shown as app\drive-x.
             string diskFolder = Path.Combine(scratch, "drive-x");
@@ -271,6 +365,10 @@ internal static class ManualShots
             Key("ON/BRK");
             core.Run(1024000);
         }
+        /// <summary>
+        /// LPRINT と LLIST で印字した CE-126P のウィンドウを撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task Printer() {
             // The CE-126P's paper: a line, the program listed, a number.
             form.TestText("LPRINT \"PC-E500 + CE-126P\"");
@@ -283,6 +381,10 @@ internal static class ManualShots
             await Take(printer, "printer");
             printer.Close();
         }
+        /// <summary>
+        /// PC をつなぎ、PRINT #1 で2行送った「15ピン通信」のウィンドウを撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク（PC は外し、受け取ったものは消す）。</returns>
         async Task Serial() {
             // The 15-pin serial port: a PC plugged in, and what PRINT #1 sent to it.
             // 15 ピンのシリアル：PC をつなぎ、PRINT #1 で送ったもの。
@@ -298,6 +400,11 @@ internal static class ManualShots
             form.TestSio(false);
             form.TestSioReceived.Clear();
         }
+        /// <summary>
+        /// デバッグウィンドウ、区画の境目のメモリ表示（RAM と ROM、空のカードの差し込み口と内蔵 RAM の写し）、
+        /// BIN の読込・保存のウィンドウを撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task Debugger() {
             int ramTop = 0xc0000 - core.InternalKB * 1024;
             var debugger = (DebugWindow)form.TestWindow("debug");
@@ -307,6 +414,7 @@ internal static class ManualShots
             await Take(debugger, "debugger");
             // Region colours at two boundaries: RAM into ROM, and the empty card
             // slot into the internal RAM mirror.
+            // at へ飛び、メモリ表示の上から 8 行を切り抜いて撮る。
             async Task Regions(int at, string name) {
                 debugger.Memory.Jump(at);
                 debugger.Render();
@@ -334,6 +442,10 @@ internal static class ManualShots
             }
             debugger.Close();
         }
+        /// <summary>
+        /// 機械語エリアのウィンドウを、大きさを 1000h にした状態で撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task MachineCodeArea() {
             // The machine-code area window, with a size set so the map shows the change.
             var window = new MachineCodeWindow(RamLayout.Internal(core), 0, 0x6000);
@@ -342,6 +454,10 @@ internal static class ManualShots
             await Take(window, "machine-code");
             window.Close();
         }
+        /// <summary>
+        /// コントローラーのウィンドウを、作り物の Xbox コントローラーで A を押した状態で撮る。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task Controller() {
             // The controller window: an Xbox pad drawn as if plugged in, with A held,
             // so the picture, the pressed line and the table's row all light.
@@ -352,6 +468,10 @@ internal static class ManualShots
             await Take(pad, "controller");
             pad.Close();
         }
+        /// <summary>
+        /// オールリセットの確認の画面を撮り、N で答えて終える。
+        /// </summary>
+        /// <returns>撮り終えると完了するタスク。</returns>
         async Task AllReset() {
             form.TestAllReset();
             await Settle();

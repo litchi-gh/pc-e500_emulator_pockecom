@@ -2,14 +2,24 @@
 namespace PokeCom;
 
 /// <summary>メモリの区画の種類（色分けに使う）。</summary>
+/// <remarks>
+/// Header：スロットの見出し・ブロックの終わり・読めない所、Variables：変数（DATA）、Program：プログラム（TEXT）、
+/// Block：そのほかの名前付きのブロック（FUNCKEY・AER など）、RamDisk：RAM ディスク（RAMFILE）、Free：空き・使っていない所、
+/// Stack：U・S スタック、Work：作業域、MachineCode：機械語エリア、System：BFC00h からのシステムの番地。
+/// </remarks>
 internal enum RegionKind
 {
     Header, Variables, Program, Block, RamDisk, Free, Stack, Work, MachineCode, System
 }
 
 /// <summary>メモリの区画1つ：先頭、終わり（含まない）、種類、名前。</summary>
+/// <param name="Start">先頭の番地。</param>
+/// <param name="End">終わりの次の番地。</param>
+/// <param name="Kind">種類。</param>
+/// <param name="Name">表示する名前（今の言語。名前付きのブロックはその名前）。</param>
 internal sealed record Region(int Start, int End, RegionKind Kind, string Name)
 {
+    /// <summary>大きさ（バイト）。</summary>
     internal int Size => End - Start;
 }
 
@@ -22,11 +32,21 @@ internal sealed record Region(int Start, int End, RegionKind Kind, string Name)
 /// <summary>RAM の区画の並びを読む。</summary>
 internal static partial class RamLayout
 {
+    /// <summary>
+    /// TableAt：作業域・スタック・機械語エリアの境目のポインタ表（3 バイトずつ）。TableCount：その数。SystemAt：システムの番地の始まり。
+    /// </summary>
     const int TableAt = 0xbfcde, TableCount = 21, SystemAt = 0xbfc00;
     /// <summary>内蔵 RAM の上端の次の番地。</summary>
     const int InternalRamEnd = 0xc0000;
+    /// <summary>下位から並んだ3バイトを数にする。</summary>
+    /// <param name="bytes">3 バイト以上の並び（先頭の3バイトを読む）。</param>
+    /// <returns>24 ビットの値。</returns>
     static int Le3(ReadOnlySpan<byte> bytes) => bytes[0] | bytes[1] << 8 | bytes[2] << 16;
     /// <summary>内蔵 RAM の並び（読めない所は「不明」の1区画にする）。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>
+    /// 番地の順の区画（大きさ 0 のものは除く）。ポインタ表が、ブロックの並びの後ろからシステムの前までの昇順になっていなければ、その間を「不明」の1区画にする。
+    /// </returns>
     internal static List<Region> Internal(Core core) {
         int bottom = InternalRamEnd - core.InternalKB * 1024;
         var regions = new List<Region>();
@@ -60,6 +80,10 @@ internal static partial class RamLayout
         return regions.Where(r => r.Size > 0).ToList();
     }
     /// <summary>RAM カードの並び（初期化されていなければ1区画）。</summary>
+    /// <param name="core">本体（カードがあること）。</param>
+    /// <returns>
+    /// 40000h からの区画。先頭が 10h 12h でなければ「未初期化」の1区画。ブロックの並びの後ろは「使っていない」区画。
+    /// </returns>
     internal static List<Region> Card(Core core) {
         int bottom = 0x40000, top = bottom + core.CardKB * 1024;
         var regions = new List<Region>();
@@ -74,6 +98,11 @@ internal static partial class RamLayout
         return regions;
     }
     /// <summary>スロットの見出しとブロックの並びを regions に足し、並びの終わりを返す。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="bottom">スロットの下端の番地（見出しは +18h まで）。</param>
+    /// <param name="limit">ブロックが越えてはいけない番地。</param>
+    /// <param name="regions">区画を足す先。ブロックの使っている部分と、空き（あれば）を足す。</param>
+    /// <returns>読めた最後のブロックの終わりの次の番地（FBh で始まらない、大きさが合わない所、64 個目で止める）。</returns>
     static int Chain(Core core, int bottom, int limit, List<Region> regions) {
         regions.Add(new(bottom, bottom + 0x18, RegionKind.Header, L.T("スロットの見出し", "Slot header")));
         int at = bottom + 0x18;
@@ -103,6 +132,9 @@ internal static partial class RamLayout
     // to the machine-code area down by the change, and the free space shrinks:
     // what the map will look like once a new size is applied.
     /// <summary>機械語エリアを size にしたあとの並び（空きの上から機械語エリアまでが下へずれる）。</summary>
+    /// <param name="regions">今の並び（<see cref="Internal"/> の結果）。変えずに新しい一覧を返す。</param>
+    /// <param name="size">新しい機械語エリアの大きさ（バイト）。</param>
+    /// <returns>ずらしたあとの並び（大きさ 0 の区画は除く）。機械語エリアか空きがなければ <paramref name="regions"/>（機械語エリアがなかったときは大きさ 0 のものを加えた写し）。</returns>
     internal static List<Region> WithMachineCode(List<Region> regions, int size) {
         // None taken yet: an empty one just below the system bytes, to grow from.
         bool noMachineCode = regions.All(r => r.Kind != RegionKind.MachineCode);
@@ -118,6 +150,8 @@ internal static partial class RamLayout
             return regions;
         Region free = largestFree;
         int delta = size - machineCode.Size;
+        // 区画 r を、機械語エリアの大きさの変化 delta だけずらす（一番大きい空きは終わりを、機械語エリアは先頭を、
+        // その間のシステム以外の区画は全体を下げる）。
         Region Moved(Region r) {
             if (r == free)
                 return r with { End = r.End - delta };
@@ -130,6 +164,8 @@ internal static partial class RamLayout
         return regions.Select(Moved).Where(r => r.Size > 0).ToList();
     }
     /// <summary>区画の種類の名前（凡例に使う）。</summary>
+    /// <param name="kind">区画の種類。</param>
+    /// <returns>今の言語の名前（Header は「見出しなど」）。</returns>
     internal static string KindName(RegionKind kind) => kind switch {
         RegionKind.Program => L.T("プログラム", "Program"),
         RegionKind.Variables => L.T("変数", "Variables"),
@@ -143,6 +179,8 @@ internal static partial class RamLayout
         _ => L.T("見出しなど", "Headers")
     };
     /// <summary>大きさを読みやすく（1KB 以上は KB、小数1桁まで）。</summary>
+    /// <param name="n">大きさ（バイト）。</param>
+    /// <returns>例：<c>512B</c>、<c>32KB</c>、<c>1.5KB</c>。</returns>
     internal static string Size(int n) {
         if (n < 1024)
             return $"{n}B";

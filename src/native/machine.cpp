@@ -119,13 +119,22 @@ void Machine::scanKeys() {
 // auto-repeat fires every four. Against a recording of a real PC-E500 that is a
 // 13.5 ms click repeating every 62.5 ms; at the 500 Hz PockEmul uses they
 // collapse to a 2 ms tick repeating every 16 ms.
-// SC62015 のタイマーは 2 本。速い MSEC タイマー（ISR ビット 0）は約 16 ms、遅い SEC タイマー（ビット 1）は約 0.5 秒。
+/// <summary>
+/// SC62015 のタイマーは 2 本。速い MSEC タイマー（ISR ビット 0）は約 16 ms、遅い SEC タイマー（ビット 1）は約 0.5 秒。
+/// </summary>
+/// <remarks>SecTimerCycles：遅いタイマーの周期（サイクル数）。MsecTimerCycles：速いタイマーの周期（1/64 秒）。</remarks>
 static constexpr uint64_t SecTimerCycles = CpuHz / 2, MsecTimerCycles = CpuHz / 64;
 // Snapshots taken while the core ran at 1.024 MHz counted the timers up to these;
 // they still load, with the counts folded into the periods above.
-// 1.024 MHz で動いていたころの状態は、タイマーをこの値まで数えていた（読み込みでは今の周期に畳む）。
+/// <summary>
+/// 1.024 MHz で動いていたころの状態は、タイマーをこの値まで数えていた（読み込みでは今の周期に畳む）。
+/// </summary>
 static constexpr uint64_t OldSecTimerCycles = 512000, OldMsecTimerCycles = 16000;
-// 命令にかかったサイクル数を加え、2つのタイマーの割り込み要因を立て、周辺機器を動かす。
+/// <summary>
+/// 命令にかかったサイクル数を加え、2つのタイマーの割り込み要因を立て、周辺機器を動かす。
+/// </summary>
+/// <remarks>CPU が命令ごとに呼ぶ（宣言は sc62015.h）。HALT・電源 OFF の間は <see cref="Machine::step"/> がまとめて呼ぶ。</remarks>
+/// <param name="n">加えるサイクル数。</param>
 void Csc62015::AddState(BYTE n) {
     cycles += n;
     ticks += n;
@@ -141,7 +150,10 @@ void Csc62015::AddState(BYTE n) {
     pPC->peripherals(n);
 }
 // The audio the desktop plays: 48 kHz, a tone's halves at ±ToneAmplitude.
-// 音声：48 kHz、波形の High・Low は ±ToneAmplitude。
+/// <summary>
+/// 音声：48 kHz、波形の High・Low は ±ToneAmplitude。
+/// </summary>
+/// <remarks>AudioRate：1 秒のサンプル数。ToneAmplitude：サンプルの振幅（16 ビット）。</remarks>
 static constexpr uint64_t AudioRate = 48000;
 static constexpr int16_t ToneAmplitude = 6000;
 void Machine::peripherals(BYTE n) {
@@ -192,7 +204,12 @@ void Machine::peripherals(BYTE n) {
     cpu.imem[IMEM_EIH] = (cpu.imem[IMEM_EIH] & 15) | (disk.lines << 4);
     serial.tick(n, !cpu.halt && !cpu.off, cpu.imem);
 }
-// 内部メモリの KI を読む命令の前に、キーボードを読み直す。
+/// <summary>
+/// 内部メモリの KI を読む命令の前に、キーボードを読み直す。
+/// </summary>
+/// <remarks>CPU が内部メモリを読む前に呼ぶ（宣言は sc62015.h）。UART にも読む番地を伝える（RxD の読み出し）。</remarks>
+/// <param name="d">読む先頭の内部メモリの番地（FFh の次は 00h）。</param>
+/// <param name="len">読むバイト数。</param>
 void Csc62015::Chk_imemAdr_Read(BYTE d, BYTE len) {
     for (int i = 0; i < len; i++) {
         if (BYTE(d + i) == IMEM_KI)
@@ -200,14 +217,26 @@ void Csc62015::Chk_imemAdr_Read(BYTE d, BYTE len) {
         pPC->serial.read(BYTE(d + i));
     }
 }
+/// <summary>
+/// 内部メモリに書いたことを UART に伝える（UCR・TxD への書き込み）。
+/// </summary>
+/// <remarks>CPU が内部メモリに書いたときに呼ぶ（宣言は sc62015.h）。</remarks>
+/// <param name="d">書いた先頭の内部メモリの番地（FFh の次は 00h）。</param>
+/// <param name="len">書いたバイト数。</param>
+/// <param name="data">書いた値（リトルエンディアン、下位から len バイト）。</param>
 void Csc62015::Chk_imemAdr(BYTE d, BYTE len, UINT32 data) {
     for (int i = 0; i < len; i++)
         pPC->serial.write(BYTE(d + i), BYTE(data >> (8 * i)), imem);
 }
-// HALT・電源 OFF 中は時間だけを進める。そうでなければ PC の命令を1つ実行する。
 // A prefix only marks itself (tools/prepare_core.py); the instruction after it
 // runs on the next step, and after that the addressing goes back to normal.
-// プリフィクスは印を付けるだけ。次の step で次の命令を実行し、そのあとアドレッシングを通常に戻す。
+/// <summary>
+/// HALT・電源 OFF 中は時間だけを進める。そうでなければ PC の命令を1つ実行する。
+/// </summary>
+/// <remarks>
+/// プリフィクスは印を付けるだけ。次の step で次の命令を実行し、そのあとアドレッシングを通常に戻す。
+/// HALT・電源 OFF 中は 3 サイクル進める。割り込みは受け付けない（<see cref="Machine::step"/> が受け付ける）。
+/// </remarks>
 void Csc62015::step() {
     if (halt || off) {
         AddState(3);
@@ -227,7 +256,9 @@ void Csc62015::step() {
 // whole of a step's work for each - most of what idling at a prompt cost. Time
 // now goes on to the next timer expiry (which is what wakes it), at most 64
 // cycles at a time so the devices still follow XOUT a tone at a time.
-// HALT・電源 OFF の間は、次のタイマーの時刻まで（一度に 64 サイクルまで）まとめて進める。
+/// <summary>
+/// HALT・電源 OFF の間は、次のタイマーの時刻まで（一度に 64 サイクルまで）まとめて進める。
+/// </summary>
 static constexpr uint64_t IdleChunk = 64;
 void Machine::step(uint64_t budget) {
     if ((cpu.halt || cpu.off) && !cpu.prefixed) {
@@ -288,12 +319,19 @@ void Machine::debugStep(uint64_t budget) {
         frames.push_back({site, cpu.reg.x.p & 0xfffff, sp, UINT32(byCall ? 0 : 1)});
     }
 }
-// LCD のドット：左右の端（0-63・176-239）はコントローラ2、中央はコントローラ1。
-// 右半分は桁の向きが逆で、表示開始行（start）だけ上下にずらして読む。
+/// <summary>
+/// LCD のドット：左右の端（0-63・176-239）はコントローラ2、中央はコントローラ1。
+/// 右半分は桁の向きが逆で、表示開始行（start）だけ上下にずらして読む。
+/// </summary>
 struct DotSource {
+    /// <summary>controller：コントローラ（0 = コントローラ1、1 = コントローラ2）。column：その桁（0〜63）。</summary>
     int controller, column;
 };
-// 画面の x 列のドットを出しているコントローラ（0 = コントローラ1、1 = コントローラ2）と、その桁。
+/// <summary>
+/// 画面の x 列のドットを出しているコントローラ（0 = コントローラ1、1 = コントローラ2）と、その桁。
+/// </summary>
+/// <param name="x">画面の列（0〜239）。</param>
+/// <returns>コントローラと桁。</returns>
 static inline DotSource dotSource(int x) {
     int controller = (x < 64 || x >= 176) ? 1 : 0;
     int column = x < 64 ? x : x < 120 ? x - 64 : x < 176 ? 175 - x : 239 - x;
@@ -467,12 +505,28 @@ void Machine::pixelsScan(BYTE *out) {
 #define API extern "C" __attribute__((visibility("default")))
 #endif
 // The most cycles one e500_run or e500_debug_run may be asked for.
-// e500_run・e500_debug_run の1回で実行できるサイクル数の上限。
+/// <summary>
+/// e500_run・e500_debug_run の1回で実行できるサイクル数の上限（768 kHz で約 13 秒分）。
+/// </summary>
 static constexpr int MaxRunCycles = 10240000;
 // The breakpoints and the read watch keep a bit for every address of the 1MB space.
-// ブレークポイントと読み出しウォッチは、1MB の番地ごとに1ビットを持つ。
+/// <summary>
+/// ブレークポイントと読み出しウォッチは、1MB の番地ごとに1ビットを持つ（バイト数）。
+/// </summary>
 static constexpr size_t AddressBitsSize = 0x100000 / 8;
-// 本体を作る。rom：ROM イメージ、size：256KB（PC-E500）か 384KB（PC-E500S・E650・U6000）。失敗したら null。
+/// <summary>
+/// 本体を作る。rom：ROM イメージ、size：256KB（PC-E500）か 384KB（PC-E500S・E650・U6000）。失敗したら null。
+/// </summary>
+/// <remarks>
+/// ROM を写し、CPU をリセットする（P はリセットベクタ FFFFDh の番地）。内蔵 RAM は機種の標準（PC-E500・E500S は 32KB、
+/// PC-E650・U6000 は 64KB）、RAM カードはなし。RAM の中身は FFh。
+/// 384KB のイメージは、先頭 128KB を 20000〜3FFFF に、残りの 256KB を C0000〜FFFFF に置き、機種コード（FFFF1h）で
+/// 標準の内蔵 RAM を決める。容量を指定するなら <see cref="e500_create_config"/> を使う。
+/// 使い終わったら <see cref="e500_destroy"/> で破棄する。
+/// </remarks>
+/// <param name="rom">ROM イメージ。関数の中で写すので、呼んだあとは捨ててよい。</param>
+/// <param name="size">rom のバイト数。262144（256KB）か 393216（384KB）だけを受け付ける。</param>
+/// <returns>本体。rom が null、size が違う、メモリが足りないときは null。</returns>
 API Machine *e500_create(const BYTE *rom, int size) {
     constexpr int MainRomSize = 256 * 1024;
     constexpr int ExtendedRomSize = 128 * 1024;
@@ -509,7 +563,12 @@ API Machine *e500_create(const BYTE *rom, int size) {
     m->cpu.Reset();
     return m;
 }
-// RAM の容量として正しいか（optional なら 0 = なしも可）。
+/// <summary>
+/// RAM の容量として正しいか（optional なら 0 = なしも可）。
+/// </summary>
+/// <param name="kb">容量（KB）。</param>
+/// <param name="optional">RAM カードの容量なら true（0・2・4 も可）。</param>
+/// <returns>8・16・32・64・128・256 のどれか（optional なら 0・2・4 も）なら true。</returns>
 bool validCapacity(int kb, bool optional = false) {
     return (optional && (kb == 0 || kb == 2 || kb == 4)) || kb == 8 || kb == 16 || kb == 32 || kb == 64 || kb == 128 ||
            kb == 256;
@@ -517,10 +576,29 @@ bool validCapacity(int kb, bool optional = false) {
 // Internal RAM sits below C0000. The stock E500 carries one 62256 (32KB) and the
 // E650/U6000 two of them (64KB, B0000-BFFFF); the well-known 628128 replacement
 // swaps each 32KB SRAM for a 128KB part, so an E650/U6000 reaches 128KB or 256KB.
+/// <summary>
+/// 内蔵 RAM の容量が、その機種で使えるか。
+/// </summary>
+/// <param name="kb">内蔵 RAM の容量（KB）。</param>
+/// <param name="standardKB">機種の標準の内蔵 RAM（KB、<see cref="Machine::standardKB"/>）。</param>
+/// <returns>標準が 64KB の機種（PC-E650・U6000）なら 64・128・256、ほかは <see cref="validCapacity"/> と同じ。</returns>
 bool validInternal(int kb, int standardKB) {
     return standardKB == 64 ? (kb == 64 || kb == 128 || kb == 256) : validCapacity(kb);
 }
-// 内蔵 RAM（ram KB）と RAM カード（card KB、0 でなし）を指定して本体を作る。
+/// <summary>
+/// 内蔵 RAM（ram KB）と RAM カード（card KB、0 でなし）を指定して本体を作る。
+/// </summary>
+/// <remarks>
+/// ROM の置き方とリセットは <see cref="e500_create"/> と同じ。デスクトップ側（Core.cs）と Web 版は、本体をこの関数で作る。
+/// 使い終わったら <see cref="e500_destroy"/> で破棄する。
+/// </remarks>
+/// <param name="rom">ROM イメージ。</param>
+/// <param name="size">rom のバイト数（262144 か 393216）。</param>
+/// <param name="ram">
+/// 内蔵 RAM の容量（KB）。8・16・32・64・128・256。標準が 64KB の機種（PC-E650・U6000）では 64・128・256 だけ。
+/// </param>
+/// <param name="card">RAM カードの容量（KB）。0（なし）・2・4・8・16・32・64・128・256。</param>
+/// <returns>本体。ROM か容量が正しくない、メモリが足りないときは null。</returns>
 API Machine *e500_create_config(const BYTE *rom, int size, int ram, int card) {
     if (!validCapacity(ram) || !validCapacity(card, true))
         return nullptr;
@@ -535,12 +613,26 @@ API Machine *e500_create_config(const BYTE *rom, int size, int ram, int card) {
     m->cardKB = card;
     return m;
 }
-// 内蔵 RAM（card=0）か RAM カード（card=1）の容量（KB）。
+/// <summary>
+/// 内蔵 RAM（card=0）か RAM カード（card=1）の容量（KB）。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <param name="card">0 なら内蔵 RAM、0 以外なら RAM カード。</param>
+/// <returns>容量（KB）。カードがなければ 0。m が null なら 0。</returns>
 API int e500_capacity(Machine *m, int card) {
     return m ? (card ? m->cardKB : m->internalKB) : 0;
 }
-// リセットボタン：CPU・LCD・キー・音声・バスを初期化し、CE-140F の開いたファイルと転送を閉じる。
-// clearInternal なら内蔵 RAM も消す。
+/// <summary>
+/// リセットボタン：CPU・LCD・キー・音声・バスを初期化し、CE-140F の開いたファイルと転送を閉じる。
+/// clearInternal なら内蔵 RAM も消す。
+/// </summary>
+/// <remarks>
+/// CPU は作り直してリセットするので、サイクル数（<see cref="e500_cycles"/>）は 0 から数え直す。
+/// RAM カードの中身、CE-140F の接続、CE-126P の接続と紙、UART の接続、カセットの記録した区間とモーターは残す。
+/// カセットは録音を終え、再生を待つ区間を捨てる。CE-140F は閉じる前に書きかけのファイルを書き出す。
+/// </remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="clearInternal">0 以外なら、内蔵 RAM をすべて FFh にする。</param>
 API void e500_reset(Machine *m, int clearInternal) {
     if (!m)
         return;
@@ -562,7 +654,18 @@ API void e500_reset(Machine *m, int clearInternal) {
     m->cpu.Reset();
     m->dotsResync();
 }
-// 内蔵 RAM（card=0）か RAM カード（card=1）の全体を読む（write=0）・書く（write=1）。size は容量ぴったり。
+/// <summary>
+/// 内蔵 RAM（card=0）か RAM カード（card=1）の全体を読む（write=0）・書く（write=1）。size は容量ぴったり。
+/// </summary>
+/// <remarks>
+/// デスクトップ側が RAM カードのイメージと内蔵 RAM を保存・復元するのに使う。中身をそのまま写すだけで、CPU や LCD には触れない。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="card">0 なら内蔵 RAM、0 以外なら RAM カード。</param>
+/// <param name="data">読むときは書き込み先、書くときは書く中身。</param>
+/// <param name="size">data のバイト数。容量（KB × 1024）と同じであること。</param>
+/// <param name="write">0 なら読む、0 以外なら書く。</param>
+/// <returns>1：成功。0：m か data が null、size が容量と違う、カードがない。</returns>
 API int e500_memory(Machine *m, int card, BYTE *data, int size, int write) {
     if (!m || !data)
         return 0;
@@ -576,7 +679,17 @@ API int e500_memory(Machine *m, int card, BYTE *data, int size, int write) {
         memcpy(data, start, length);
     return 1;
 }
-// たまった音声のサンプルを最大 size 個取り出す。戻り値は取り出した数。
+/// <summary>
+/// たまった音声のサンプルを最大 size 個取り出す。戻り値は取り出した数。
+/// </summary>
+/// <remarks>
+/// 48kHz・モノラル・16 ビットで、XOUT が High なら +6000、Low なら -6000、電源 OFF の間は 0。
+/// 取り出されないサンプルは 1 秒分（48000 個）までためて、それより後は捨てる。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="data">取り出し先（古い順）。</param>
+/// <param name="size">取り出す数の上限。</param>
+/// <returns>取り出したサンプルの数。m か data が null、size が負なら 0。</returns>
 API int e500_audio(Machine *m, int16_t *data, int size) {
     if (!m || !data || size < 0)
         return 0;
@@ -587,20 +700,55 @@ API int e500_audio(Machine *m, int16_t *data, int size) {
     }
     return n;
 }
-// CE-140F にフォルダを接続する（folder が null なら取り外す）。
+/// <summary>
+/// CE-140F にフォルダを接続する（folder が null なら取り外す）。
+/// </summary>
+/// <remarks>
+/// フォルダがなければ作る。接続し直すと、開いていたファイルと転送を閉じる（書きかけは書き出す）。
+/// 開けないフォルダ（リンク、フォルダでないもの）なら何も変えない。詳しくは <see cref="Ce140f::mount"/>。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="folder">フォルダのパス（Windows では UTF-16、ほかでは UTF-8）。null か空文字列なら取り外す。</param>
+/// <param name="readOnly">0 以外なら書き込み禁止にする。</param>
+/// <returns>1：接続した（取り外しは常に 1）。0：m が null か、フォルダを開けない。</returns>
 API int e500_disk_mount(Machine *m, const std::filesystem::path::value_type *folder, int readOnly) {
     if (!m)
         return 0;
     return m->disk.mount(folder, readOnly != 0);
 }
 // CE-140F の状態ビット（Ce140f::status）とトレースの取り出し。
+/// <summary>
+/// CE-140F の状態ビットを返す（Ce140f::status）。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>
+/// 1：接続中、2：書き込み禁止、4：通信中、8：直前のコマンドがエラー、16：今は状態保存できない。
+/// 未接続か、m が null なら 0。
+/// </returns>
 API int e500_disk_status(Machine *m) {
     return m ? m->disk.status() : 0;
 }
+/// <summary>
+/// CE-140F のトレース（コマンドとエラーの記録）を文字列で取り出す。記録は消さない。
+/// </summary>
+/// <remarks>記録は 16KB を超えると古い行から捨てる。</remarks>
+/// <param name="m">本体。</param>
+/// <param name="out">書き込み先。終端に 0 を書く。</param>
+/// <param name="length">out の大きさ（バイト）。記録の先頭から length - 1 バイトまで書く。</param>
+/// <returns>書き込んだバイト数（終端の 0 を除く）。m か out が null、length が 1 未満なら 0。</returns>
 API int e500_disk_trace(Machine *m, char *out, int length) {
     return m ? m->disk.trace(out, length) : 0;
 }
 // CE-126P の接続・取り外し、状態ビット（Ce126p::status）、印字された行の取り出し。
+/// <summary>
+/// CE-126P を接続する・取り外す。
+/// </summary>
+/// <remarks>
+/// プリンタのバス上の状態を待機に戻す（紙は残す）。取り外すとカセットのリモートのモーターも止まり、
+/// カセットのモーターと CI をすぐに更新する。本体を作った直後は接続されている。
+/// </remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="on">0 以外なら接続、0 なら取り外す。</param>
 API void e500_printer_connect(Machine *m, int on) {
     if (m) {
         m->printer.connected = on != 0;
@@ -612,42 +760,113 @@ API void e500_printer_connect(Machine *m, int on) {
         m->updateCassetteInput();
     }
 }
+/// <summary>
+/// CE-126P の状態ビットを返す。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>ビット0：接続中、ビット1：デバイスコードか行を受け取り中。未接続か、m が null なら 0。</returns>
 API int e500_printer_status(Machine *m) {
     return m ? m->printer.status() : 0;
 }
+/// <summary>
+/// CE-126P が印字した行を PC-E500 の文字コードで取り出し、取り出した分を紙から消す。
+/// </summary>
+/// <remarks>取り出されない紙は 64KB までためて、あふれたら古い行から捨てる。デスクトップ側は 0 が返るまで繰り返し呼ぶ。</remarks>
+/// <param name="m">本体。</param>
+/// <param name="out">取り出し先。</param>
+/// <param name="length">out の大きさ（バイト）。</param>
+/// <returns>取り出したバイト数（各行は '\n' で終わる）。m か out が null、length が 0 以下なら 0。</returns>
 API int e500_printer_read(Machine *m, BYTE *out, int length) {
     return m ? m->printer.read(out, length) : 0;
 }
 // UART host endpoint. Injection is paced by configured frame length/baud rate.
+/// <summary>
+/// UART の先に PC の側をつなぐ・外す。送受信の途中と、PC から送って待っている文字は捨てる。
+/// </summary>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="on">0 以外ならつなぐ。</param>
+/// <param name="cts">0 以外なら本体へ CTS を上げる（つなぐときだけ効く）。</param>
+/// <param name="cd">0 以外なら本体へ CD を上げる（つなぐときだけ効く）。</param>
+/// <param name="loopback">0 以外なら、本体が送った文字をそのまま本体の受信に戻す。</param>
 API void e500_serial_connect(Machine *m, int on, int cts, int cd, int loopback) {
     if (m)
         m->serial.connect(on != 0, cts != 0, cd != 0, loopback != 0);
 }
+/// <summary>
+/// PC の側から本体へ送る文字を、受信を待つ列に足す。
+/// </summary>
+/// <remarks>
+/// 本体は RR が上がっている間に、UCR の設定の速さで1文字ずつ受け取る。列は 65536 文字まで。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="data">送る文字。</param>
+/// <param name="length">文字の数。</param>
+/// <param name="status">各文字を受け取ったときに USR のビット0〜2 に入れる値（下位3ビットだけ使う）。</param>
+/// <returns>足した文字の数。つながっていない、m か data が null、length が負なら 0。</returns>
 API int e500_serial_inject(Machine *m, const BYTE *data, int length, int status) {
     return m ? m->serial.inject(data, length, BYTE(status)) : 0;
 }
+/// <summary>
+/// 本体が UART で送った文字を古い順に取り出し、取り出した分を消す。
+/// </summary>
+/// <remarks>つながっている間に送られた文字だけがたまる（65536 文字まで）。</remarks>
+/// <param name="m">本体。</param>
+/// <param name="out">取り出し先。</param>
+/// <param name="length">取り出す数の上限。</param>
+/// <returns>取り出した文字の数。m か out が null、length が負なら 0。</returns>
 API int e500_serial_read(Machine *m, BYTE *out, int length) {
     return m ? m->serial.receive(out, length) : 0;
 }
 // Bit 0 plugged in, 1 sending, 2 receiving, 4-6 the machine's RS, RR, ER (serial.h).
+/// <summary>
+/// UART の状態ビットを返す。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>
+/// ビット0：つながっている、ビット1：本体が文字を送っている、ビット2：文字を受け取っている、
+/// ビット4〜6：本体の RS・RR・ER（F1h のビット4〜6）。m が null なら 0。
+/// </returns>
 API int e500_serial_status(Machine *m) {
     return m ? m->serial.status(m->cpu.imem) : 0;
 }
+/// <summary>
+/// PC の側から送り、本体がまだ受け取っていない文字の数を返す。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>文字の数（受け取っている途中の文字を含む）。m が null なら 0。</returns>
 API int e500_serial_pending(Machine *m) {
     return m ? m->serial.pending() : 0;
 }
+/// <summary>
+/// PC の側から送って待っている文字と、受け取っている途中の文字を捨てる。
+/// </summary>
+/// <param name="m">本体。null なら何もしない。</param>
 API void e500_serial_clear(Machine *m) {
     if (m)
         m->serial.clearInput();
 }
 // Physical cassette host endpoint: durations are CPU cycles and levels 0/1.
 // No tape bytes, headers or checksums are decoded on the emulator side.
+/// <summary>
+/// カセットを今の CPU のサイクル数まで進め、CI を SSR に入れ直す。カセットの API が状態を変えたあとに呼ぶ。
+/// </summary>
+/// <param name="m">本体。null なら何もしない。</param>
 static void tapeInput(Machine *m) {
     if (!m)
         return;
     m->tape.advance(m->cpu.cycles);
     m->updateCassetteInput();
 }
+/// <summary>
+/// カセットデッキをつなぐ・外す。
+/// </summary>
+/// <remarks>
+/// 外すと録音を終え（最後のレベルを記録する）、再生を止める。再生を待つ区間と記録した区間は残す。
+/// カセットの時間はすべて CPU のサイクル数（768 kHz）で、レベルは 0 か 1。バイトやヘッダーは解読しない。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="on">0 以外ならつなぐ。</param>
+/// <returns>1：成功。0：m が null か、デッキの時刻より CPU の時刻が前。</returns>
 API int e500_tape_connect(Machine *m, int on) {
     if (!m)
         return 0;
@@ -655,6 +874,13 @@ API int e500_tape_connect(Machine *m, int on) {
     tapeInput(m);
     return okay ? 1 : 0;
 }
+/// <summary>
+/// カセットのリモートを使うか（CE-126P のモーターのコード 10h・00h でデッキを動かし、止めるか）を設定する。
+/// </summary>
+/// <remarks>リモートを使うと、モーターが止まっている間はテープが動かず、再生の位置も録音の長さも止まる。</remarks>
+/// <param name="m">本体。</param>
+/// <param name="on">1 なら使う、0 なら使わない。ほかの値は断る。</param>
+/// <returns>1：成功。0：m が null、on が 0・1 でない、再生中か録音中。</returns>
 API int e500_tape_remote(Machine *m, int on) {
     if (!m || (on != 0 && on != 1))
         return 0;
@@ -662,6 +888,15 @@ API int e500_tape_remote(Machine *m, int on) {
     tapeInput(m);
     return okay ? 1 : 0;
 }
+/// <summary>
+/// 再生する区間を、配列から置き換える・後ろに足す（<see cref="e500_tape_load"/>・<see cref="e500_tape_append"/> の共通部分）。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <param name="durations">区間の長さ（CPU のサイクル数、1 以上）。count 個。</param>
+/// <param name="levels">区間のレベル（0 か 1）。count 個。</param>
+/// <param name="count">区間の数（0〜1048576）。0 なら durations と levels は null でよい。</param>
+/// <param name="append">true なら後ろに足し、false なら置き換える。</param>
+/// <returns>1：成功。0：引数が正しくない、置き換え・足すことができない、メモリが足りない（どれも何も変えない）。</returns>
 static int tapePulses(Machine *m, const uint32_t *durations, const BYTE *levels, int count, bool append) {
     if (!m || count < 0 || count > 1024 * 1024 || (count && (!durations || !levels)))
         return 0;
@@ -680,12 +915,38 @@ static int tapePulses(Machine *m, const uint32_t *durations, const BYTE *levels,
         return 0;
     }
 }
+/// <summary>
+/// 再生する波形（区間の並び）を置き換える。再生の位置は先頭に戻る。
+/// </summary>
+/// <remarks>
+/// 再生は <see cref="e500_tape_play"/> で始める。CI は SCR のビット6 が立っているときだけ SSR のビット1 に出る。
+/// 再生を待つ区間がある間は、状態保存と状態の読み込みを断る。count が 0 なら、待っている区間を空にする。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="durations">区間の長さ（CPU のサイクル数、1 以上）。count 個。</param>
+/// <param name="levels">区間のレベル（0 か 1）。count 個。</param>
+/// <param name="count">区間の数（0〜1048576）。</param>
+/// <returns>1：成功。0：m が null、引数が正しくない、再生中か録音中、メモリが足りない（どれも何も変えない）。</returns>
 API int e500_tape_load(Machine *m, const uint32_t *durations, const BYTE *levels, int count) {
     return tapePulses(m, durations, levels, count, false);
 }
+/// <summary>
+/// 再生を待つ区間の後ろに区間を足す。再生中でも足せて、途切れずに続けて再生する。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <param name="durations">区間の長さ（CPU のサイクル数、1 以上）。count 個。</param>
+/// <param name="levels">区間のレベル（0 か 1）。count 個。</param>
+/// <param name="count">区間の数。待っている区間と合わせて 1048576 まで。</param>
+/// <returns>1：成功。0：m が null、引数が正しくない、録音中、上限を超える、メモリが足りない（どれも何も変えない）。</returns>
 API int e500_tape_append(Machine *m, const uint32_t *durations, const BYTE *levels, int count) {
     return tapePulses(m, durations, levels, count, true);
 }
+/// <summary>
+/// 再生を始める。<see cref="e500_tape_stop"/> で止めたあとなら、途中の区間の残りから続ける。
+/// </summary>
+/// <remarks>最後の区間を再生し終えると、再生は自然に止まる。</remarks>
+/// <param name="m">本体。</param>
+/// <returns>1：始めた。0：m が null、デッキがつながっていない、再生中・録音中、再生する区間がない。</returns>
 API int e500_tape_play(Machine *m) {
     if (!m)
         return 0;
@@ -693,12 +954,25 @@ API int e500_tape_play(Machine *m) {
     tapeInput(m);
     return okay ? 1 : 0;
 }
+/// <summary>
+/// 録音（CO = XOUT のレベルの記録）を始める。今の XOUT のレベルが最初の区間になる。
+/// </summary>
+/// <remarks>
+/// 記録した区間は <see cref="e500_tape_read"/> で取り出す。録音中は、状態保存と状態の読み込みを断る。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <returns>1：始めた。0：m が null、デッキがつながっていない、再生中・録音中。</returns>
 API int e500_tape_record(Machine *m) {
     if (!m)
         return 0;
     tapeInput(m);
     return m->tape.startRecording(m->cpu.cycles, m->toneLevel(m->soundMode())) ? 1 : 0;
 }
+/// <summary>
+/// 録音と再生を止める。録音中なら最後のレベルの区間を記録する。再生の位置は残す。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>1：成功（どちらもしていなくても 1）。0：m が null か、最後の区間が記録の上限を超えた。</returns>
 API int e500_tape_stop(Machine *m) {
     if (!m)
         return 0;
@@ -707,6 +981,14 @@ API int e500_tape_stop(Machine *m) {
     tapeInput(m);
     return okay ? 1 : 0;
 }
+/// <summary>
+/// カセットの状態ビットを返す。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>
+/// 1：つながっている、2：再生中、4：録音中、8：再生を待つ区間がある、16：記録が上限を超えて録音が止まった、
+/// 32：取り出していない記録がある、64：リモートを使う、128：リモートのモーターが回っている。m が null なら 0。
+/// </returns>
 API int e500_tape_status(Machine *m) {
     if (!m)
         return 0;
@@ -714,6 +996,15 @@ API int e500_tape_status(Machine *m) {
            (m->tape.pendingInput() ? 8 : 0) | (m->tape.overflow() ? 16 : 0) | (m->tape.captured() ? 32 : 0) |
            (m->tape.remote() ? 64 : 0) | (m->tape.motor() ? 128 : 0);
 }
+/// <summary>
+/// 録音で記録した区間を古い順に取り出し、取り出した分を消す。
+/// </summary>
+/// <remarks>記録した区間は、本体のリセットと状態の読み込みでは消えない。</remarks>
+/// <param name="m">本体。</param>
+/// <param name="durations">区間の長さ（CPU のサイクル数）の書き込み先。count 個。</param>
+/// <param name="levels">区間のレベル（0 か 1）の書き込み先。count 個。</param>
+/// <param name="count">取り出す数の上限。</param>
+/// <returns>取り出した区間の数。m・durations・levels が null か、count が負なら 0。</returns>
 API int e500_tape_read(Machine *m, uint32_t *durations, BYTE *levels, int count) {
     if (!m || !durations || !levels || count < 0)
         return 0;
@@ -726,15 +1017,32 @@ API int e500_tape_read(Machine *m, uint32_t *durations, BYTE *levels, int count)
     }
     return copied;
 }
-// CE-126P の1行の桁数（紙の幅を決める）。
+/// <summary>
+/// CE-126P の1行の桁数（紙の幅を決める）。
+/// </summary>
+/// <returns>24。</returns>
 API int e500_printer_columns() {
     return Ce126p::Columns;
 }
-// 本体を破棄する。
+/// <summary>
+/// 本体を破棄する。
+/// </summary>
+/// <remarks>CE-140F の書きかけのファイル（PRINT# の書き込み先）は、破棄する前に書き出す。破棄したあとの m は使えない。</remarks>
+/// <param name="m">e500_create・e500_create_config で作った本体。null なら何もしない。</param>
 API void e500_destroy(Machine *m) {
     delete m;
 }
-// cycles サイクル分（最大 10 秒分）実行する。戻り値：0 正常、1 CPU のエラーで停止、-1 引数の誤り。
+/// <summary>
+/// cycles サイクル分（最大 10,240,000 サイクル、768 kHz で約 13 秒分）実行する。戻り値：0 正常、1 CPU のエラーで停止、-1 引数の誤り。
+/// </summary>
+/// <remarks>
+/// 実行の前にキーを読み直す。命令の途中では止めないので、cycles を少し超えて止まることがある。
+/// HALT・電源 OFF の間も時間は進む。CPU のエラー（未定義の命令）は、リセットか状態の読み込みまで残り、その間は何も実行せずに 1 を返す。
+/// デスクトップ側はこの関数を画面の更新ごとに呼ぶ。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="cycles">実行するサイクル数（0〜10240000）。</param>
+/// <returns>0：実行した。1：CPU のエラーで止まっている。-1：m が null か、cycles が範囲の外。</returns>
 API int e500_run(Machine *m, int cycles) {
     if (!m || cycles < 0 || cycles > MaxRunCycles)
         return -1;
@@ -744,7 +1052,17 @@ API int e500_run(Machine *m, int cycles) {
         m->step(target - m->cpu.cycles);
     return m->cpu.fault ? 1 : 0;
 }
-// キーを押す（down=1）・離す（down=0）。row は行（0〜11）、bit はビット（0〜7）。
+/// <summary>
+/// キーを押す（down=1）・離す（down=0）。row は行（0〜11）、bit はビット（0〜7）。
+/// </summary>
+/// <remarks>
+/// すぐにキーを読み直す（KI と、キーの割り込み要因）。ON キー（行11 のビット1）は電源 OFF 中でも電源を入れる。
+/// デスクトップ側はキーの番号を 8 で割った商を行、余りをビットにして渡す。
+/// </remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="row">キーボードの行（0〜11）。範囲の外なら何もしない。</param>
+/// <param name="bit">行の中のビット（0〜7）。範囲の外なら何もしない。</param>
+/// <param name="down">0 以外なら押す、0 なら離す。</param>
 API void e500_key(Machine *m, int row, int bit, int down) {
     if (!m || row < 0 || row >= 12 || bit < 0 || bit >= 8)
         return;
@@ -754,57 +1072,112 @@ API void e500_key(Machine *m, int row, int bit, int down) {
         m->keys[row] &= ~(1 << bit);
     m->scanKeys();
 }
-// すべてのキーを離す。
+/// <summary>
+/// すべてのキーを離す。
+/// </summary>
+/// <param name="m">本体。null なら何もしない。</param>
 API void e500_release_keys(Machine *m) {
     if (m) {
         m->keys.fill(0);
         m->scanKeys();
     }
 }
-// LCD の 240×32 ドットを取り出す。
+/// <summary>
+/// LCD の 240×32 ドットを取り出す。
+/// </summary>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="out">240×32 = 7680 バイトの書き込み先（y * 240 + x の順）。点いていれば 1、消えていれば 0。null なら何もしない。</param>
 API void e500_pixels(Machine *m, BYTE *out) {
     if (m && out)
         m->pixels(out);
 }
-// LCD の 240×32 ドットの、前に呼んでから点いていた時間の割合（0〜255）。点滅で出す灰色もこの濃さになる。
+/// <summary>
+/// LCD の 240×32 ドットの、前に呼んでから点いていた時間の割合（0〜255）。点滅で出す灰色もこの濃さになる。
+/// </summary>
+/// <remarks>呼ぶたびに数え直す。速く点滅しているドットは、液晶の遅い反応のように時間でならす。</remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="out">7680 バイトの書き込み先（y * 240 + x の順）。null なら何もしない。</param>
 API void e500_pixels_duty(Machine *m, BYTE *out) {
     if (m && out)
         m->duty(out);
 }
-// LCD の 240×32 ドットの、前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255。Machine::pixelsScan）。
+/// <summary>
+/// LCD の 240×32 ドットの、前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255。Machine::pixelsScan）。
+/// </summary>
+/// <remarks>呼ぶたびに数え直す。実機に近い残像の表示に使う。</remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="out">7680 バイトの書き込み先（y * 240 + x の順）。null なら何もしない。</param>
 API void e500_pixels_scan(Machine *m, BYTE *out) {
     if (m && out)
         m->pixelsScan(out);
 }
-// CPU のレジスタの値（id は REGNAME）。
+/// <summary>
+/// CPU のレジスタの値（id は REGNAME）。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <param name="id">
+/// レジスタ：0 A、1 IL、2 BA、3 I、4 X、5 Y、6 PC（P の下位16ビット）、7 U、8 S、9 P、10 F。
+/// </param>
+/// <returns>レジスタの値。m が null か、id が範囲の外なら 0。</returns>
 API UINT32 e500_reg(Machine *m, int id) {
     return m ? m->cpu.get_reg(REGNAME(id)) : 0;
 }
-// CPU の状態：1 電源 OFF、2 HALT 中、4 エラーで停止（本体がなければ 4）。
+/// <summary>
+/// CPU の状態：1 電源 OFF、2 HALT 中、4 エラーで停止（本体がなければ 4）。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>状態のビットの組み合わせ（動いていれば 0）。m が null なら 4。</returns>
 API int e500_status(Machine *m) {
     return m ? (m->cpu.off ? 1 : 0) | (m->cpu.halt ? 2 : 0) | (m->cpu.fault ? 4 : 0) : 4;
 }
-// LCD の表示シンボル（BUSY・RUN・DEG など）の点灯ビット。コントローラ1 の第63桁に並んでいる。
+/// <summary>
+/// LCD の表示シンボル（BUSY・RUN・DEG など）の点灯ビット。コントローラ1 の第63桁に並んでいる。
+/// </summary>
+/// <remarks>
+/// コントローラ1 の表示開始行に合わせてページをずらして読む。どのビットがどのシンボルかは、デスクトップ側の LcdGlass が決めている。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="index">表示 RAM のページ（0〜7）。</param>
+/// <returns>そのページの第63桁のバイト。m が null、index が範囲の外、コントローラ1 の表示が OFF なら 0。</returns>
 API int e500_symbols(Machine *m, int index) {
     if (!m || index < 0 || index > 7 || !m->lcd[0].on)
         return 0;
     // The legends are in controller 1, so its own start line shifts their page.
     return m->lcd[0].ram[((index + m->lcd[0].start / 8) & 7) * 64 + 63];
 }
-// デバッガのウォッチ：アドレスを指定し、読まれた回数を数える。
+/// <summary>
+/// デバッガのウォッチ：アドレスを指定し、読まれた回数を数える。
+/// </summary>
+/// <remarks>
+/// CPU の読み出し（命令の取り出しを含む）がミラーに変換する前の番地で比べる。回数は 0 に戻す。
+/// <see cref="e500_peek"/>・<see cref="e500_dump"/> の読み出しは数えない。
+/// </remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="address">見張る番地（0〜FFFFF）。範囲の外（-1 など）なら、どの読み出しにも当たらない。</param>
 API void e500_watch(Machine *m, int address) {
     if (m) {
         m->watchAddr = address;
         m->watchHits = 0;
     }
 }
+/// <summary>
+/// ウォッチの番地が、<see cref="e500_watch"/> のあとに読まれた回数を返す。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>読まれた回数。m が null なら 0。</returns>
 API int e500_watch_hits(Machine *m) {
     return m ? (int)m->watchHits : 0;
 }
 // A look at the bus that changes nothing: the LCD answers its status, a data
 // port shows the byte at the column without moving it, a write port reads 0,
 // and the debugger's watch does not count the look as a read.
-// バスの1バイトを、何も変えずに読む（LCD は状態を返し、データの読み出しは桁を進めず、書き込み用のポートは 0。ウォッチにも数えない）。
+/// <summary>
+/// バスの1バイトを、何も変えずに読む（LCD は状態を返し、データの読み出しは桁を進めず、書き込み用のポートは 0。ウォッチにも数えない）。
+/// </summary>
+/// <remarks>RAM はミラーを通して読む。読み出しウォッチにも当たらない。</remarks>
+/// <param name="m">本体。</param>
+/// <param name="address">番地（下位20ビットを使う）。</param>
+/// <returns>読んだ値（0〜255）。m が null なら 0。</returns>
 API int e500_peek(Machine *m, int address) {
     if (!m)
         return 0;
@@ -824,7 +1197,18 @@ API int e500_peek(Machine *m, int address) {
 }
 // Debugger reads. Get_8 answers the LCD controller inside 2000-3FFF, which
 // advances its column counter, so a viewer has to read the bus behind it.
-// デバッガの読み出し：LCD の I/O に触れずに、メモリの中身をそのまま length バイト読む。
+/// <summary>
+/// デバッガの読み出し：LCD の I/O に触れずに、メモリの中身をそのまま length バイト読む。
+/// </summary>
+/// <remarks>
+/// RAM はミラーを通して読む。LCD の I/O の番地は、LCD ではなくメモリの配列の中身（ふつうは FFh）を返す。
+/// ウォッチにも読み出しウォッチにも数えない。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="address">先頭の番地（0〜FFFFF）。</param>
+/// <param name="out">length バイトの書き込み先。</param>
+/// <param name="length">読むバイト数（1 以上、address + length が 100000h 以下）。</param>
+/// <returns>1：読んだ。0：m か out が null、範囲が正しくない。</returns>
 API int e500_dump(Machine *m, int address, BYTE *out, int length) {
     if (!m || !out || address < 0 || length <= 0 || address > 0xfffff || length > 0x100000 - address)
         return 0;
@@ -835,7 +1219,18 @@ API int e500_dump(Machine *m, int address, BYTE *out, int length) {
 // Debugger writes. Every byte has to land in RAM (internal or card, mirrors
 // included) or nothing is written, so a binary that runs past the end of the
 // card cannot half-load.
-// デバッガの書き込み：範囲がすべて RAM のときだけ書く（一部でも RAM 以外なら何も書かずに 0）。
+/// <summary>
+/// デバッガの書き込み：範囲がすべて RAM のときだけ書く（一部でも RAM 以外なら何も書かずに 0）。
+/// </summary>
+/// <remarks>
+/// RAM はミラーを通して書く。RAM の大きさを超えてミラーで自分の先頭に戻る範囲も断る（AME で RAM カードと内蔵 RAM が
+/// つながっている境目は1回だけまたいでよい）。プログラムの読み込みとデバッガが使う。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="address">先頭の番地（0〜FFFFF）。</param>
+/// <param name="data">書く中身（length バイト）。</param>
+/// <param name="length">書くバイト数（1 以上、address + length が 100000h 以下）。</param>
+/// <returns>1：書いた。0：m か data が null、範囲が正しくない、RAM 以外を含む、ミラーで折り返す（どれも何も書かない）。</returns>
 API int e500_write(Machine *m, int address, const BYTE *data, int length) {
     if (!m || !data || address < 0 || length <= 0 || address > 0xfffff || length > 0x100000 - address)
         return 0;
@@ -861,20 +1256,38 @@ API int e500_write(Machine *m, int address, const BYTE *data, int length) {
         m->mem[m->mirror(address + i)] = data[i];
     return 1;
 }
-// CPU の内部メモリ（256バイト）を取り出す。
+/// <summary>
+/// CPU の内部メモリ（256バイト）を取り出す。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <param name="out">256 バイトの書き込み先（番地 00h〜FFh の順）。</param>
+/// <returns>1：取り出した。0：m か out が null。</returns>
 API int e500_imem(Machine *m, BYTE *out) {
     if (!m || !out)
         return 0;
     std::copy_n(m->cpu.imem, 256, out);
     return 1;
 }
-// 起動からの CPU のサイクル数。
+/// <summary>
+/// 起動からの CPU のサイクル数。
+/// </summary>
+/// <remarks>1 秒は 768,000 サイクル。リセットで 0 に戻り、状態の読み込みで保存したときの値になる。</remarks>
+/// <param name="m">本体。</param>
+/// <returns>サイクル数。m が null なら 0。</returns>
 API uint64_t e500_cycles(Machine *m) {
     return m ? m->cpu.cycles : 0;
 }
 
 // ---- デバッガ（VS Code のデバッグサーバー e500dbg が使う） ----
-// レジスタを書く（id は REGNAME。P・S などは 20 ビット、BA・I は 16 ビット、A・IL・F は 8 ビット）。
+/// <summary>
+/// レジスタを書く（id は REGNAME。P・S などは 20 ビット、BA・I は 16 ビット、A・IL・F は 8 ビット）。
+/// </summary>
+/// <remarks>値はレジスタの幅に切る。CLI（Session.cs）とデバッグサーバー e500dbg が使う。</remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="id">
+/// レジスタ：0 A、1 IL、2 BA、3 I、4 X、5 Y、7 U、8 S、9 P、10 F。6（PC）と範囲の外は何もしない。
+/// </param>
+/// <param name="value">書く値。</param>
 API void e500_set_reg(Machine *m, int id, UINT32 value) {
     if (!m || id < 0 || id > REG_F)
         return;
@@ -889,11 +1302,24 @@ API void e500_set_reg(Machine *m, int id, UINT32 value) {
     }
     m->cpu.set_reg(REGNAME(id), value);
 }
-// 番地ごとに1ビットの表（breakBits・readBits）で、番地 a のビットを立てる。
+/// <summary>
+/// 番地ごとに1ビットの表（breakBits・readBits）で、番地 a のビットを立てる。
+/// </summary>
+/// <param name="bits">番地ごとに1ビットの表（<see cref="AddressBitsSize"/> バイト）。</param>
+/// <param name="a">番地（0〜FFFFF）。</param>
 static void markAddress(std::vector<BYTE> &bits, UINT32 a) {
     bits[a >> 3] |= BYTE(1 << (a & 7));
 }
-// ブレークポイントを list の count 個にする（0 個で全部外す）。
+/// <summary>
+/// ブレークポイントを list の count 個にする（0 個で全部外す）。
+/// </summary>
+/// <remarks>
+/// 前のブレークポイントは置き換える。<see cref="e500_debug_run"/> だけが見る（<see cref="e500_run"/> は見ない）。
+/// 1つ以上あるときは 128KB の表を持ち、全部外すと解放する。
+/// </remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="list">ブレークポイントの番地（下位20ビットを使う）。</param>
+/// <param name="count">番地の数。list が null か count が 0 以下なら全部外す。</param>
 API void e500_debug_breakpoints(Machine *m, const uint32_t *list, int count) {
     if (!m)
         return;
@@ -912,10 +1338,22 @@ API void e500_debug_breakpoints(Machine *m, const uint32_t *list, int count) {
 // rest of a step over a call. 0 ran the cycles, 1 undefined instruction,
 // 2 at a breakpoint (not yet run), 3 returned to the depth, 4 an instruction read
 // a watched byte (it has run; e500_debug_read_hit says which), -1 bad arguments.
-// e500_run と同じに実行し、命令の前ごとにブレークポイントを見る（flags の bit0：最初の命令では見ない）。
-// depth が 0 以上なら、呼び出しの記録がそれより少なくなったら止まる（ステップアウト、CALL のステップオーバー）。
-// 戻り値 0：サイクルを実行した、1：未定義命令、2：ブレークポイント（その命令はまだ）、3：depth に戻った、
-// 4：命令が読み出しウォッチの番地を読んだ（その命令は実行済み。番地は e500_debug_read_hit）、-1：引数が違う。
+/// <summary>
+/// e500_run と同じに実行し、命令の前ごとにブレークポイントを見る（flags の bit0：最初の命令では見ない）。
+/// depth が 0 以上なら、呼び出しの記録がそれより少なくなったら止まる（ステップアウト、CALL のステップオーバー）。
+/// </summary>
+/// <remarks>
+/// 1命令ずつ呼び出しの記録（<see cref="e500_debug_frames"/>）を更新しながら進める。HALT・電源 OFF の間はブレークポイントを見ない。
+/// 読み出しウォッチ（<see cref="e500_debug_watch_reads"/>）の番地を読んだ命令のあとで止まる。デバッグサーバー e500dbg が使う。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="cycles">実行するサイクル数の上限（0〜10240000）。</param>
+/// <param name="flags">ビット0：最初の命令ではブレークポイントを見ない（ブレークポイントで止まったところから進めるとき）。</param>
+/// <param name="depth">0 以上なら、呼び出しの記録がこの数より少なくなったら止まる。負なら見ない。</param>
+/// <returns>
+/// 戻り値 0：サイクルを実行した、1：未定義命令、2：ブレークポイント（その命令はまだ）、3：depth に戻った、
+/// 4：命令が読み出しウォッチの番地を読んだ（その命令は実行済み。番地は e500_debug_read_hit）、-1：引数が違う。
+/// </returns>
 API int e500_debug_run(Machine *m, int cycles, int flags, int depth) {
     if (!m || cycles < 0 || cycles > MaxRunCycles)
         return -1;
@@ -942,7 +1380,15 @@ API int e500_debug_run(Machine *m, int cycles, int flags, int depth) {
     }
     return m->cpu.fault ? 1 : 0;
 }
-// 1命令だけ実行する（HALT 中なら時間を少し進める）。戻り値は 0、未定義命令なら 1。
+/// <summary>
+/// 1命令だけ実行する（HALT 中なら時間を少し進める）。戻り値は 0、未定義命令なら 1。
+/// </summary>
+/// <remarks>
+/// プリフィクスとその命令は1つとして実行し、呼び出しの記録を更新する。HALT・電源 OFF の間は 3 サイクルまで進める。
+/// ブレークポイントは見ない。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <returns>0：実行した。1：未定義命令で止まっている（またはこの命令で止まった）。-1：m が null。</returns>
 API int e500_debug_step(Machine *m) {
     if (!m)
         return -1;
@@ -952,7 +1398,16 @@ API int e500_debug_step(Machine *m) {
     m->debugStep();
     return m->cpu.fault ? 1 : 0;
 }
-// 呼び出しの記録を out に（1つ 4 語：呼んだ番地・飛び先・S・割り込みなら 1）古い順に max 個まで書き、全部の数を返す。
+/// <summary>
+/// 呼び出しの記録を out に（1つ 4 語：呼んだ番地・飛び先・S・割り込みなら 1）古い順に max 個まで書き、全部の数を返す。
+/// </summary>
+/// <remarks>
+/// 記録は e500_debug_run・e500_debug_step・e500_debug_call が積み、戻り先が取り出されたら外す（4096 個を超えたら古いものから捨てる）。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="out">max × 4 個の書き込み先。null なら数だけを返す。</param>
+/// <param name="max">書く記録の数の上限。</param>
+/// <returns>記録の全部の数（書いた数ではない）。m が null なら 0。</returns>
 API int e500_debug_frames(Machine *m, uint32_t *out, int max) {
     if (!m)
         return 0;
@@ -969,7 +1424,18 @@ API int e500_debug_frames(Machine *m, uint32_t *out, int max) {
 // Calls entry as CALLF (far) or CALL would from returnAddress: the return
 // address goes on the S stack (3 bytes or the low 2), the CPU leaves HALT,
 // and the call is the newest frame. The debug server stops at returnAddress.
-// entry を呼ぶ：戻り先 returnAddress を S に積み（far なら 3 バイト、そうでなければ下位 2 バイト）、HALT を解いて飛ぶ。
+/// <summary>
+/// entry を呼ぶ：戻り先 returnAddress を S に積み（far なら 3 バイト、そうでなければ下位 2 バイト）、HALT を解いて飛ぶ。
+/// </summary>
+/// <remarks>
+/// 実行はしない。続けて <see cref="e500_debug_run"/> で動かし、returnAddress に置いたブレークポイントで戻りを捕まえる。
+/// 呼び出しの記録にも1つ積む。HALT していた本体なら、戻ったあとで <see cref="e500_debug_halt"/> で元に戻す。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="entry">呼ぶ番地（下位20ビットを使う）。</param>
+/// <param name="returnAddress">戻り先の番地。far でなければ下位16ビットだけを積む。</param>
+/// <param name="far">0 以外なら CALLF（RETF で戻る）、0 なら CALL（RET で戻る）として積む。</param>
+/// <returns>1：飛んだ。0：m が null、電源 OFF、CPU のエラーで止まっている。</returns>
 API int e500_debug_call(Machine *m, int entry, int returnAddress, int far) {
     if (!m || m->cpu.off || m->cpu.fault)
         return 0;
@@ -986,13 +1452,25 @@ API int e500_debug_call(Machine *m, int entry, int returnAddress, int far) {
     m->frames.push_back({UINT32(returnAddress) & 0xfffff, r.p, r.s, 0});
     return 1;
 }
-// 呼び出しの記録を消す。
+/// <summary>
+/// 呼び出しの記録を消す。
+/// </summary>
+/// <param name="m">本体。null なら何もしない。</param>
 API void e500_debug_clear_frames(Machine *m) {
     if (m)
         m->frames.clear();
 }
-// 読み出しウォッチを list の count 個の番地にする（0 個で全部外す）。番地はミラーを含めた実際の格納先で覚える。
-// after が 0 以上なら、読んだ命令のあとの P がその番地のときだけ止まる（BASIC の行の始まりだけを捕まえる）。
+/// <summary>
+/// 読み出しウォッチを list の count 個の番地にする（0 個で全部外す）。番地はミラーを含めた実際の格納先で覚える。
+/// after が 0 以上なら、読んだ命令のあとの P がその番地のときだけ止まる（BASIC の行の始まりだけを捕まえる）。
+/// </summary>
+/// <remarks>
+/// 前のウォッチは置き換え、最後に当たった番地（<see cref="e500_debug_read_hit"/>）も消す。<see cref="e500_debug_run"/> だけが止まる。
+/// </remarks>
+/// <param name="m">本体。null なら何もしない。</param>
+/// <param name="list">見張る番地（下位20ビットを使う）。</param>
+/// <param name="count">番地の数。list が null か count が 0 以下なら全部外す。</param>
+/// <param name="after">0 以上なら絞り込む P の番地（下位20ビット）。負なら絞らない。</param>
 API void e500_debug_watch_reads(Machine *m, const uint32_t *list, int count, int after) {
     if (!m)
         return;
@@ -1007,21 +1485,37 @@ API void e500_debug_watch_reads(Machine *m, const uint32_t *list, int count, int
     for (int i = 0; i < count; i++)
         markAddress(m->readBits, m->mirror(list[i] & 0xfffff));
 }
-// 最後の e500_debug_run を止めた読み出しの番地（実際の格納先。なければ -1）。
+/// <summary>
+/// 最後の e500_debug_run を止めた読み出しの番地（実際の格納先。なければ -1）。
+/// </summary>
+/// <param name="m">本体。</param>
+/// <returns>番地（0〜FFFFF）。当たっていないか、m が null なら -1。</returns>
 API int e500_debug_read_hit(Machine *m) {
     return m && m->readHit != Machine::NoAddress ? int(m->readHit) : -1;
 }
 // Debugger writes to the internal RAM: 00h-EEh, the plain bytes and BP, PX, PY. The
 // AMC (EFh) and the I/O from F0h act when written, so they are refused.
-// デバッガの内部メモリの書き込み：00h〜EEh（普通の所と BP・PX・PY）だけ。AMC（EFh）と F0h からの I/O は、書くと働くので断る。
-// 範囲の外を含めば何も書かずに 0。
+/// <summary>
+/// デバッガの内部メモリの書き込み：00h〜EEh（普通の所と BP・PX・PY）だけ。AMC（EFh）と F0h からの I/O は、書くと働くので断る。
+/// 範囲の外を含めば何も書かずに 0。
+/// </summary>
+/// <remarks>値をそのまま書くだけで、UART などには伝えない。CLI（Session.cs）が使う。</remarks>
+/// <param name="m">本体。</param>
+/// <param name="at">先頭の内部メモリの番地（00h〜EEh）。</param>
+/// <param name="data">書く中身（length バイト）。</param>
+/// <param name="length">書くバイト数（1 以上、at + length が EFh 以下）。</param>
+/// <returns>1：書いた。0：m か data が null、範囲が正しくない。</returns>
 API int e500_debug_write_imem(Machine *m, int at, const BYTE *data, int length) {
     if (!m || !data || at < 0 || length <= 0 || length > IMEM_AMC || at > IMEM_AMC - length)
         return 0;
     std::copy_n(data, length, m->cpu.imem + at);
     return 1;
 }
-// HALT の状態を戻す（e500_debug_call の前に HALT していた本体を、戻ったあとで元のとおり待たせる）。
+/// <summary>
+/// HALT の状態を戻す（e500_debug_call の前に HALT していた本体を、戻ったあとで元のとおり待たせる）。
+/// </summary>
+/// <param name="m">本体。null か電源 OFF なら何もしない。</param>
+/// <param name="on">0 以外なら HALT にする、0 なら HALT を解く。</param>
 API void e500_debug_halt(Machine *m, int on) {
     if (m && !m->cpu.off)
         m->cpu.halt = on != 0;
@@ -1030,6 +1524,9 @@ API void e500_debug_halt(Machine *m, int on) {
 // ---- 状態保存（スナップショット） ----
 // 固定長のバイナリ。形式は先頭8バイトの magic（E500ST01・02・04）で区別する。
 // Fixed-layout snapshot, local little-endian Windows x64 format v1.
+/// <summary>
+/// 形式1（magic は E500ST01）：32KB の内蔵 RAM だけを持つ、最初の形式。読み込みだけに使う。
+/// </summary>
 struct LegacySnapshot {
     char magic[8];
     SCREG reg;
@@ -1040,7 +1537,10 @@ struct LegacySnapshot {
 };
 
 // Format v2: the machine without the printer, which v3 appends.
-// 形式2：内蔵 RAM とカードの容量、CPU、512KB のメモリ（40000-BFFFF）、LCD、タイマー。
+/// <summary>
+/// 形式2：内蔵 RAM とカードの容量、CPU、512KB のメモリ（40000-BFFFF）、LCD、タイマー。
+/// </summary>
+/// <remarks>magic は E500ST02。カードの容量はオフセット 12 にあり、あとの形式も同じ位置に置く。</remarks>
 struct SnapshotV2 {
     char magic[8];
     uint32_t internalKB, cardKB;
@@ -1052,7 +1552,10 @@ struct SnapshotV2 {
 };
 // v4 adds the printer and the CE-140F's view of a device code going by (v3 was
 // never released). The card capacity stays at offset 12, where the desktop reads it.
-// 形式4：形式2 に、プリンタとディスクのバス上の状態を加えたもの。
+/// <summary>
+/// 形式4：形式2 に、プリンタとディスクのバス上の状態を加えたもの。
+/// </summary>
+/// <remarks>magic は E500ST04。</remarks>
 struct Snapshot : SnapshotV2 {
     Ce126p::State printer;
     Ce140f::CodeState disk;
@@ -1060,19 +1563,39 @@ struct Snapshot : SnapshotV2 {
 // v5 says which ROM it was taken with, so the native load itself refuses
 // another model's or another ROM's machine, and keeps a prefix whose
 // instruction has yet to run (a prefix no longer runs it within its own step).
-// 形式5：形式4 に、ROM（容量とチェックサム）と、プリフィクスの途中かを加えたもの。
+/// <summary>
+/// 形式5：形式4 に、ROM（容量とチェックサム）と、プリフィクスの途中かを加えたもの。
+/// </summary>
+/// <remarks>magic は E500ST05。今の形式で、e500_save はこの形式で書く。</remarks>
 struct SnapshotV5 : Snapshot {
+    /// <summary>romKB：ROM の容量（KB）。romSum：ROM のチェックサム（<see cref="Machine::romSum"/>）。</summary>
     uint32_t romKB, romSum;
+    /// <summary>prefixed：プリフィクスの命令がまだ実行されていなければ 1。reserved：予約（すべて 0）。</summary>
     BYTE prefixed, reserved[7];
 };
-// 今の形式のスナップショットの大きさ（バイト）。
+/// <summary>
+/// 今の形式のスナップショットの大きさ（バイト）。
+/// </summary>
+/// <remarks><see cref="e500_save"/> に渡す領域は、この大きさにする。</remarks>
+/// <returns>形式5（E500ST05）の大きさ。</returns>
 API int e500_state_size() {
     return sizeof(SnapshotV5);
 }
 // The card capacity a snapshot was taken with, read here so that the desktop
 // knows nothing of the layouts: -1 for data in no layout this build reads.
-// 状態のデータに記録された RAM カードの容量（KB、なしは 0）。知らない形式なら -1。
-// 形式の知識をここだけに置き、デスクトップ側は持たない。
+/// <summary>
+/// 状態のデータに記録された RAM カードの容量（KB、なしは 0）。知らない形式なら -1。
+/// 形式の知識をここだけに置き、デスクトップ側は持たない。
+/// </summary>
+/// <remarks>
+/// 形式は大きさと magic で決める（E500ST01・02・04・05）。デスクトップ側は、読み込む前にカードのイメージを用意するのに使う。
+/// 本体は要らない。
+/// </remarks>
+/// <param name="data">状態のデータ。</param>
+/// <param name="size">data のバイト数。</param>
+/// <returns>
+/// カードの容量（KB）。形式1 は常に 0。data が null、大きさか magic が知らない形式、容量が正しくないなら -1。
+/// </returns>
 API int e500_state_card(const BYTE *data, int size) {
     if (!data)
         return -1;
@@ -1091,7 +1614,16 @@ API int e500_state_card(const BYTE *data, int size) {
 // Whether two current snapshots hold the same machine, apart from the time it
 // has run (the cycle count and the timers' progress): a machine left off, or
 // halted with nothing changing, need not be written again.
-// 2つの状態が、動いた時間（サイクル数とタイマーの経過）のほかは同じか。同じなら書き直さなくてよい。
+/// <summary>
+/// 2つの状態が、動いた時間（サイクル数とタイマーの経過）のほかは同じか。同じなら書き直さなくてよい。
+/// </summary>
+/// <remarks>
+/// サイクル数と2つのタイマーの経過だけを 0 にして、残りをバイトごとに比べる。デスクトップ側の自動保存が使う。
+/// </remarks>
+/// <param name="a">今の形式の状態（e500_save の出力）。</param>
+/// <param name="b">比べる、今の形式の状態。</param>
+/// <param name="size">a・b のバイト数。<see cref="e500_state_size"/> と同じであること。</param>
+/// <returns>1：同じ。0：違う、a か b が null、size が今の形式の大きさでない。</returns>
 API int e500_state_same(const BYTE *a, const BYTE *b, int size) {
     if (!a || !b || size != int(sizeof(SnapshotV5)))
         return 0;
@@ -1105,16 +1637,42 @@ API int e500_state_same(const BYTE *a, const BYTE *b, int size) {
 // desktop asks these too instead of keeping its own copy of the rule. The
 // printer, and the CE-140F's part in its codes, go into the snapshot, so the
 // printer never holds one off.
-// 状態保存してよいか（CPU のエラー中や CE-140F の転送中・ファイルを開いている間は不可）。
+/// <summary>
+/// 状態保存してよいか（CPU のエラー中や CE-140F の転送中・ファイルを開いている間は不可）。
+/// </summary>
+/// <remarks>
+/// ほかにも、UART が文字を送受信している間（<see cref="SerialPort::quiescent"/>）と、カセットが再生中・録音中か
+/// 再生を待つ区間がある間は不可。<see cref="e500_save"/> も同じ規則で断る。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <returns>1：保存してよい。0：保存できない状態か、m が null。</returns>
 API int e500_can_save(Machine *m) {
     return m && !m->cpu.fault && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !m->tape.busy();
 }
 // Restoring cannot resume a CE-140F transfer or open file.
-// 状態を読み込んでよいか（CE-140F の転送中・ファイルを開いている間は不可）。
+/// <summary>
+/// 状態を読み込んでよいか（CE-140F の転送中・ファイルを開いている間は不可）。
+/// </summary>
+/// <remarks>
+/// ほかにも、UART が文字を送受信している間と、カセットが再生中・録音中か再生を待つ区間がある間は不可。
+/// CPU のエラー中でも読み込める。<see cref="e500_load"/> も同じ規則で断る。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <returns>1：読み込んでよい。0：読み込めない状態か、m が null。</returns>
 API int e500_can_load(Machine *m) {
     return m && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !m->tape.busy();
 }
-// 状態を out に保存する。size は e500_state_size と同じであること。保存できない状態なら 0。
+/// <summary>
+/// 状態を out に保存する。size は e500_state_size と同じであること。保存できない状態なら 0。
+/// </summary>
+/// <remarks>
+/// 今の形式（E500ST05）で、CPU・内部メモリ・RAM（40000〜BFFFF）・LCD・タイマー・プリンタとディスクのバス上の状態・ROM の
+/// 容量とチェックサムを書く。キー、音声、UART、カセット、CE-140F のフォルダ、プリンタの紙は入らない。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="out">書き込み先（size バイト）。</param>
+/// <param name="size">out のバイト数。<see cref="e500_state_size"/> と同じであること。</param>
+/// <returns>1：保存した。0：out が null、size が違う、<see cref="e500_can_save"/> が断る状態（m が null を含む）。</returns>
 API int e500_save(Machine *m, BYTE *out, int size) {
     if (!out || size != sizeof(SnapshotV5) || !e500_can_save(m))
         return 0;
@@ -1146,7 +1704,18 @@ API int e500_save(Machine *m, BYTE *out, int size) {
 }
 // Reads data in any layout this build knows into s, an older one brought up to
 // the current layout; false for a size or magic it does not know.
-// 状態のデータを今の形式の s に読む。古い形式（ST01・ST02・ST04）は今の形式に直す。知らない形式なら false。
+/// <summary>
+/// 状態のデータを今の形式の s に読む。古い形式（ST01・ST02・ST04）は今の形式に直す。知らない形式なら false。
+/// </summary>
+/// <remarks>
+/// 古い形式には ROM の記録がないので、m の ROM の容量とチェックサムを入れる。プリンタとディスクの状態がない形式には、
+/// 待機の状態を入れる。中身が正しいかは <see cref="snapshotFits"/> で確かめる。
+/// </remarks>
+/// <param name="m">読み込み先の本体（ROM の記録に使う。変えない）。</param>
+/// <param name="data">状態のデータ。</param>
+/// <param name="size">data のバイト数（形式を決める）。</param>
+/// <param name="s">読んだ状態の書き込み先。</param>
+/// <returns>読めたら true。大きさか magic が知らない形式なら false。</returns>
 static bool readSnapshot(const Machine *m, const BYTE *data, int size, SnapshotV5 &s) {
     // Older formats have no ROM to compare (the desktop's file checks it) and no prefix pending.
     s.romKB = uint32_t(m->romKB);
@@ -1198,7 +1767,12 @@ static bool readSnapshot(const Machine *m, const BYTE *data, int size, SnapshotV
 }
 // Whether s is a state this machine can be in: its ROM, its RAM, and every
 // field in range, so that the restore that follows cannot fail.
-// s がこの本体のありうる状態か（同じ ROM、使える RAM の容量、各項目の範囲、2つの機器の線の一致）。
+/// <summary>
+/// s がこの本体のありうる状態か（同じ ROM、使える RAM の容量、各項目の範囲、2つの機器の線の一致）。
+/// </summary>
+/// <param name="m">読み込み先の本体。</param>
+/// <param name="s">確かめる状態（<see cref="readSnapshot"/> が読んだもの）。</param>
+/// <returns>ありうる状態なら true。</returns>
 static bool snapshotFits(const Machine *m, const SnapshotV5 &s) {
     // Between steps the addressing is normal unless a prefix's instruction is
     // still to run; any other value would send every later access astray.
@@ -1221,7 +1795,16 @@ static bool snapshotFits(const Machine *m, const SnapshotV5 &s) {
            s.printer.oldXout == s.disk.oldXout && s.printer.oldBusy == s.disk.oldBusy;
 }
 // Puts the machine in state s, which snapshotFits has passed.
-// snapshotFits を通った状態 s に本体を戻す。hasLineLevels：s が線の状態を持つ形式（ST04・ST05）か。
+/// <summary>
+/// snapshotFits を通った状態 s に本体を戻す。hasLineLevels：s が線の状態を持つ形式（ST04・ST05）か。
+/// </summary>
+/// <remarks>
+/// キーを離し、音声と UART の途中を捨て、カセットの時刻を合わせ直し（録音を終え、再生を待つ区間を捨てる）、
+/// CPU のエラーを消し、LCD のドットを数え直す。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="s">戻す状態。hasLineLevels が false なら、線の状態をここで書き入れる。</param>
+/// <param name="hasLineLevels">s が線の状態を持つ形式（ST04・ST05）なら true。</param>
 static void restoreSnapshot(Machine *m, SnapshotV5 &s, bool hasLineLevels) {
     m->tape.resetTimeline(m->cpu.cycles, s.cycles);
     m->internalKB = s.internalKB;
@@ -1263,8 +1846,22 @@ static void restoreSnapshot(Machine *m, SnapshotV5 &s, bool hasLineLevels) {
     m->scanKeys();
     m->dotsResync();
 }
-// 状態を読み込む。古い形式（ST01・ST02）は今の形式に直してから読む。
-// すべて検査してから書き換えるので、不正なデータなら何も変えずに 0 を返す。
+/// <summary>
+/// 状態を読み込む。古い形式（ST01・ST02）は今の形式に直してから読む。
+/// すべて検査してから書き換えるので、不正なデータなら何も変えずに 0 を返す。
+/// </summary>
+/// <remarks>
+/// 読める形式は ST01・ST02・ST04・ST05。ST05 は ROM の容量とチェックサムが違えば断る。内蔵 RAM と RAM カードの容量は、
+/// 状態に記録された値になる。読み込むと、キーを離し、音声と UART の途中を捨て、カセットの録音を終えて再生を待つ区間を捨て、
+/// CPU のエラーを消す。
+/// </remarks>
+/// <param name="m">本体。</param>
+/// <param name="data">状態のデータ（e500_save の出力か、古い形式）。</param>
+/// <param name="size">data のバイト数（形式を決める）。</param>
+/// <returns>
+/// 1：読み込んだ。0：data が null、<see cref="e500_can_load"/> が断る状態（m が null を含む）、知らない形式、
+/// この本体でありえない状態（別の ROM、使えない容量、範囲の外の値）。0 のときは何も変えない。
+/// </returns>
 API int e500_load(Machine *m, const BYTE *data, int size) {
     if (!data || !e500_can_load(m))
         return 0;

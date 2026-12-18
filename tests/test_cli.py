@@ -1,4 +1,9 @@
-"""コマンドライン（pokecom-e500）と MCP サーバーのテスト。src/cli をビルドしたものを使う。"""
+"""コマンドライン（pokecom-e500）と MCP サーバーのテスト。src/cli をビルドしたものを使う。
+
+使うのは src/cli/bin/Release/net10.0 の pokecom-e500（環境変数 POKECOM_CLI があればそのパス）と、
+app/rom の ROM（PC-E500(7.2).ROM があればそれ、なければ最初のもの）。
+実行：py tests/test_cli.py
+"""
 
 import base64, json, os, pathlib, shutil, subprocess, tempfile, unittest, wave
 
@@ -20,7 +25,21 @@ PNG = b'\x89PNG\r\n\x1a\n'
 
 
 def cli(*args, text=None, rom=ROM):
-    """Runs pokecom-e500; returns (exit code, output, errors)."""
+    """Runs pokecom-e500; returns (exit code, output, errors).
+
+    pokecom-e500 を 1 回実行する。help・version 以外のコマンドには --rom を、どのコマンドにも --lang en を付ける。
+
+    Args:
+        *args (str): コマンドと引数（'exec', 'PRINT 1' など）。
+        text (str | None): 標準入力に渡す文字列。None なら何も渡さない。
+        rom (Path | str | None): --rom に渡す ROM。None なら --rom を付けない。
+
+    Returns:
+        tuple[int, str, str]: 終了コード、標準出力、標準エラー出力（UTF-8 で読んだもの）。
+
+    Raises:
+        subprocess.TimeoutExpired: 120 秒で終わらなかったとき。
+    """
     extra = ['--rom', str(rom)] if rom and args and args[0] not in ('help', 'version') else []
     result = subprocess.run(
         [str(EXE), *args, *extra, '--lang', 'en'], input=text, capture_output=True, encoding='utf-8', timeout=120
@@ -29,7 +48,17 @@ def cli(*args, text=None, rom=ROM):
 
 
 def saved_bin(address, data):
-    """A BIN with the SAVE M header."""
+    """A BIN with the SAVE M header.
+
+    SAVE M の 16 バイトのヘッダー（実行アドレスなしの FF FF FF）を付けた BIN を作る。
+
+    Args:
+        address (int): 開始アドレス（24 ビット）。
+        data (bytes): 中身。
+
+    Returns:
+        bytes: ヘッダーと中身。
+    """
     return (
         bytes([0xFF, 0, 6, 1, 0x10])
         + len(data).to_bytes(3, 'little')
@@ -40,21 +69,45 @@ def saved_bin(address, data):
 
 
 class Folder(unittest.TestCase):
+    """テストごとに新しい一時フォルダ（self.dir）を使うテストの土台。フォルダはテストの後で消す。"""
+
     def setUp(self):
+        """一時フォルダを作り、self.dir に入れる。"""
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.dir = pathlib.Path(temp.name)
 
     def path(self, name):
+        """一時フォルダの中のファイルのパス。
+
+        Args:
+            name (str): ファイル名。
+
+        Returns:
+            str: self.dir / name の文字列。
+        """
         return str(self.dir / name)
 
     def script(self, text, *args, code=0, rom=ROM):
+        """script - でスクリプトを標準入力から実行し、終了コードを確かめる。
+
+        Args:
+            text (str): スクリプト（1 行 1 コマンド）。
+            *args (str): script に付けるオプション（'--disk', フォルダ など）。
+            code (int): 期待する終了コード。違えばテストの失敗。
+            rom (Path | str | None): --rom に渡す ROM。
+
+        Returns:
+            str: code が 0 なら標準出力、それ以外なら標準エラー出力。
+        """
         got, out, err = cli('script', '-', *args, text=text, rom=rom)
         self.assertEqual(got, code, out + err)
         return out if code == 0 else err
 
 
 class WhereTheRomIs(Folder):
+    """--rom を付けないときに選ばれる ROM。"""
+
     def test_first_folder_then_newest_version(self):
         """The first folder with a ROM wins, and in it the newest PC-E500, by number."""
         folders = [self.dir / 'now' / 'rom', self.dir / 'data' / 'PockeComE500' / 'rom']
@@ -62,6 +115,7 @@ class WhereTheRomIs(Folder):
         env['LOCALAPPDATA'] = env['XDG_DATA_HOME'] = str(self.dir / 'data')
 
         def chosen():
+            """--rom なしで info を実行し、選ばれた ROM の行（'ROM:' で始まる行）を返す。"""
             result = subprocess.run(
                 [str(EXE), 'info', '--lang', 'en'],
                 cwd=folders[0].parent,
@@ -73,6 +127,7 @@ class WhereTheRomIs(Folder):
             return next(line for line in result.stdout.splitlines() if line.startswith('ROM:'))
 
         def put(folder, *names):
+            """folder を作り、試験の ROM を names の名前で写す。"""
             folder.mkdir(parents=True, exist_ok=True)
             for name in names:
                 shutil.copy(ROM, folder / name)
@@ -88,10 +143,21 @@ class WhereTheRomIs(Folder):
 
 
 class BinCall(Folder):
+    """BIN を読み込むときの CALL する番地（ヘッダーの実行アドレス、推定、--call）と、ROM の種類の判定。"""
+
     # MV A,5Ah / MV [BF810h],A / RC / RETF, at BF800h.
     CODE = bytes([0x08, 0x5A, 0xA8, 0x10, 0xF8, 0x0B, 0x9F, 0x07])
 
     def write(self, name, run=None):
+        """CODE を BF800h に置く BIN を一時フォルダに書く。
+
+        Args:
+            name (str): ファイル名。
+            run (int | None): ヘッダーに書く実行アドレス。None なら実行アドレスなし（FF FF FF）。
+
+        Returns:
+            str: 書いたファイルのパス。
+        """
         data = saved_bin(0xBF800, self.CODE)
         # Bytes 11-13 of the header hold the run address.
         # ヘッダーの 11〜13 バイト目が実行アドレス。
@@ -124,6 +190,8 @@ class BinCall(Folder):
 
 
 class Manual(unittest.TestCase):
+    """docs のマニュアル（17_CLI_REFERENCE.md）が、コマンドのヘルプと合っているか。"""
+
     def test_reference_holds_every_command(self):
         """The manual's command reference has every command, with every argument, in both languages."""
         overview = cli('help')[1].split('Commands')[1].split('On one machine')[0]
@@ -146,38 +214,47 @@ class Manual(unittest.TestCase):
 
 
 class CommandLine(Folder):
+    """1 回ずつ実行するコマンド（exec・run・type など）と、その終了コード・エラー・ヘルプ。"""
+
+    # exec で 1 行を実行し、答え（408）を出力する。
     def test_exec(self):
         code, out, err = cli('exec', 'PRINT 12*34')
         self.assertEqual((code, out.split()[-2], err), (0, '408', ''))
 
+    # run - で標準入力のプログラム（CRLF・空行を含む）を実行し、PRINT と LPRINT の出力を分けて出す。
     def test_run_with_print_lprint_and_blank_lines(self):
         code, out, _ = cli('run', '-', text='10 FOR I=1 TO 3\r\n20 PRINT I*I\n\n30 LPRINT "N=";I\n40 NEXT I\n')
         self.assertEqual(code, 0)
         self.assertEqual(out.split('Printed:')[0].split()[:3], ['1', '4', '9'])
         self.assertEqual(out.split('Printed:\n')[1].split('\n')[:3], ['N= 1', 'N= 2', 'N= 3'])
 
+    # プログラムの中の記号と半角カナが、そのまま表示される。
     def test_run_signs_and_kana(self):
         # Through LOAD, so the characters are the machine's codes and not keys.
         code, out, _ = cli('run', '-', text='10 PRINT "a!#$%&\'()<>?@[]^_{}ｱｲｳ"\n')
         self.assertEqual(code, 0)
         self.assertIn('a!#$%&\'()<>?@[]^_{}ｱｲｳ', out)
 
+    # type でキーから打った記号が、すべて画面に出る。
     def test_type_every_sign(self):
         signs = '!"#$%&\'()*+,-./:;<=>?@[]^_{}~'
         code, out, _ = cli('type', signs)
         self.assertEqual(code, 0)
         self.assertIn(signs, out)
 
+    # --program でプログラムを、--input で INPUT への答えを渡せる（\n で改行）。
     def test_run_with_input_and_program_text(self):
         code, out, _ = cli('run', '--program', '10 INPUT "NAME";A$\\n20 PRINT "HI ";A$', '--input', 'BOB\\n')
         self.assertEqual(code, 0)
         self.assertIn('HI BOB', out)
 
+    # --seconds の間に終わらないプログラムは、終了コード 3 で止める。
     def test_not_ended(self):
         code, _, err = cli('run', '-', '--seconds', '2', text='10 GOTO 10\n')
         self.assertEqual(code, 3)
         self.assertIn('did not end', err)
 
+    # BASIC のエラーは終了コード 4 で、メッセージと行番号を出す。プログラムが表示した同じ文字や ON ERROR はエラーにしない。
     def test_basic_errors_have_a_code(self):
         for text, word in [
             ('10 GOTO 99\n', 'Undefined line in 10'),
@@ -206,12 +283,14 @@ class CommandLine(Folder):
             cli('run', '-', text='10 ON ERROR GOTO 100\n20 A=1/0\n30 END\n100 PRINT "OK"\n110 END\n')[0], 0
         )
 
+    # 行番号のない行、空のプログラム、本体にない文字は、終了コード 1 で断る。
     def test_bad_programs(self):
         for text, word in [('PRINT 1\n', 'no line number'), ('', 'empty'), ('10 PRINT "漢"\n', 'does not have')]:
             code, _, err = cli('run', '-', text=text)
             self.assertEqual(code, 1, text)
             self.assertIn(word, err)
 
+    # 使い方の誤りは終了コード 1 か 2 で、スタックトレースを出さない。ヘルプにはすべてのコマンドがある。
     def test_usage(self):
         for args in [
             ('fly',),
@@ -272,6 +351,7 @@ class CommandLine(Folder):
         ]:
             self.assertIn('  ' + name, overview)
 
+    # --json で、終了コード・画面の文字・表示シンボルを JSON で出す。
     def test_json(self):
         code, out, _ = cli('exec', 'PRINT 6*7', '--json')
         answer = json.loads(out)
@@ -279,6 +359,7 @@ class CommandLine(Folder):
         self.assertIn('42', ' '.join(answer['screen']).split())
         self.assertIn('RUN', answer['symbols'])
 
+    # --state のファイルで、変数とプログラムが次の実行に続く。--png で 960×128 の画面の PNG を書く。
     def test_state_goes_on(self):
         state, png = self.path('s.e500state'), self.dir / 's.png'
         self.assertEqual(cli('exec', 'A=77', '--state', state)[0], 0)
@@ -301,6 +382,7 @@ class CommandLine(Folder):
         counts = dict((colour, count) for count, colour in Image.open(png).convert('RGB').getcolors())
         self.assertGreater(counts[(53, 75, 48)], 100)
 
+    # app/rom のすべての ROM で、32KB と 256KB の RAM でプログラムを実行でき、エラー、機械語の領域、オールリセットも働く。
     def test_every_rom_and_ram(self):
         for rom in ROMS:
             for ram in ('32', '256'):
@@ -320,6 +402,9 @@ class CommandLine(Folder):
 
 
 class Scripts(Folder):
+    """script で 1 台の本体に続けて送るコマンド。"""
+
+    # スクリプトのコメント・空行・引用符、知らないコマンドや閉じない引用符の行番号、BASIC のエラーでの打ち切り。
     def test_words_and_comments(self):
         out = self.script('# a comment\n\nexec "PRINT 1+1"   # another\n  wait 0.5\n')
         self.assertIn('2', out.split())
@@ -331,6 +416,7 @@ class Scripts(Folder):
         self.assertIn('Syntax error', self.script(failing, code=4))
         self.assertFalse((self.dir / 'c.ram').exists())
 
+    # key-down で押したままのキーを INKEY$ が読み、wait-text が画面の文字を待つ（来なければ終了コード 3）。
     def test_keys_held_and_text_awaited(self):
         program = (
             "10 A$=INKEY$:IF A$=CHR$ 0 OR A$=CHR$ 13 THEN 10"
@@ -347,9 +433,19 @@ class Scripts(Folder):
         self.assertIn('did not come up', self.script('wait-text NEVER --seconds 1\n', code=3))
 
     def save(self, name, text):
+        """text を UTF-8 で一時フォルダの name に書く。
+
+        Args:
+            name (str): ファイル名。
+            text (str): 中身。
+
+        Returns:
+            str: 書いたファイルのパス。
+        """
         (self.dir / name).write_text(text, encoding='utf-8')
         return self.path(name)
 
+    # プログラムの読み込み、テキストと本体の形式（--saved）での書き出し、本体の形式からの読み込み。
     def test_program_in_and_out(self):
         bas, out_text, out_saved = self.path('a.bas'), self.dir / 'o.txt', self.dir / 'o.bas'
         (self.dir / 'a.bas').write_text('10 REM ｶﾅ ¥\n20 PRINT "HELLO"\n', encoding='utf-8')
@@ -367,6 +463,7 @@ class Scripts(Folder):
         self.assertIn('20 PRINT "HELLO"', out)
         self.assertIn('no program', self.script('program\n'))
 
+    # 機械語の BIN の読み込み（領域の確保、使用中や RAM のない番地の拒否）、load-bin と save-bin。
     def test_machine_code(self):
         # MV A,5 / MV [BE100],A / RETF at BE000.
         code = bytes([0x08, 0x05, 0xA8, 0x00, 0xE1, 0x0B, 0x07])
@@ -397,6 +494,7 @@ class Scripts(Folder):
         # A machine of 256KB has it.
         self.script(f'load "{self.path("n.bin")}"\nmemory A0000 7\n', '--ram', '256')
 
+    # レジスタ・内部メモリ・メモリの表示と書き換え、RAM の配置。ROM や範囲外への書き込みは断る。
     def test_debugger(self):
         out = self.script(
             'registers\nset-register X 12345\nregisters\nimem\npoke-imem 10 AB CD\n'.replace('AB CD', '"AB CD"')
@@ -417,6 +515,7 @@ class Scripts(Folder):
         ]:
             self.script(bad + '\n', code=1)
 
+    # CE-140F のフォルダとのファイルのやりとり、本体からの保存、書き込み禁止、外したとき。
     def test_drive(self):
         (self.dir / 'in.dat').write_bytes(b'12345')
         drive = self.dir / 'drive'
@@ -482,6 +581,7 @@ class Scripts(Folder):
         self.assertIn('177  2', out)
         self.script('sio-send\n', code=1)
 
+    # CE-140F の失敗（ファイルがない、書き込み禁止など）が、すべての ROM で BASIC のエラーになる。
     def test_drive_errors(self):
         # The ROM makes BASIC errors of the drive's statuses; FFh passed for success, and LOAD never ended.
         drive = self.dir / 'X'
@@ -513,6 +613,7 @@ class Scripts(Folder):
         self.assertIn('File not found in 10', errors)
         self.assertEqual(sorted(path.name for path in drive.iterdir()), ['A.BAS', 'B.BAS', 'EMPTY.BAS'])
 
+    # RAM カードのファイルの作成と、動いている本体への抜き差し（内蔵 RAM は残る）。
     def test_card(self):
         card = self.path('c.ram')
         self.assertEqual(cli('card-create', card, '64')[0], 0)
@@ -530,6 +631,7 @@ class Scripts(Folder):
         self.assertEqual(out.count('BD000: 77'), 2)
         self.assertIn('RAM card: none', out)
 
+    # configure での RAM とプリンタの切り替え、printed の書き出し（テキストと PNG）、paper-cut。
     def test_configure_and_printer(self):
         out = self.script('configure --ram 128\nexec "PRINT 7*6"\nconfigure --printer off\ninfo\n')
         self.assertIn('Internal RAM: 128KB', out)
@@ -555,6 +657,7 @@ class Scripts(Folder):
         self.assertEqual((self.dir / 'p.png').read_bytes()[:8], PNG)
         self.script('configure --ram 33\n', code=1)
 
+    # record で 48kHz・16 ビット・モノラルの WAV を書き、BEEP のときだけ音が入る。
     def test_sound(self):
         self.script(
             f'record "{self.path("b.wav")}" --line "BEEP 1" --seconds 1\nrecord "{self.path("q.wav")}" --seconds 1\n'
@@ -568,6 +671,7 @@ class Scripts(Folder):
             changes = sum(before != after for before, after in zip(samples, samples[1:]))
             self.assertEqual(changes > 500, sounding, f'{name}: {changes}')
 
+    # リセット、オールリセット（no・yes・問い合わせ）、OFF キー、オートパワーオフ。
     def test_resets_and_power(self):
         out = self.script(
             'exec "A=5"\nreset\nkey BASIC\nexec "PRINT A"\n'
@@ -586,6 +690,7 @@ class Scripts(Folder):
         self.assertIn('Power: on', self.script('wait 700\ninfo\n'))
         self.assertIn('Power: off', self.script('configure --auto-power-off on\nwait 700\ninfo\n'))
 
+    # save-state と load-state で変数が戻り、その状態ファイルを --state で使える。
     def test_states(self):
         state = self.path('a.e500state')
         out = self.script(f'exec "Z=5"\nsave-state "{state}"\nexec "Z=6"\nload-state "{state}"\nexec "PRINT Z+100"\n')
@@ -594,7 +699,10 @@ class Scripts(Folder):
 
 
 class Client:
+    """pokecom-e500 mcp を起動し、標準入出力で JSON-RPC の 1 行ずつのやりとりをする MCP のクライアント。"""
+
     def __init__(self):
+        """試験の ROM で MCP サーバーを起動する（終わったら close() を呼ぶ）。"""
         self.process = subprocess.Popen(
             [str(EXE), 'mcp', '--rom', str(ROM), '--lang', 'en'],
             stdin=subprocess.PIPE,
@@ -604,10 +712,27 @@ class Client:
         self.last_id = 0
 
     def send(self, line):
+        """1 行をサーバーに送る（答えは読まない）。
+
+        Args:
+            line (str): 送る行（改行なし）。
+        """
         self.process.stdin.write(line + '\n')
         self.process.stdin.flush()
 
     def ask(self, method, **params):
+        """要求を 1 つ送り、その答えを読む。
+
+        Args:
+            method (str): メソッドの名前（'tools/call' など）。
+            **params: 要求の params。
+
+        Returns:
+            dict: 答えの JSON（result か error を持つ）。
+
+        Raises:
+            AssertionError: 答えの id が送った要求の id と違うとき。
+        """
         self.last_id += 1
         self.send(json.dumps({'jsonrpc': '2.0', 'id': self.last_id, 'method': method, 'params': params}))
         result = self.read()
@@ -615,13 +740,39 @@ class Client:
         return result
 
     def read(self):
-        """The server's next answer line, as JSON."""
+        """The server's next answer line, as JSON.
+
+        サーバーの次の 1 行を読み、JSON として返す。
+
+        Returns:
+            dict | list: 読んだ JSON。
+        """
         return json.loads(self.process.stdout.readline())
 
     def call(self, tool, **arguments):
+        """ツールを呼ぶ（tools/call）。
+
+        Args:
+            tool (str): ツールの名前（'run'、'exec' など）。
+            **arguments: ツールに渡す引数。
+
+        Returns:
+            dict: 答えの result（content と、失敗なら isError）。
+
+        Raises:
+            KeyError: 答えに result がない（JSON-RPC のエラーだった）とき。
+        """
         return self.ask('tools/call', name=tool, arguments=arguments)['result']
 
     def close(self):
+        """標準入力を閉じてサーバーを終わらせ、終わるのを最大 20 秒待つ。
+
+        Returns:
+            int: サーバーの終了コード。
+
+        Raises:
+            subprocess.TimeoutExpired: 20 秒で終わらなかったとき。
+        """
         self.process.stdin.close()
         code = self.process.wait(20)
         self.process.stdout.close()
@@ -629,17 +780,30 @@ class Client:
 
 
 class McpServer(Folder):
+    """MCP サーバー（pokecom-e500 mcp）のテスト。テストごとにサーバーを起動し、終わりに終了コード 0 で閉じるか確かめる。"""
+
     def setUp(self):
+        """一時フォルダを作り、MCP サーバーを起動する。"""
         super().setUp()
         self.client = Client()
 
     def tearDown(self):
+        """サーバーを閉じ、終了コードが 0 か確かめる。"""
         self.assertEqual(self.client.close(), 0)
 
     def text(self, result):
+        """ツールの答えが失敗でないことを確かめ、最初の文字を返す。
+
+        Args:
+            result (dict): Client.call の答え。
+
+        Returns:
+            str: content の最初の要素の text。
+        """
         self.assertFalse(result.get('isError'), result)
         return result['content'][0]['text']
 
+    # initialize の版の取り決め、通知、ping、知らないメソッド・ツール、壊れた JSON への JSON-RPC のエラー。
     def test_handshake_and_errors(self):
         result = self.client.ask(
             'initialize', protocolVersion='2025-03-26', capabilities={}, clientInfo={'name': 't', 'version': '1'}
@@ -658,6 +822,7 @@ class McpServer(Folder):
         self.client.send('[1]')
         self.assertEqual(self.client.read()['error']['code'], -32600)
 
+    # ヘルプにあるコマンドがすべてツールにあり、どのツールにも説明と正しい入力の形がある。
     def test_every_command_is_a_tool(self):
         tools = {tool['name']: tool for tool in self.client.ask('tools/list')['result']['tools']}
         for tool in tools.values():
@@ -669,6 +834,7 @@ class McpServer(Folder):
         self.assertEqual(set(tools) - commands, {'start', 'key_down', 'key_up'})
         self.assertEqual(commands - set(tools), set())
 
+    # run でプログラムを実行し、screen で画面の文字と PNG を返す。次の run は前のプログラムを置き換える。
     def test_run_and_screen(self):
         out = self.text(self.client.call('run', program='10 INPUT N\n20 PRINT N*N\n30 LPRINT "OK"', input='12'))
         self.assertIn('144', out)
@@ -685,11 +851,13 @@ class McpServer(Folder):
         self.assertIn('OK', self.text(self.client.call('printed')))
         self.assertIn('BASIC error: Undefined line in 10', self.text(self.client.call('run', program='10 GOTO 5')))
 
+    # 終わらないプログラムは動いたまま答えを返し、次の exec の前に止める。
     def test_running_program_is_stopped(self):
         self.assertIn('did not end', self.text(self.client.call('run', program='10 GOTO 10', seconds=1)))
         self.assertIn('BUSY', self.text(self.client.call('wait', seconds=0.1)))
         self.assertIn('9', self.text(self.client.call('exec', line='PRINT 4+5')).split())
 
+    # start・key・type・poke・memory・save_state・load_state のツール。
     def test_keys_memory_start_and_state(self):
         self.assertIn('Internal RAM: 64KB', self.text(self.client.call('start', ram=64)))
         self.assertIn('ABC', self.text(self.client.call('key', keys=['a', 'B', 'c'])))
@@ -709,6 +877,7 @@ class McpServer(Folder):
         self.assertIn('64KB', self.text(self.client.call('start')))
         self.assertIn('100', self.text(self.client.call('exec', line='PRINT Z+100')).split())
 
+    # 間違った引数は isError の答えで理由を伝え、サーバーはその後も動く。
     def test_refusals_are_told(self):
         for tool, arguments, word in [
             ('run', {}, 'program'),

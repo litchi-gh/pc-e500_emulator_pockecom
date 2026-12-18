@@ -16,6 +16,13 @@ SAVEM ファイルの先頭には 16 バイトのヘッダが付く:
     main : 0xC0000-0xFFFFF の 256KB (PC-E500 標準。本エミュレータが読める形式)
     full : 0x20000-0x3FFFF (128KB) + 0xC0000-0xFFFFF (256KB) の 384KB
            (PC-E650 / PC-U6000 用。拡張 ROM を先頭に置く)
+
+使い方:
+    py tools/merge_savem_rom.py S3A.ROM S3B.ROM -o "PC-E650(8.5).ROM"
+    py tools/merge_savem_rom.py S3A.ROM --info      (ヘッダを表示するだけ)
+    py tools/merge_savem_rom.py S3A.ROM --strip     (ヘッダを取り除いて上書き)
+
+終了コードは、成功で 0、SAVEM でないファイルや大きさの合わないファイルで 1、引数の誤りで 2。
 """
 
 import argparse, hashlib, sys
@@ -36,6 +43,23 @@ def parse_savem(path):
     """SAVEM ファイルを読み、ヘッダー・開始アドレス・長さ・データ・警告の辞書を返す。
 
     16バイトより短ければ ValueError。見慣れないヘッダーや長さの食い違いは warn に入れて返す。
+
+    Args:
+        path (str): SAVEM のファイル。
+
+    Returns:
+        dict: 次のキーを持つ辞書。
+            path (str): path のまま。
+            header (bytes): 先頭 16 バイト。
+            start (int): ヘッダーの開始アドレス（8〜10 バイト目）。
+            length (int): ヘッダーのデータ長（5〜7 バイト目）。
+            payload (bytes): ヘッダーの後ろのデータ（実際の長さ）。
+            warn (list[str]): 警告。先頭が FFh でないか 4 バイト目が 10h でないとき、
+                データ長と実際の長さが違うときに入る。なければ空。
+
+    Raises:
+        ValueError: ファイルが 16 バイトより短いとき。
+        OSError: ファイルが読めないとき。
     """
     data = open(path, "rb").read()
     if len(data) < HEADER_LEN:
@@ -53,7 +77,11 @@ def parse_savem(path):
 
 
 def describe(f):
-    """ダンプ1つのヘッダー・範囲・FFh の割合・警告を表示する。"""
+    """ダンプ1つのヘッダー・範囲・FFh の割合・警告を表示する。
+
+    Args:
+        f (dict): parse_savem が返した辞書。
+    """
     payload = f["payload"]
     ff_count = sum(1 for byte in payload if byte == 0xFF)
     print(f"{f['path']}")
@@ -67,7 +95,15 @@ def describe(f):
 
 
 def gaps(covered, regions):
-    """未取得アドレスを連続範囲にまとめて返す。"""
+    """未取得アドレスを連続範囲にまとめて返す。
+
+    Args:
+        covered (dict[int, bool]): 取得したアドレス（値が True のもの）。
+        regions (list[tuple[int, int]]): レイアウトの範囲（開始アドレス, 大きさ）の並び。
+
+    Returns:
+        list[tuple[int, int]]: 未取得の範囲（最初のアドレス, 最後のアドレス）。両端を含む。なければ空。
+    """
     out = []
     for base, size in regions:
         end = base + size
@@ -87,7 +123,15 @@ def gaps(covered, regions):
 
 
 def image_offset(regions, address):
-    """address が ROM イメージの何バイト目に入るか（レイアウトの範囲外なら None）。"""
+    """address が ROM イメージの何バイト目に入るか（レイアウトの範囲外なら None）。
+
+    Args:
+        regions (list[tuple[int, int]]): レイアウトの範囲（開始アドレス, 大きさ）の並び（イメージの中の順）。
+        address (int): CPU のアドレス。
+
+    Returns:
+        int | None: イメージの先頭からのオフセット（バイト）。どの範囲にも入らなければ None。
+    """
     offset = 0
     for base, size in regions:
         if base <= address < base + size:
@@ -97,7 +141,13 @@ def image_offset(regions, address):
 
 
 def parse_args():
-    """コマンドラインの引数を読む。"""
+    """コマンドラインの引数を読む。
+
+    SAVEM のファイルも --main-rom もなければ、使い方を表示して終了コード 2 で終わる（argparse の error）。
+
+    Returns:
+        argparse.Namespace: files・output・layout・base・main_rom・fill・info・strip・force。
+    """
     ap = argparse.ArgumentParser(description="SAVEM 形式の S3 ダンプを結合する")
     ap.add_argument("files", nargs="*", help="S3A.ROM S3B.ROM ... (16バイトSAVEMヘッダ付き)")
     ap.add_argument("-o", "--output", help="出力する ROM イメージ")
@@ -129,7 +179,13 @@ def parse_args():
 
 
 def report_odd_files(odd):
-    """SAVEM のダンプに見えないファイルを、エラーとして表示する。"""
+    """SAVEM のダンプに見えないファイルを、エラーとして表示する。
+
+    各ファイルの警告と、--force で続けられることを標準エラー出力に書く。
+
+    Args:
+        odd (list[dict]): 警告のある parse_savem の辞書。
+    """
     for f in odd:
         print(f"エラー: {f['path']}: " + " / ".join(f["warn"]), file=sys.stderr)
     print(
@@ -139,7 +195,13 @@ def report_odd_files(odd):
 
 
 def strip_headers(files):
-    """各入力ファイルを、SAVEM のヘッダーを除いたデータで上書きする。"""
+    """各入力ファイルを、SAVEM のヘッダーを除いたデータで上書きする。
+
+    元のファイルは残らない。2 回目に呼ぶとデータの先頭 16 バイトを失うので、main が警告のあるファイルを先に止める。
+
+    Args:
+        files (list[dict]): parse_savem の辞書。
+    """
     for f in files:
         open(f["path"], "wb").write(f["payload"])
         print(
@@ -149,7 +211,18 @@ def strip_headers(files):
 
 
 def main():
-    """コマンドライン：ダンプを読み、レイアウトに並べて ROM イメージを書き出す。"""
+    """コマンドライン：ダンプを読み、レイアウトに並べて ROM イメージを書き出す。
+
+    取得した範囲・未取得の範囲・ファイル間の食い違いを表示し、-o があればイメージとその SHA-256 を書く。
+    --info なら表示だけ、--strip ならヘッダーを除いて上書きするだけで終わる。
+
+    Returns:
+        int: 終了コード。0 は成功。1 は SAVEM に見えないファイルがあって --force がないとき、
+        --base の大きさがレイアウトと違うとき、--main-rom が 256KB でないとき。
+
+    Raises:
+        ValueError: 16 バイトより短いファイルがあるとき（parse_savem から）。
+    """
     args = parse_args()
     files = [parse_savem(p) for p in args.files]
     for f in files:

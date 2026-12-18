@@ -15,6 +15,10 @@ internal static class BinaryTransfer
     /// <param name="start">書き込み先の先頭アドレス</param>
     /// <param name="length">データの長さ</param>
     /// <returns>ヘッダーがあったか</returns>
+    /// <remarks>
+    /// 先頭が FF 00 06 01 10 で、ヘッダーの長さが 1 以上でファイルの残りと一致し、先頭アドレスが FFFFFh 以下のときだけ true。
+    /// false のときは <paramref name="start"/> と <paramref name="length"/> は意味を持たない。
+    /// </remarks>
     internal static bool TryReadHeader(byte[] file, out int start, out int length) {
         start = length = 0;
         if (file.Length < HeaderLength)
@@ -29,6 +33,7 @@ internal static class BinaryTransfer
     // writes it (checked on the CE-140F of the emulator); FF FF FF when none was given.
     /// <summary>SAVEM ヘッダーに書かれた実行アドレス（SAVE M の4つ目の引数）。なければ null。</summary>
     /// <param name="file">ヘッダー付きのファイルの中身</param>
+    /// <returns>実行アドレス（00000h〜FFFFFh）。ヘッダーがない、FFFFFFh（指定なし）、FFFFFh を超えるなら null。</returns>
     internal static int? ExecAddress(byte[] file) {
         if (!TryReadHeader(file, out _, out _))
             return null;
@@ -42,6 +47,9 @@ internal static class BinaryTransfer
     /// <param name="address">書き込み先（useHeader なら無視してヘッダーの値）</param>
     /// <param name="useHeader">SAVEM ヘッダーのアドレスを使うか</param>
     /// <returns>書き込んだ先頭アドレスとバイト数</returns>
+    /// <exception cref="InvalidDataException"><paramref name="useHeader"/> なのにヘッダーがない、または書く中身が空。</exception>
+    /// <exception cref="ArgumentOutOfRangeException">範囲が 00000h〜FFFFFh に収まらない。</exception>
+    /// <remarks>範囲に RAM 以外を含めば、<see cref="Core.Write"/> の例外がそのまま出る（何も書かない）。</remarks>
     internal static (int Address, int Length) Load(Core core, byte[] file, int address, bool useHeader) {
         byte[] payload = file;
         if (useHeader) {
@@ -62,6 +70,8 @@ internal static class BinaryTransfer
     /// <param name="address">先頭アドレス</param>
     /// <param name="length">バイト数</param>
     /// <param name="withHeader">SAVEM ヘッダーを付けるか</param>
+    /// <returns>ファイルの中身。ヘッダー付きなら、先頭に 16 バイトのヘッダー（実行アドレスは FFFFFFh＝指定なし）。</returns>
+    /// <exception cref="ArgumentOutOfRangeException">長さが 0 以下、または範囲が 00000h〜FFFFFh に収まらない。</exception>
     internal static byte[] Save(Core core, int address, int length, bool withHeader) {
         if (length <= 0 || address < 0 || address > 0xfffff || length > 0x100000 - address)
             throw new ArgumentOutOfRangeException(nameof(length), L.T(

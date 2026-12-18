@@ -204,6 +204,18 @@ internal static class CaseArt
     internal const double PjWidth = 107.5;
 
     /// <summary>なぞった印 art（幅 width）を、left〜right・top〜bottom に合わせて描く。</summary>
+    /// <remarks>
+    /// 横は <paramref name="width"/> を right - left に、縦は高さ 100 を bottom - top に、別々に伸ばす。
+    /// 座標は PocketView の仮想の座標（呼ぶ側が変換をかけてある）。
+    /// </remarks>
+    /// <param name="g">描く先。</param>
+    /// <param name="art">なぞった印（<see cref="Sharp"/>、<see cref="Coop"/> など）。</param>
+    /// <param name="width">印の幅（高さを 100 として。<see cref="SharpWidth"/> など、印と組の定数）。</param>
+    /// <param name="left">左端。</param>
+    /// <param name="right">右端。</param>
+    /// <param name="top">上端。</param>
+    /// <param name="bottom">下端。</param>
+    /// <param name="colour">塗る色。</param>
     internal static void Draw(DrawingContext g, Geometry art, double width, double left, double right, double top,
         double bottom, Avalonia.Media.Color colour) {
         // The art is traced 100 high (see the top of the file).

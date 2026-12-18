@@ -14,6 +14,9 @@ namespace PokeCom;
 /// <summary>Core.Register に渡すレジスタの番号。</summary>
 file static class RegisterId
 {
+    /// <summary>
+    /// 各レジスタの番号（ネイティブの REGNAME の値。<see cref="Core.Register"/> に渡す）。
+    /// </summary>
     internal const int A = 0, IL = 1, BA = 2, I = 3, X = 4, Y = 5, U = 7, S = 8, PC = 9, F = 10;
 }
 
@@ -26,27 +29,78 @@ internal sealed class HexPane : Control
     // takes GroupChars: "XX " for each byte, " : " and the checksum, and "  - " before the next group.
     // 1行は番地（空白とで HexStart 文字）、続けて Group バイトずつの組。組は GroupChars 文字：
     // 1バイトに "XX "、" : " とチェックサム、次の組との間の "  - "。
+    /// <summary>
+    /// 1行の並び：16進の始まる文字の位置、1組の文字数、1組のバイト数。
+    /// </summary>
     const int HexStart = 7, GroupChars = 32, Group = 8;
+    /// <summary>
+    /// 文字の大きさ（ポイント。等幅の書体）。
+    /// </summary>
     const double TextSize = 13;
+    /// <summary>
+    /// 今のコアを返す（ROM がなければ null）。
+    /// </summary>
     readonly Func<Core?> read;
+    /// <summary>
+    /// 横に置く縦のスクロールバー（1 目盛りが 1 行）。
+    /// </summary>
     readonly ScrollBar scroll;
+    /// <summary>
+    /// 等幅の1文字の幅と、1行の高さ（論理ピクセル。作ったときに測る）。
+    /// </summary>
     readonly double charWidth, lineHeight;
+    /// <summary>
+    /// 1行のバイト数（16 か 8）、表示の先頭の番地、カーソルの番地（-1 ならなし）、
+    /// 書き換える桁（0 が上、1 が下）、打った上の桁（待っていなければ -1）。
+    /// </summary>
     int columns = 16, address, cursor = -1, nibble, pending = -1;
+    /// <summary>
+    /// 表示している範囲のメモリの内容（ROM がなければ空）。
+    /// </summary>
     byte[] data = [];
+    /// <summary>
+    /// <see cref="data"/> の各バイトの種類（RAM・ROM・未定義。色分けに使う）。
+    /// </summary>
     MemoryKind[] kinds = [];
     /// <summary>data を読んだコア。</summary>
     Core? shownCore;
+    /// <summary>
+    /// 案内や結果の文を知らせる（書き換えたバイト、書き換えられない理由など）。デバッグウィンドウが下の帯に出す。
+    /// </summary>
     internal event Action<string>? Note;
+    /// <summary>
+    /// 表示の位置かカーソルが動いたことを知らせる。
+    /// </summary>
     internal event Action? Moved;
+    /// <summary>
+    /// 表示の先頭の番地（1行のバイト数の倍数）。
+    /// </summary>
     internal int Address => address;
+    /// <summary>
+    /// カーソルの番地（カーソルがなければ -1）。
+    /// </summary>
     internal int Caret => cursor;
     /// <summary>テスト用：打った上の桁（待っていなければ -1）、スクロールバーの位置とその最大、1行の高さ。</summary>
     internal int Pending => pending;
+    /// <summary>
+    /// テスト用：スクロールバーの位置（行）。
+    /// </summary>
     internal int TestScrollValue => (int)scroll.Value;
+    /// <summary>
+    /// テスト用：スクロールバーの最大（行）。
+    /// </summary>
     internal int TestScrollMax => (int)scroll.Maximum;
+    /// <summary>
+    /// 1行の高さ（論理ピクセル）。マニュアルの画像を切り抜くのにも使う。
+    /// </summary>
     internal double LineHeight => lineHeight;
     /// <summary>テスト用：表示の row 行目の文字（描いているもの）。</summary>
+    /// <param name="row">表示の行（0 が先頭）。</param>
+    /// <returns>その行の文字（番地、16進、チェックサム）。</returns>
     internal string TestRowText(int row) => Row(row).Text;
+    /// <summary>
+    /// 1行のバイト数（16 か 8）。変えると、カーソル（なければ表示の先頭）の行へ表示を合わせ直す。
+    /// </summary>
     internal int Columns {
         get => columns;
         set {
@@ -58,8 +112,22 @@ internal sealed class HexPane : Control
             InvalidateVisual();
         }
     }
+    /// <summary>
+    /// 1行の文字数（最後の組のあとの "  - " の 4 文字は含めない）。
+    /// </summary>
     int LineChars => HexStart + columns / Group * GroupChars - 4;
+    /// <summary>
+    /// 行の i 番目のバイトの、16進の上の桁が何文字目にあるか。
+    /// </summary>
+    /// <param name="i">行の中のバイトの番号（0 から）。</param>
+    /// <returns>行の先頭からの文字の位置。</returns>
     static int ByteColumn(int i) => HexStart + i / Group * GroupChars + i % Group * 3;
+    /// <summary>
+    /// 描く文字を作る（等幅の書体、<see cref="TextSize"/>）。
+    /// </summary>
+    /// <param name="text">文字。</param>
+    /// <param name="color">文字の色。</param>
+    /// <returns>描ける形にした文字。</returns>
     static FormattedText Form(string text, Color color) => new(
         text,
         CultureInfo.InvariantCulture,
@@ -67,7 +135,18 @@ internal sealed class HexPane : Control
         new Typeface(Ui.Mono),
         TextSize,
         Paint.Solid(color));
+    /// <summary>
+    /// 1行がちょうど入る幅（論理ピクセル）。
+    /// </summary>
     internal double PreferredWidth => charWidth * (LineChars + 1) + 8;
+    /// <summary>
+    /// 表示を作る。
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="scroll"/> の範囲と動きはこの表示が受け持つ。最初の表示は <see cref="Jump"/> か <see cref="Goto"/> で決める。
+    /// </remarks>
+    /// <param name="read">今のコアを返す（ROM がなければ null）。</param>
+    /// <param name="scroll">横に置く縦のスクロールバー。</param>
     internal HexPane(Func<Core?> read, ScrollBar scroll) {
         this.read = read;
         this.scroll = scroll;
@@ -88,10 +167,26 @@ internal sealed class HexPane : Control
         GotFocus += (_, _) => InvalidateVisual();
         LostFocus += (_, _) => InvalidateVisual();
     }
+    /// <summary>
+    /// 欲しい大きさ：幅は1行が入る幅、高さは置かれた所に任せる。
+    /// </summary>
+    /// <param name="available">使える大きさ（使わない）。</param>
+    /// <returns>欲しい大きさ。</returns>
     protected override Size MeasureOverride(Size available) => new(PreferredWidth, 0);
+    /// <summary>
+    /// 1MB 全体の行数。
+    /// </summary>
     int TotalRows => MemorySize / columns;
+    /// <summary>
+    /// 今の高さに入る行数を数える。
+    /// </summary>
+    /// <returns>行数（4 以上、全体の行数以下）。</returns>
     internal int VisibleRows() => Math.Max(4, Math.Min(TotalRows, (int)((Bounds.Height - 4) / lineHeight)));
     /// <summary>value を含む行が先頭に来るように表示を動かし、読み直す。</summary>
+    /// <remarks>
+    /// 最後の行より下へは動かさない。スクロールバーを合わせ、<see cref="Moved"/> で知らせる。カーソルは動かさない。
+    /// </remarks>
+    /// <param name="value">番地（範囲の外なら 0〜1MB に収める）。</param>
     internal void Goto(int value) {
         int rows = VisibleRows();
         address = Math.Clamp(value, 0, MemorySize - rows * columns) & ~(columns - 1);
@@ -103,6 +198,10 @@ internal sealed class HexPane : Control
         Moved?.Invoke();
     }
     /// <summary>カーソルを value に置き、見える位置まで動かす。</summary>
+    /// <remarks>
+    /// カーソルの行を表示の先頭にする（最後のほうでは収まる所まで）。打ちかけの桁は捨て、上の桁から書き換える。
+    /// </remarks>
+    /// <param name="value">番地（0〜FFFFF に収める）。</param>
     internal void Jump(int value) {
         cursor = Math.Clamp(value, 0, LastAddress);
         nibble = 0;
@@ -110,6 +209,9 @@ internal sealed class HexPane : Control
         Goto(cursor);
         InvalidateVisual();
     }
+    /// <summary>
+    /// カーソルが表示の外なら、見える所まで表示を動かす（上に外れたら先頭の行、下に外れたら最後の行に来るように）。
+    /// </summary>
     void EnsureVisible() {
         if (cursor < 0)
             return;
@@ -120,6 +222,10 @@ internal sealed class HexPane : Control
             Goto(cursor - (rows - 1) * columns);
     }
     /// <summary>表示している範囲のメモリを読み直す（変わったときだけ描き直す）。</summary>
+    /// <remarks>
+    /// 表示を動かしたときと、<see cref="DebugWindow.Render"/>（自動更新なら 250 ミリ秒ごと）が呼ぶ。中身と種類を比べ、コアが同じで変わりがなければ描き直さない。
+    /// ROM がなければ中身を空にする。
+    /// </remarks>
     internal void Reload() {
         var core = read();
         if (core is null) {
@@ -141,6 +247,14 @@ internal sealed class HexPane : Control
         kinds = nextKinds;
         InvalidateVisual();
     }
+    /// <summary>
+    /// キーの操作：矢印でカーソルを動かし、PageUp・PageDown で1画面ずつ、Home・End で行の端（Ctrl と一緒なら 00000・FFFFF）へ、
+    /// 16進の数字でカーソルのバイトを書き換える。
+    /// </summary>
+    /// <remarks>
+    /// カーソルがないときの PageUp・PageDown は表示だけを動かす。扱ったキーは <c>Handled</c> にする。
+    /// </remarks>
+    /// <param name="e">押したキー。</param>
     protected override void OnKeyDown(KeyEventArgs e) {
         base.OnKeyDown(e);
         int rows = VisibleRows();
@@ -192,6 +306,8 @@ internal sealed class HexPane : Control
         e.Handled = true;
     }
     /// <summary>16進の1桁のキー（0〜9、テンキー、A〜F）ならその値、ほかは -1。</summary>
+    /// <param name="e">押したキー。Ctrl・Alt・Shift と一緒なら数字とみなさない。</param>
+    /// <returns>0〜15、または -1。</returns>
     static int HexDigit(KeyEventArgs e) {
         // A digit with Ctrl, Alt or Shift is a shortcut or a symbol, not a nibble.
         if (e.KeyModifiers != KeyModifiers.None)
@@ -204,6 +320,13 @@ internal sealed class HexPane : Control
             return e.Key - Key.A + 10;
         return -1;
     }
+    /// <summary>
+    /// カーソルを delta バイト動かし、見える所まで表示を動かす（カーソルがなければ表示の先頭から）。
+    /// </summary>
+    /// <remarks>
+    /// 打ちかけの桁は捨てる。<see cref="Moved"/> で知らせる。
+    /// </remarks>
+    /// <param name="delta">動かすバイト数（負なら前へ。結果は 0〜FFFFF に収める）。</param>
     void Move(int delta) {
         if (cursor < 0)
             cursor = address;
@@ -218,6 +341,12 @@ internal sealed class HexPane : Control
     // The high digit waits for the low one, and the byte is written once, whole:
     // written straight away, a running program would read the half-typed value.
     /// <summary>カーソルの位置のバイトの、今の桁を digit に書き換え、次の桁へ進む。</summary>
+    /// <remarks>
+    /// 上の桁は打っただけでは書かず、下の桁を打ったときに1バイトまとめて書く（クリックで下の桁を選んでいたら、上の桁はもとのまま）。
+    /// 書いたらカーソルを次のバイトへ進める。書けるのは内蔵 RAM と RAM カード（<see cref="MemoryKind.Ram"/>）だけ。
+    /// 書けないとき、カーソルがないとき、書き込みが失敗したときは <see cref="Note"/> で理由を知らせる。
+    /// </remarks>
+    /// <param name="digit">打った16進の値（0〜15）。</param>
     void Edit(int digit) {
         var core = read();
         if (core is null || cursor < 0) {
@@ -259,6 +388,10 @@ internal sealed class HexPane : Control
         InvalidateVisual();
         Moved?.Invoke();
     }
+    /// <summary>
+    /// クリックでフォーカスを取り、左クリックした16進の桁にカーソルを置く（上の桁なら上から、下の桁なら下から書き換える）。
+    /// </summary>
+    /// <param name="e">ボタンを押したこと。</param>
     protected override void OnPointerPressed(PointerPressedEventArgs e) {
         base.OnPointerPressed(e);
         Focus();
@@ -283,10 +416,18 @@ internal sealed class HexPane : Control
         }
         e.Handled = true;
     }
+    /// <summary>
+    /// ホイール1目盛りで3行ずつ表示を動かす（カーソルは動かさない）。
+    /// </summary>
+    /// <param name="e">ホイールの動き。</param>
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e) {
         base.OnPointerWheelChanged(e);
         Goto(address - (int)Math.Round(e.Delta.Y * 3) * columns);
     }
+    /// <summary>
+    /// 表示している行とカーソルを描く（ROM がなければその旨だけ）。
+    /// </summary>
+    /// <param name="g">描く先。</param>
     public override void Render(DrawingContext g) {
         g.FillRectangle(Paint.Solid(Ui.Input), new Rect(Bounds.Size));
         if (shownCore is null || data.Length == 0) {
@@ -305,8 +446,16 @@ internal sealed class HexPane : Control
             g.DrawText(text, new Point(4, y));
         }
     }
+    /// <summary>
+    /// 行の column 文字目の左端の x 座標。
+    /// </summary>
+    /// <param name="column">行の先頭からの文字の位置。</param>
+    /// <returns>x 座標（論理ピクセル）。</returns>
     double ColumnX(int column) => 4 + column * charWidth;
     /// <summary>カーソルのバイトの背景と、（フォーカスがあれば）書き換える桁の下線を描く。</summary>
+    /// <param name="g">描く先。</param>
+    /// <param name="x">そのバイトの上の桁の左端。</param>
+    /// <param name="y">その行の上端。</param>
     void DrawCaret(DrawingContext g, double x, double y) {
         Color back = Ui.Dark
             ? (IsFocused ? Color.FromRgb(38, 79, 120) : Color.FromRgb(60, 60, 60))
@@ -321,6 +470,12 @@ internal sealed class HexPane : Control
     // The whole line in one text, coloured by runs: a call per byte would be some 1300 a page.
     // 1行を1つの文字にして、色は区間ごとに付ける（1バイトずつ描くと1ページで1300回ほどになる）。
     /// <summary>表示の row 行目の文字と、その色の区間（番地、8バイトずつの16進とチェックサム）。</summary>
+    /// <remarks>
+    /// バイトの色は RAM なら文字の色、ROM なら青、未定義なら灰色。チェックサムは8バイトの和の下位8ビット。
+    /// 上の桁を打ちかけているカーソルのバイトは、打った桁ともとの下の桁で書く。
+    /// </remarks>
+    /// <param name="row">表示の行（0 が先頭）。</param>
+    /// <returns>行の文字と、色の区間（先頭からの位置、文字数、色）の一覧。</returns>
     (string Text, List<(int At, int Length, Color Color)> Runs) Row(int row) {
         Color rom = Ui.Dark ? Color.FromRgb(130, 170, 255) : Color.FromRgb(0, 0, 140);
         Color empty = Ui.Dark ? Color.FromRgb(110, 110, 110) : Color.FromRgb(160, 160, 160);
@@ -357,13 +512,36 @@ internal sealed class HexPane : Control
 /// <summary>CPU のレジスタの表示：状態とサイクル数、各レジスタ、フラグ。</summary>
 internal sealed class RegisterView : Control
 {
+    /// <summary>
+    /// タイルに出すレジスタの名前と値（16進の文字。<see cref="Show"/> の前は空で、何も描かない）。
+    /// </summary>
     (string Name, string Value)[] cells = [];
+    /// <summary>
+    /// 状態の札の文字と、サイクル数の文字。
+    /// </summary>
     string state = "", cycles = "";
+    /// <summary>
+    /// 状態の札の色。
+    /// </summary>
     Color stateColor;
+    /// <summary>
+    /// F のキャリー（ビット 0）とゼロ（ビット 1）が立っているか。
+    /// </summary>
     bool carry, zero;
+    /// <summary>
+    /// 空の表示を作る（高さ 214）。
+    /// </summary>
     internal RegisterView() {
         Height = 214;
     }
+    /// <summary>
+    /// コアのレジスタと状態を読んで、描き直す。
+    /// </summary>
+    /// <remarks>
+    /// B・IH は BA・I の上位バイトから作る。デバッグウィンドウの <see cref="DebugWindow.Render"/> が呼ぶ。
+    /// </remarks>
+    /// <param name="core">読むコア。</param>
+    /// <param name="status">CPU の状態（<c>e500_status</c> の値：1 電源 OFF、2 HALT 中、4 エラーで停止）。</param>
     internal void Show(Core core, int status) {
         uint ba = core.Register(RegisterId.BA), i = core.Register(RegisterId.I), f = core.Register(RegisterId.F);
         cells = [
@@ -387,6 +565,8 @@ internal sealed class RegisterView : Control
         InvalidateVisual();
     }
     /// <summary>状態の札の文字と色（status は e500_status の値）。</summary>
+    /// <param name="status">CPU の状態のビット（4 エラー停止、1 電源 OFF、2 HALT。この順に見て、先に立っているものを出す）。</param>
+    /// <returns>札の文字と色（どれも立っていなければ「実行中」の緑）。</returns>
     static (string Text, Color Color) StateBadge(int status) {
         if ((status & 4) != 0)
             return (L.T("エラー停止", "Fault"), Color.FromRgb(196, 43, 28));
@@ -396,6 +576,13 @@ internal sealed class RegisterView : Control
             return ("HALT", Color.FromRgb(202, 128, 0));
         return (L.T("実行中", "Running"), Color.FromRgb(16, 140, 60));
     }
+    /// <summary>
+    /// 描く文字を作る。
+    /// </summary>
+    /// <param name="text">文字。</param>
+    /// <param name="color">文字の色。</param>
+    /// <param name="mono"><c>true</c> なら等幅の 13 ポイント（値）、<c>false</c> なら UI の書体の 12 ポイント（名前）。</param>
+    /// <returns>描ける形にした文字。</returns>
     static FormattedText Form(string text, Color color, bool mono = false) => new(
         text,
         CultureInfo.InvariantCulture,
@@ -403,6 +590,10 @@ internal sealed class RegisterView : Control
         new Typeface(mono ? Ui.Mono : Paint.Ui),
         mono ? 13 : 12,
         Paint.Solid(color));
+    /// <summary>
+    /// 状態の札とサイクル数、レジスタのタイル（1行に4つ）、C・Z のフラグを描く。
+    /// </summary>
+    /// <param name="g">描く先。</param>
     public override void Render(DrawingContext g) {
         if (cells.Length == 0)
             return;
@@ -443,27 +634,66 @@ internal sealed class DebugWindow : AppWindow
         ("USR", 0xf8), ("RXD", 0xf9), ("TXD", 0xfa), ("IMR", 0xfb),
         ("ISR", 0xfc), ("SCR", 0xfd), ("LCC", 0xfe), ("SSR", 0xff)
     ];
+    /// <summary>
+    /// 今のコアを返す（ROM がなければ null）。
+    /// </summary>
     readonly Func<Core?> read;
+    /// <summary>
+    /// メモリの HEX 表示。
+    /// </summary>
     readonly HexPane memory;
+    /// <summary>
+    /// レジスタの表示。
+    /// </summary>
     readonly RegisterView registers = new();
+    /// <summary>
+    /// 内蔵 RAM のメモリマップと、RAM カードのメモリマップ（カードがなければ隠す）。
+    /// </summary>
     readonly MemoryBar internalMap = new(), cardMap = new() { Legend = false };
+    /// <summary>
+    /// アドレスの欄（16進。Enter でその番地へ飛ぶ。カーソルが動くと書き換わる）。
+    /// </summary>
     readonly TextBox addressBox = new() { Width = 90, FontFamily = Ui.Mono, Text = "B0000" };
+    /// <summary>
+    /// 「自動更新」（入っていれば 250 ミリ秒ごとに読み直す）。
+    /// </summary>
     readonly CheckBox live = new() { Content = L.T("自動更新", "Auto refresh"), IsChecked = true };
+    /// <summary>
+    /// I/O ポートと内部 RAM の 256 バイトの表示（選んでコピーできる）。
+    /// </summary>
     readonly SelectableTextBlock cpu = new() { FontFamily = Ui.Mono, FontSize = 12.5 };
+    /// <summary>
+    /// 表示している範囲とカーソルの番地、その区画の名前（下の帯）。
+    /// </summary>
     readonly TextBlock region = new() { FontSize = 12 };
+    /// <summary>
+    /// 案内と操作の結果（下の帯）。
+    /// </summary>
     readonly TextBlock note = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    /// <summary>
+    /// 自動更新のタイマー（開いている間だけ動く）。
+    /// </summary>
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    /// <summary>
+    /// 1行のバイト数の選択（0 が 16、1 が 8）。
+    /// </summary>
     readonly ComboBox rowWidth = new() {
         ItemsSource = (string[])[L.T("16 バイト/行", "16 bytes/row"), L.T("8 バイト/行", "8 bytes/row")],
         SelectedIndex = 0,
         Margin = new Thickness(8, 0, 0, 4)
     };
+    /// <summary>
+    /// 左の「CPU」の面のスクロール。
+    /// </summary>
     readonly ScrollViewer cpuScroll = new();
     /// <summary>メモリの表示。</summary>
     internal HexPane Memory => memory;
     /// <summary>テスト用：1行のバイト数を選ぶ（0 は 16、1 は 8）。</summary>
+    /// <param name="index">選ぶ番号。</param>
     internal void TestRowWidth(int index) => rowWidth.SelectedIndex = index;
     /// <summary>テスト用：メモリの欄でキーを押す（modifiers は Ctrl など）。</summary>
+    /// <param name="key">押すキー。</param>
+    /// <param name="modifiers">一緒に押している Ctrl・Shift など。</param>
     internal void TestType(Key key, KeyModifiers modifiers = KeyModifiers.None) => memory.RaiseEvent(new KeyEventArgs {
         RoutedEvent = InputElement.KeyDownEvent,
         Key = key,
@@ -471,6 +701,14 @@ internal sealed class DebugWindow : AppWindow
     });
     /// <summary>テスト用：CPU の欄のスクロールの位置（上からの距離）。</summary>
     internal double TestCpuTop => cpuScroll.Offset.Y;
+    /// <summary>
+    /// ウィンドウを作る。
+    /// </summary>
+    /// <remarks>
+    /// 開くと内蔵 RAM の先頭にカーソルを置いて読み、自動更新を始める（閉じると止める）。
+    /// メモリマップの区画を押すとその先頭へ、アドレスの欄で Enter を押すとその番地へ飛ぶ。
+    /// </remarks>
+    /// <param name="read">今のコアを返す（ROM がなければ null）。ROM を開き直しても今のコアを読むため関数で渡す。</param>
     internal DebugWindow(Func<Core?> read)
         : base(L.T("デバッグ / CPUレジスタ・メモリ", "Debug / CPU registers and memory"), 1120, 800) {
         this.read = read;
@@ -536,8 +774,14 @@ internal sealed class DebugWindow : AppWindow
         Closed += (_, _) => timer.Stop();
     }
     /// <summary>内蔵 RAM の先頭の番地（内蔵 RAM は C0000 の手前まで）。</summary>
+    /// <param name="core">内蔵 RAM の容量を読むコア。</param>
+    /// <returns>先頭の番地（C0000 から容量を引いたもの）。</returns>
     static int InternalRamStart(Core core) => 0xc0000 - core.InternalKB * 1024;
     /// <summary>メモリ欄の上の帯：アドレスの欄、レジスタや区画へ飛ぶボタン、更新、BIN の読込・保存、1行のバイト数。</summary>
+    /// <remarks>
+    /// 飛ぶ先は PC・S・X・Y・U の値、内蔵 RAM の先頭、カード（40000）、ROM（C0000）。幅に入らなければ折り返す。
+    /// </remarks>
+    /// <returns>作った帯。</returns>
     WrapPanel AddressBar() {
         var bar = new WrapPanel();
         var label = Ui.Label(L.T("アドレス", "Address"));
@@ -564,12 +808,21 @@ internal sealed class DebugWindow : AppWindow
         return bar;
     }
     /// <summary>押すと、target が返す番地へカーソルを動かすボタン。</summary>
+    /// <param name="text">ボタンの文字。</param>
+    /// <param name="target">今のコアから飛ぶ先の番地を返す（ROM がなければ呼ばず、何もしない）。</param>
+    /// <returns>作った小さなボタン。</returns>
     Button JumpButton(string text, Func<Core, int> target) => SmallButton(text, () => {
         if (read() is { } core) {
             memory.Jump(target(core));
             Render();
         }
     });
+    /// <summary>
+    /// 帯に並べる小さなボタンを作る（最小幅なし、内側の余白を狭く）。
+    /// </summary>
+    /// <param name="text">ボタンの文字。</param>
+    /// <param name="click">押したときの処理。</param>
+    /// <returns>作ったボタン。</returns>
     static Button SmallButton(string text, Action click) {
         var button = Ui.Button(text, click);
         button.MinWidth = 0;
@@ -585,6 +838,12 @@ internal sealed class DebugWindow : AppWindow
         internalMap.Marker = cardMap.Marker = at;
     }
     /// <summary>16進のアドレスを読む（&amp;H・0x・$ の付いた形も受け付ける）。</summary>
+    /// <remarks>
+    /// 前後の空白は除く。頭の &amp; だけの形も受け付ける。範囲は確かめない。BIN のウィンドウも使う。
+    /// </remarks>
+    /// <param name="text">読む文字。</param>
+    /// <param name="value">読めた値（読めなければ 0）。</param>
+    /// <returns>16進として読めたら <c>true</c>。</returns>
     internal static bool TryParse(string text, out int value) {
         text = text.Trim();
         if (text.StartsWith("&H", StringComparison.OrdinalIgnoreCase)
@@ -594,6 +853,12 @@ internal sealed class DebugWindow : AppWindow
             text = text[1..];
         return int.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
     }
+    /// <summary>
+    /// 下の帯に、表示している範囲（先頭〜最後の番地）とその区画の名前、カーソルがあればその番地と区画の名前を書く。
+    /// </summary>
+    /// <remarks>
+    /// ROM がなければ空にする。区画の名前は <see cref="MemoryMap.Name"/>。
+    /// </remarks>
     void ShowRegion() {
         var core = read();
         if (core is null) {
@@ -609,6 +874,10 @@ internal sealed class DebugWindow : AppWindow
         region.Text = shown + caret;
     }
     /// <summary>レジスタ・内部メモリ・メモリマップ・メモリの表示を読み直す。</summary>
+    /// <remarks>
+    /// 自動更新のたび（250 ミリ秒ごと）、「更新」、番地へ飛んだとき、1行のバイト数を変えたときに呼ぶ。テストやマニュアルの画像も呼ぶ。
+    /// ROM がなければその旨を出す。
+    /// </remarks>
     internal void Render() {
         var core = read();
         if (core is null) {
@@ -641,6 +910,14 @@ internal sealed class DebugWindow : AppWindow
         memory.Reload();
         ShowRegion();
     }
+    /// <summary>
+    /// BIN の読込・保存のウィンドウ（<see cref="BinWindow"/>）をモーダルで開き、終わったらその番地へ飛んで結果を書く。
+    /// </summary>
+    /// <remarks>
+    /// アドレスのはじめの値は、カーソル（なければ表示の先頭）の番地。やめたら何もしない。
+    /// </remarks>
+    /// <param name="saving"><c>true</c> なら書出し（メモリ → ファイル）、<c>false</c> なら書込み（ファイル → メモリ）。</param>
+    /// <returns>ウィンドウを閉じて表示を直すと完了するタスク。</returns>
     async Task Transfer(bool saving) {
         var dialog = new BinWindow(read, saving, memory.Caret >= 0 ? memory.Caret : memory.Address);
         await dialog.ShowDialog(this);
@@ -658,19 +935,56 @@ internal sealed class DebugWindow : AppWindow
 internal sealed class BinWindow : AppWindow
 {
     /// <summary>成功したときの先頭アドレス。</summary>
+    /// <value>書込みならデータを書いた先頭の番地（SAVE M のヘッダーを使えばその番地）、書出しなら読んだ先頭の番地。成功していなければ null。</value>
+    /// <summary>
+    /// 今のコアを返す（ROM がなければ null）。
+    /// </summary>
     internal int? Done { get; private set; }
     readonly Func<Core?> read;
+    /// <summary>
+    /// 書出し（メモリ → ファイル）なら <c>true</c>、書込み（ファイル → メモリ）なら <c>false</c>。
+    /// </summary>
     readonly bool saving;
+    /// <summary>
+    /// ファイルのパスの欄。
+    /// </summary>
     readonly TextBox file = new() { Width = 330 };
+    /// <summary>
+    /// 先頭の番地の欄（16進）。
+    /// </summary>
     readonly TextBox address = new() { Width = 100, FontFamily = Ui.Mono };
+    /// <summary>
+    /// 書き出す長さの欄（16進。書出しのときだけ見せる）。
+    /// </summary>
     readonly TextBox length = new() { Width = 100, FontFamily = Ui.Mono, Text = "100" };
+    /// <summary>
+    /// SAVE M のヘッダー（16 バイト）を付ける・使うか。書込みでは、ヘッダーのあるファイルを調べたときだけ選べる。
+    /// </summary>
     readonly CheckBox header = new();
+    /// <summary>
+    /// 説明と、調べたファイルの大きさ・ヘッダーの内容。
+    /// </summary>
     readonly TextBlock info;
     /// <summary>調べたファイルの中身（ファイルの欄が変わったら null）。</summary>
     byte[]? loaded;
+    /// <summary>
+    /// ウィンドウの題。
+    /// </summary>
+    /// <param name="saving">書出しなら <c>true</c>。</param>
+    /// <returns>題の文字。</returns>
     static string TitleFor(bool saving) => saving
         ? L.T("BIN書出し (メモリ → ファイル)", "Save BIN (memory → file)")
         : L.T("BIN書込み (ファイル → メモリ)", "Load BIN (file → memory)");
+    /// <summary>
+    /// ウィンドウを作る。
+    /// </summary>
+    /// <remarks>
+    /// 「書込み」「書出し」を押すと <see cref="Run"/> を呼び、終われば閉じる。失敗したら理由を見せ、開いたままにする。
+    /// 呼んだ側は閉じたあと <see cref="Done"/> を見る。
+    /// </remarks>
+    /// <param name="read">今のコアを返す（ROM がなければ null）。</param>
+    /// <param name="saving">書出しなら <c>true</c>、書込みなら <c>false</c>。</param>
+    /// <param name="suggested">アドレスの欄のはじめの値（番地）。</param>
     internal BinWindow(Func<Core?> read, bool saving, int suggested) : base(TitleFor(saving), 600) {
         this.read = read;
         this.saving = saving;
@@ -710,6 +1024,10 @@ internal sealed class BinWindow : AppWindow
         Fill(Ui.CardOf(null, rows), Ui.Footer(null, ok, Ui.Button(L.T("キャンセル", "Cancel"), Close)));
     }
     /// <summary>ファイルを選ぶ（読込なら、選んだファイルを調べる）。</summary>
+    /// <remarks>
+    /// 書出しなら保存先（はじめの名前は MEMORY.BIN）、書込みなら .bin・.ram・.rom を選ぶ。読めなかったら理由を説明の欄に書く。
+    /// </remarks>
+    /// <returns>終わると完了するタスク（例外は外に出さない）。</returns>
     async Task Browse() {
         string? path = saving
             ? await Ui.SaveFile(this, null, "MEMORY.BIN", "bin", Ui.Type(L.T("バイナリ", "Binary"), "*.bin"))
@@ -726,6 +1044,12 @@ internal sealed class BinWindow : AppWindow
         }
     }
     /// <summary>選んだファイルの大きさと、SAVE M のヘッダーがあればその番地を調べて表示する。</summary>
+    /// <remarks>
+    /// 読めたら中身を <see cref="loaded"/> に入れる（ないファイル、1MB とヘッダーの分を超えるファイルは null のまま）。
+    /// ヘッダーがあればヘッダーを使う選択を入れてアドレスの欄をヘッダーの番地にし、なければヘッダーの選択を外して選べなくする。
+    /// </remarks>
+    /// <exception cref="IOException">ファイルを読めないとき（<see cref="File.ReadAllBytes"/> の例外）。</exception>
+    /// <exception cref="UnauthorizedAccessException">ファイルを読む権限がないとき。</exception>
     void Inspect() {
         loaded = null;
         string path = file.Text ?? "";
@@ -754,7 +1078,15 @@ internal sealed class BinWindow : AppWindow
         }
     }
     /// <summary>書込み・書出しを実行する。</summary>
+    /// <remarks>
+    /// 書出しは <see cref="BinaryTransfer.Save"/> の結果を <see cref="AtomicFile.Write"/> で書く。
+    /// 書込みは <see cref="BinaryTransfer.Load"/> で書く（書けるのは内蔵 RAM と RAM カードだけ）。
+    /// 成功したら <see cref="Done"/> に先頭の番地を入れる。BinaryTransfer とファイルの書き込みの例外は、そのまま出る。
+    /// </remarks>
     /// <returns>終わったか（手で入れたファイルの番地が変わって、表示だけしたときは false）</returns>
+    /// <exception cref="InvalidOperationException">ROM が読み込まれていないとき、または書き出すファイルを指定していないとき。</exception>
+    /// <exception cref="FormatException">アドレスか長さが16進で読めないとき。</exception>
+    /// <exception cref="FileNotFoundException">書込みで、読み込むファイルが見つからないか読めない大きさのとき。</exception>
     bool Run() {
         var core = read() ?? throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
         if (!DebugWindow.TryParse(address.Text ?? "", out int at))
@@ -783,6 +1115,10 @@ internal sealed class BinWindow : AppWindow
         return true;
     }
     /// <summary>テスト用：欄を埋める（読込ならファイルを調べる）。</summary>
+    /// <param name="path">ファイルのパス。</param>
+    /// <param name="at">アドレスの欄に入れる文字（16進）。</param>
+    /// <param name="useHeader">SAVE M のヘッダーを使うか（書込みでは、ヘッダーのあるファイルのときだけ入れる）。</param>
+    /// <param name="count">長さの欄に入れる文字（16進。null なら変えない）。</param>
     internal void TestSet(string path, string at, bool useHeader, string? count = null) {
         file.Text = path;
         if (!saving)
@@ -793,5 +1129,6 @@ internal sealed class BinWindow : AppWindow
             length.Text = count;
     }
     /// <summary>テスト用：書込み・書出しを実行する。</summary>
+    /// <returns><see cref="Run"/> の結果（例外もそのまま出る）。</returns>
     internal bool TestRun() => Run();
 }

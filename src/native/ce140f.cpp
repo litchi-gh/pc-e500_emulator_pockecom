@@ -21,35 +21,60 @@ using Bytes = std::vector<uint8_t>;
 // The status bytes of an error, each of which the ROM turns into a BASIC error.
 // It takes anything below 10h, and FFh, for success (EC26Fh): with FFh
 // for every error, OPEN of a file not there passed and LOAD waited forever.
-// ROM がそれぞれの BASIC のエラーにする状態のバイト。10h 未満と FFh は成功とみなされる。
-// （以前はどのエラーも FFh で、ないファイルの OPEN が通り、LOAD は待ち続けた。）
+/// <summary>
+/// ROM がそれぞれの BASIC のエラーにする状態のバイト。10h 未満と FFh は成功とみなされる。
+/// （以前はどのエラーも FFh で、ないファイルの OPEN が通り、LOAD は待ち続けた。）
+/// </summary>
 enum Status : uint8_t {
+    /// <summary>使えないファイル名（8.3 形式でない、使えない文字、予約名、リンク）。</summary>
     BadName = 0x31,
+    /// <summary>ファイルがない。</summary>
     NotFound = 0x32,
+    /// <summary>ドライブかファイルが書き込み禁止。</summary>
     WriteProtected = 0x33,
+    /// <summary>ファイルが大きすぎるか、ディスクの空きがない。</summary>
     DiskFull = 0x34,
+    /// <summary>NAME の新しい名前が使えないか、もうある。</summary>
     NameError = 0x35,
+    /// <summary>ファイルを開いたモードでは、そのコマンドを使えない。</summary>
     WrongMode = 0x3e,
+    /// <summary>ほかのエラー（パケットの誤り、開いていないファイル、読み書きの失敗など）。</summary>
     IoError = 0x40
 };
+/// <summary>
+/// コマンドの処理を打ち切るエラー。<see cref="Ce140f::command"/> が受け止め、状態のバイトを ROM へ返す。
+/// </summary>
 struct DiskError : std::runtime_error {
+    /// <summary>ROM へ返す状態のバイト（<see cref="Status"/>）。</summary>
     uint8_t status;
+    /// <summary>
+    /// エラーを作る。
+    /// </summary>
+    /// <param name="s">ROM へ返す状態。</param>
+    /// <param name="text">トレースに書く説明。</param>
     DiskError(Status s, const char *text) : std::runtime_error(text), status(s) {}
 };
-// 扱うファイルの上限（1MB）。
+/// <summary>扱うファイルの上限（1MB）。</summary>
 static constexpr size_t MaxFile = 1024 * 1024;
 // The most of a text line sent in one answer to INPUT# (with the status byte in front),
 // the rest with the next; and the most of a line LOAD sends (the rest is passed over).
 // The ROM's line buffer holds 255 characters; 1100 at once it took (and refused the
 // line), 1300 overran it.
-// INPUT# の1回の応答で返す行の長さ（残りは次の応答）と、LOAD が返す行の長さ（残りは読み飛ばす）。
-// ROM の行バッファは 255 文字。1100 文字は受け取って断り、1300 文字であふれた。
+/// <summary>
+/// INPUT# の1回の応答で返す行の長さ（残りは次の応答）と、LOAD が返す行の長さ（残りは読み飛ばす）。
+/// ROM の行バッファは 255 文字。1100 文字は受け取って断り、1300 文字であふれた。
+/// </summary>
 static constexpr size_t MaxLine = 256, MaxLoadLine = 512;
 // What differs between Windows and the others (Linux, macOS), in one place: links, the read-only
 // mark, and putting a finished file in the place of the old one.
 // Windows とほか（Linux・macOS）で違う所：リンクか、読み取り専用の印、書き終えたファイルの置き換え。
 #ifdef _WIN32
-// パスがシンボリックリンク・ジャンクションなど、別の場所を指すものか。
+/// <summary>
+/// パスがシンボリックリンク・ジャンクションなど、別の場所を指すものか。
+/// </summary>
+/// <remarks>OneDrive の置き換え用のファイルのように、リパースポイントでも別の場所を指さないものは false。</remarks>
+/// <param name="p">調べるパス。</param>
+/// <returns>別の場所を指すなら true。調べられないときも true。パスがないか、リパースポイントでなければ false。</returns>
 static bool reparse(const fs::path &p) {
     auto a = GetFileAttributesW(p.c_str());
     if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_REPARSE_POINT))
@@ -65,38 +90,76 @@ static bool reparse(const fs::path &p) {
     CloseHandle(h);
     return !ok || IsReparseTagNameSurrogate(info.ReparseTag);
 }
-// ファイルが読み取り専用か（なければ missing を立てる）。
+/// <summary>
+/// ファイルが読み取り専用か（なければ missing を立てる）。
+/// </summary>
+/// <param name="p">調べるファイル。</param>
+/// <param name="missing">ファイルがない（属性を読めない）なら true が入る。</param>
+/// <returns>読み取り専用の属性が付いていれば true。</returns>
 static bool readOnlyFile(const fs::path &p, bool &missing) {
     auto a = GetFileAttributesW(p.c_str());
     missing = a == INVALID_FILE_ATTRIBUTES;
     return !missing && (a & FILE_ATTRIBUTE_READONLY);
 }
+/// <summary>
+/// ファイルの読み取り専用の属性を付ける・外す。
+/// </summary>
+/// <param name="p">ファイル。</param>
+/// <param name="on">付けるなら true。</param>
+/// <returns>できたら true。</returns>
 static bool setReadOnly(const fs::path &p, bool on) {
     auto a = GetFileAttributesW(p.c_str());
     return a != INVALID_FILE_ATTRIBUTES &&
            SetFileAttributesW(p.c_str(), on ? a | FILE_ATTRIBUTE_READONLY : a & ~FILE_ATTRIBUTE_READONLY);
 }
+/// <summary>
+/// 書き終えたファイル from を、to の場所に置き換える（to があれば上書き。ディスクに書き終えてから戻る）。
+/// </summary>
+/// <param name="from">書き終えた一時ファイル。</param>
+/// <param name="to">置き換える先。</param>
+/// <returns>できたら true。</returns>
 static bool replaceFile(const fs::path &from, const fs::path &to) {
     return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 #else
-// パスがシンボリックリンクか。
+/// <summary>
+/// パスがシンボリックリンクか。
+/// </summary>
+/// <param name="p">調べるパス。</param>
+/// <returns>シンボリックリンクなら true。</returns>
 static bool reparse(const fs::path &p) {
     std::error_code e;
     return fs::is_symlink(fs::symlink_status(p, e));
 }
-// ファイルが読み取り専用（所有者が書けない）か（なければ missing を立てる）。
+/// <summary>
+/// ファイルが読み取り専用（所有者が書けない）か（なければ missing を立てる）。
+/// </summary>
+/// <param name="p">調べるファイル。</param>
+/// <param name="missing">ファイルがないか、状態を読めないなら true が入る。</param>
+/// <returns>所有者の書き込みの許可がなければ true。</returns>
 static bool readOnlyFile(const fs::path &p, bool &missing) {
     std::error_code e;
     auto s = fs::status(p, e);
     missing = e || !fs::exists(s);
     return !missing && (s.permissions() & fs::perms::owner_write) == fs::perms::none;
 }
+/// <summary>
+/// ファイルを読み取り専用にする（所有者の書き込みの許可を外す）・戻す。
+/// </summary>
+/// <param name="p">ファイル。</param>
+/// <param name="on">読み取り専用にするなら true。</param>
+/// <returns>できたら true。</returns>
 static bool setReadOnly(const fs::path &p, bool on) {
     std::error_code e;
     fs::permissions(p, fs::perms::owner_write, on ? fs::perm_options::remove : fs::perm_options::add, e);
     return !e;
 }
+/// <summary>
+/// 書き終えたファイル from をディスクに書き出し（fsync）、to の名前に置き換える（to があれば上書き）。
+/// </summary>
+/// <param name="from">書き終えた一時ファイル。</param>
+/// <param name="to">置き換える先。</param>
+/// <returns>できたら true。</returns>
 static bool replaceFile(const fs::path &from, const fs::path &to) {
     int f = open(from.c_str(), O_RDONLY);
     if (f < 0)
@@ -109,7 +172,12 @@ static bool replaceFile(const fs::path &from, const fs::path &to) {
     return flushed && !e;
 }
 #endif
-// 数値を count バイトのリトルエンディアンにし、先頭に 0（成功）、末尾にチェックサムを付けた応答を作る。
+/// <summary>
+/// 数値を count バイトのリトルエンディアンにし、先頭に 0（成功）、末尾にチェックサムを付けた応答を作る。
+/// </summary>
+/// <param name="n">数値。</param>
+/// <param name="count">数値のバイト数。</param>
+/// <returns>0、数値（count バイト）、数値のバイトの和の下位8ビット。</returns>
 static Bytes number(uint32_t n, int count) {
     Bytes b{0};
     uint8_t sum = 0;
@@ -121,7 +189,11 @@ static Bytes number(uint32_t n, int count) {
     b.push_back(sum);
     return b;
 }
-// 末尾にチェックサム（全バイトの和の下位8ビット）を付ける。
+/// <summary>
+/// 末尾にチェックサム（全バイトの和の下位8ビット）を付ける。
+/// </summary>
+/// <param name="b">応答のバイト列。</param>
+/// <returns>b の末尾にチェックサムを足したもの。</returns>
 static Bytes checked(Bytes b) {
     uint8_t sum = std::accumulate(b.begin(), b.end(), 0);
     b.push_back(sum);
@@ -131,7 +203,11 @@ static Bytes checked(Bytes b) {
 // "X:" is ????????.??? - so names are matched in that form, where a ? stands
 // for a space as well, as on a DOS-style drive. A * fills the rest of its field
 // with ?. Matched as written, ? needed a character and short names never showed.
-// 8.3 の名前を、空白で埋めた「名前8文字.拡張子3文字」の形にする。* はその欄の残りを ? で埋める。
+/// <summary>
+/// 8.3 の名前を、空白で埋めた「名前8文字.拡張子3文字」の形にする。* はその欄の残りを ? で埋める。
+/// </summary>
+/// <param name="s">名前かパターン（"PROG.BAS"、"*.BAS" など）。</param>
+/// <returns>12 文字の名前（"PROG    .BAS" など）。長い欄は切り詰める。</returns>
 static std::string padded(const std::string &s) {
     auto dot = s.find('.');
     std::string name = s.substr(0, dot), ext = dot == std::string::npos ? "" : s.substr(dot + 1);
@@ -144,7 +220,12 @@ static std::string padded(const std::string &s) {
     };
     return field(name, 8) + "." + field(ext, 3);
 }
-// FILES のパターン（* と ?）がファイル名に合うか。どちらも空白で埋めた 8.3 の形で比べ、? は空白にも合う。
+/// <summary>
+/// FILES のパターン（* と ?）がファイル名に合うか。どちらも空白で埋めた 8.3 の形で比べ、? は空白にも合う。
+/// </summary>
+/// <param name="pattern">FILES のパターン。</param>
+/// <param name="name">フォルダ内のファイル名（大文字）。</param>
+/// <returns>合えば true。</returns>
 static bool wildcard(const std::string &pattern, const std::string &name) {
     auto p = padded(pattern), s = padded(name);
     for (size_t i = 0; i < p.size(); i++)
@@ -304,7 +385,11 @@ bool Ce140f::mount(const fs::path::value_type *path, bool protect) {
     restoreCode(saved, saved.lastActivity);
     return true;
 }
-// 名前（拡張子の前）が Windows のデバイス名（CON・PRN・AUX・NUL・COM1〜9・LPT1〜9）か。
+/// <summary>
+/// 名前（拡張子の前）が Windows のデバイス名（CON・PRN・AUX・NUL・COM1〜9・LPT1〜9）か。
+/// </summary>
+/// <param name="stem">拡張子を除いた名前（大文字）。</param>
+/// <returns>デバイス名なら true。COMP や LPTR のような名前は false。</returns>
 static bool deviceName(const std::string &stem) {
     // Only the device names: COMP or LPTR is an ordinary name.
     bool numbered = stem.size() == 4 && (stem.substr(0, 3) == "COM" || stem.substr(0, 3) == "LPT") && stem[3] >= '1' &&
@@ -419,7 +504,12 @@ void Ce140f::write(const std::string &name, const Bytes &b) {
     if (!replaceFile(tmp, p))
         throw DiskError(IoError, "Disk commit failed");
 }
-// コマンドのパケットが n バイトに満たなければ例外を投げる。
+/// <summary>
+/// コマンドのパケットが n バイトに満たなければ例外を投げる。
+/// </summary>
+/// <param name="b">チェックサムを除いたパケット。</param>
+/// <param name="n">必要なバイト数。</param>
+/// <exception cref="DiskError">短ければ（40h）。</exception>
 static void need(const Bytes &b, size_t n) {
     if (b.size() < n)
         throw DiskError(IoError, "Truncated command");

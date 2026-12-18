@@ -4,11 +4,26 @@ using System.Text;
 namespace PokeCom;
 
 /// <summary>引数の種類。</summary>
+/// <remarks>
+/// コマンドラインでの読み方と、MCP の inputSchema の型を決める。
+/// <list type="bullet">
+/// <item><description><c>Text</c>：文字列（MCP では string）。</description></item>
+/// <item><description><c>Number</c>：0 以上の実数（MCP では number）。</description></item>
+/// <item><description><c>Integer</c>：0 以上の整数（MCP では integer）。</description></item>
+/// <item><description><c>Flag</c>：真偽。コマンドラインでは --名前 だけで true（MCP では boolean）。</description></item>
+/// <item><description><c>List</c>：文字列のリスト。コマンドラインでは空白区切りか、名前なしの引数を残り全部（MCP では文字列の array）。</description></item>
+/// <item><description><c>Address</c>：16進で書く番地・大きさ・値（0x・&amp;H・&amp;・$ を前に付けてもよい。MCP では string）。</description></item>
+/// </list>
+/// </remarks>
 internal enum Kind
 {
     Text, Number, Integer, Flag, List, Address
 }
 /// <summary>操作の引数1つ。</summary>
+/// <param name="Name">名前（コマンドラインでは _ を - にした --名前、MCP ではそのまま）。</param>
+/// <param name="Kind">種類。</param>
+/// <param name="About">説明（英語。ヘルプと MCP の description にそのまま出す）。</param>
+/// <param name="Required">省けないか。</param>
 /// <param name="Place">コマンドラインで名前なしに書けるか（書く順。0 なら --名前 だけ）</param>
 internal sealed record Field(string Name, Kind Kind, string About, bool Required = false, int Place = 0);
 /// <summary>操作の結果。</summary>
@@ -18,13 +33,26 @@ internal sealed record Field(string Name, Kind Kind, string About, bool Required
 /// <param name="Picture">PNG（なければ null）</param>
 internal sealed record Reply(string Text = "", bool Show = true, int Code = 0, byte[]? Picture = null);
 /// <summary>操作1つ。コマンドラインのコマンドと MCP のツールは、どちらもここから作る。</summary>
+/// <param name="Name">名前（MCP のツール名。コマンドラインでは _ を - にしても書ける）。</param>
+/// <param name="About">説明（英語。ヘルプと MCP の description にそのまま出す）。</param>
+/// <param name="Fields">引数。</param>
+/// <param name="Call">操作を行い、結果を返す処理。</param>
 /// <param name="Plain">本体を使わない操作か</param>
 internal sealed record Op(string Name, string About, Field[] Fields, Func<Values, Reply> Call, bool Plain = false);
 
 /// <summary>操作に渡された値（名前から引く）。種類と範囲は、取り出すときに確かめる。</summary>
+/// <remarks>
+/// 値は、コマンドラインからは文字列（Flag は true か文字列、List は文字列の配列）、MCP からは
+/// 文字列・bool・double・文字列の配列で入る。取り出すメソッドが、どちらの形でも読む。
+/// </remarks>
 internal sealed class Values
 {
+    /// <summary>渡された値（名前から引く。大文字小文字を区別する）。</summary>
     readonly Dictionary<string, object> values = new(StringComparer.Ordinal);
+    /// <summary>操作の引数として値を受け取り、名前と省けない引数を確かめる。</summary>
+    /// <param name="op">値を受け取る操作。</param>
+    /// <param name="given">名前と値の組（同じ名前が2つあれば後のもの）。</param>
+    /// <exception cref="ArgumentException">操作にない名前がある、または省けない引数がない。</exception>
     internal Values(Op op, IEnumerable<KeyValuePair<string, object>> given) {
         foreach (var (name, value) in given) {
             if (op.Fields.All(f => f.Name != name))
@@ -34,14 +62,31 @@ internal sealed class Values
         if (op.Fields.FirstOrDefault(f => f.Required && !values.ContainsKey(f.Name)) is Field missing)
             throw new ArgumentException(L.T($"{missing.Name} がありません。", $"{missing.Name} is missing."));
     }
+    /// <summary>その名前の値が渡されたか。</summary>
+    /// <param name="name">引数の名前。</param>
+    /// <returns>渡されていれば true（種類は問わない）。</returns>
     internal bool Has(string name) => values.ContainsKey(name);
+    /// <summary>文字列の値を取り出す。</summary>
+    /// <param name="name">引数の名前。</param>
+    /// <returns>値。渡されていなければ null。</returns>
+    /// <exception cref="ArgumentException">値が文字列でない。</exception>
     internal string? Text(string name) {
         if (!values.TryGetValue(name, out var v))
             return null;
         return v as string ?? throw Wrong(name, "text");
     }
+    /// <summary>省けない文字列の値を取り出す。</summary>
+    /// <param name="name">引数の名前。</param>
+    /// <returns>値。</returns>
+    /// <exception cref="ArgumentException">渡されていない、または文字列でない。</exception>
     internal string Need(string name) =>
         Text(name) ?? throw new ArgumentException(L.T($"{name} がありません。", $"{name} is missing."));
+    /// <summary>数の値を取り出す（double か、数として読める文字列）。</summary>
+    /// <param name="name">引数の名前。</param>
+    /// <param name="fallback">渡されていないときの値（範囲は確かめない）。</param>
+    /// <param name="max">受け付ける最大の値（最小は 0）。</param>
+    /// <returns>値。</returns>
+    /// <exception cref="ArgumentException">数でない、または 0〜<paramref name="max"/> の外。</exception>
     internal double Number(string name, double fallback, double max) {
         if (!values.TryGetValue(name, out var v))
             return fallback;
@@ -54,10 +99,21 @@ internal sealed class Values
             return d;
         throw Wrong(name, $"a number from 0 to {max.ToString(CultureInfo.InvariantCulture)}");
     }
+    /// <summary>整数の値を取り出す（<see cref="Number"/> と同じ読み方で、小数部のないもの）。</summary>
+    /// <param name="name">引数の名前。</param>
+    /// <param name="fallback">渡されていないときの値。</param>
+    /// <param name="max">受け付ける最大の値（最小は 0）。</param>
+    /// <returns>値。</returns>
+    /// <exception cref="ArgumentException">数でない、0〜<paramref name="max"/> の外、または整数でない。</exception>
     internal int Integer(string name, int fallback, int max) {
         double d = Number(name, fallback, max);
         return d == Math.Floor(d) ? (int)d : throw Wrong(name, "a whole number");
     }
+    /// <summary>真偽の値を取り出す。</summary>
+    /// <remarks>bool のほか、文字列 <c>""</c>・true・on・yes を true、false・off・no を false と読む。</remarks>
+    /// <param name="name">引数の名前。</param>
+    /// <returns>値。渡されていなければ null。</returns>
+    /// <exception cref="ArgumentException">真偽として読めない。</exception>
     internal bool? Flag(string name) {
         if (!values.TryGetValue(name, out var v))
             return null;
@@ -68,11 +124,21 @@ internal sealed class Values
             _ => throw Wrong(name, "true or false")
         };
     }
+    /// <summary>文字列のリストの値を取り出す。</summary>
+    /// <param name="name">引数の名前。</param>
+    /// <returns>値。渡されていなければ空の配列。</returns>
+    /// <exception cref="ArgumentException">値が文字列の配列でない。</exception>
     internal string[] List(string name) {
         if (!values.TryGetValue(name, out var v))
             return [];
         return v as string[] ?? throw Wrong(name, "a list of texts");
     }
+    /// <summary>番地（16進）の値を取り出す。</summary>
+    /// <remarks>文字列は前後の空白を除き、前の 0x・&amp;H・&amp;・$ を1つ外して16進で読む。double はそのまま整数として読む。</remarks>
+    /// <param name="name">引数の名前。</param>
+    /// <param name="max">受け付ける最大の値（最小は 0。既定は FFFFFh）。</param>
+    /// <returns>値。渡されていなければ null。</returns>
+    /// <exception cref="ArgumentException">16進の整数として読めない、または 0〜<paramref name="max"/> の外。</exception>
     internal int? Address(string name, int max = 0xfffff) {
         if (!values.TryGetValue(name, out var v))
             return null;
@@ -92,6 +158,9 @@ internal sealed class Values
         throw Wrong(name, $"an address in hex, up to {max:X}");
     }
     /// <summary>16進のバイト列（空白は読み飛ばす）。</summary>
+    /// <param name="name">引数の名前（省けない）。</param>
+    /// <returns>バイト列（空の文字列なら空の配列）。</returns>
+    /// <exception cref="ArgumentException">渡されていない、または2桁ずつの16進として読めない。</exception>
     internal byte[] Bytes(string name) {
         try {
             return Convert.FromHexString(string.Concat(Need(name).Where(c => !char.IsWhiteSpace(c))));
@@ -99,6 +168,10 @@ internal sealed class Values
             throw Wrong(name, "pairs of hex digits");
         }
     }
+    /// <summary>値が正しくないときの例外を作る（投げるのは呼び出し側）。</summary>
+    /// <param name="name">引数の名前。</param>
+    /// <param name="wanted">受け付ける値の説明（英語。日本語の文にもそのまま入る）。</param>
+    /// <returns>作った例外。</returns>
     static ArgumentException Wrong(string name, string wanted) =>
         new(L.T($"{name} の値が正しくありません（{wanted}）。", $"{name} must be {wanted}."));
 }
@@ -108,11 +181,18 @@ internal sealed class Values
 // anything the other lacks. The descriptions are English: they are read by
 // programs, and the help shows them as they are.
 /// <summary>操作の表。</summary>
+/// <remarks>
+/// 本体（<see cref="Session"/>）を1つ持ち、最初に要る操作のときに起動する。コマンドラインは1回、
+/// script と mcp は終わるまで同じものを使う。使い終わったら <see cref="Dispose"/> する。
+/// </remarks>
 internal sealed class Ops : IDisposable
 {
+    /// <summary>次に起動するときの構成（start・configure で変わる）。</summary>
     Setup setup;
+    /// <summary>今の本体（まだ起動していなければ null）。</summary>
     Session? session;
     /// <summary>今の本体（まだなければ起動する）。</summary>
+    /// <remarks>起動は <see cref="Session.Boot"/> まで進める。起動できなければ、作りかけの本体を閉じて例外をそのまま投げる。</remarks>
     internal Session Machine {
         get {
             if (session is null) {
@@ -130,19 +210,25 @@ internal sealed class Ops : IDisposable
     }
     /// <summary>本体がもう動いているか。</summary>
     internal bool Started => session is not null;
+    /// <summary>すべての操作（表の順）。</summary>
     internal IReadOnlyList<Op> All {
         get;
     }
+    /// <summary>操作の表を作る（本体はまだ起動しない）。</summary>
     /// <param name="setup">最初に起動するときの構成（Rom が空なら探す）</param>
     internal Ops(Setup setup) {
         this.setup = setup;
         All = Table();
     }
+    /// <summary>本体を閉じる（RAM カードが変わっていれば書く）。</summary>
     public void Dispose() {
         session?.Dispose();
         session = null;
     }
     /// <summary>状態ファイルから始める（起動の手順は飛ばす）。</summary>
+    /// <remarks>読めたときだけ、今の本体と入れ替える。読めなければ今の本体はそのまま。</remarks>
+    /// <param name="state">状態ファイル（*.e500state）のパス。</param>
+    /// <exception cref="InvalidDataException">ファイルが不正、ROM が違う、またはカードの容量が違う（<see cref="Core.Load"/>）。</exception>
     internal void StartFrom(string state) {
         var loaded = new Session(setup);
         try {
@@ -154,18 +240,40 @@ internal sealed class Ops : IDisposable
         session?.Dispose();
         session = loaded;
     }
+    /// <summary>名前から操作を探す（- は _ と同じ）。</summary>
+    /// <param name="name">操作の名前（例：<c>all-reset</c>、<c>all_reset</c>）。</param>
+    /// <returns>その操作。</returns>
+    /// <exception cref="KeyNotFoundException">その名前の操作がない。</exception>
     internal Op Find(string name) =>
         All.FirstOrDefault(o => o.Name == name.Replace('-', '_')) ?? throw new KeyNotFoundException(name);
     /// <summary>操作を行い、RAM カードが変わっていれば書く。</summary>
+    /// <param name="op">行う操作。</param>
+    /// <param name="v">操作に渡す値。</param>
+    /// <returns>操作の結果。</returns>
     internal Reply Do(Op op, Values v) {
         var r = op.Call(v);
         session?.SaveCard();
         return r;
     }
 
+    /// <summary>表に書く引数を作る（<see cref="Field"/> の短い書き方）。</summary>
+    /// <param name="name">名前。</param>
+    /// <param name="kind">種類。</param>
+    /// <param name="about">説明（英語）。</param>
+    /// <param name="required">省けないか。</param>
+    /// <param name="place">名前なしに書くときの順（0 なら --名前 だけ）。</param>
+    /// <returns>作った引数。</returns>
     static Field F(string name, Kind kind, string about, bool required = false, int place = 0) =>
         new(name, kind, about, required, place);
+    /// <summary>エミュレータの秒数を受け取る引数 seconds を作る。</summary>
+    /// <param name="about">説明（英語。既定の秒数も書く）。</param>
+    /// <returns>作った引数。</returns>
     static Field Seconds(string about) => F("seconds", Kind.Number, about);
+    /// <summary>BASIC の実行の終わり方を結果にする。</summary>
+    /// <remarks>終わっていれば、画面に BASIC のエラーが出ていないかも見る。</remarks>
+    /// <param name="ended">時間内に終わったか。</param>
+    /// <param name="text">結果の説明（印字など。なければ空）。</param>
+    /// <returns>終わらなければ Code 3、BASIC のエラーなら Code 4（説明にエラーの文を足す）、ほかは Code 0 の結果。</returns>
     Reply Ended(bool ended, string text = "") {
         if (!ended) {
             string notEnded = L.T(
@@ -179,6 +287,16 @@ internal sealed class Ops : IDisposable
     }
     /// <summary>標準入力がほかに使われている（MCP のやり取り、script -）。そのときは - をファイルとして読まない。</summary>
     internal static bool StandardInputTaken;
+    /// <summary>引数で指定されたファイルを読む（- なら標準入力）。</summary>
+    /// <remarks>
+    /// <see cref="StandardInputTaken"/> のときは、- と、Windows 以外で /dev・/proc の下にあるもの（リンクの先も見る）や
+    /// 普通のファイルでないものを断る。
+    /// </remarks>
+    /// <param name="path">ファイルのパスか、<c>-</c>（標準入力）。</param>
+    /// <returns>ファイルの中身。</returns>
+    /// <exception cref="ArgumentException">ここでは標準入力や装置のファイルを読めない。</exception>
+    /// <exception cref="FileNotFoundException">ファイルがない。</exception>
+    /// <exception cref="InvalidDataException">ファイルが 1MB（とヘッダー 16 バイト）より大きい。</exception>
     static byte[] ReadFile(string path) {
         // Under MCP or script -, standard input carries the next requests: reading it
         // to the end as a file would hang and swallow them, whatever the argument is called.
@@ -219,6 +337,10 @@ internal sealed class Ops : IDisposable
         return File.ReadAllBytes(path);
     }
     // A program as given: its text, or a file (a BIN by its header or its name).
+    /// <summary>run・load に渡されたプログラム（引数 program のテキストか、引数 file のファイル）を取り出す。</summary>
+    /// <param name="v">操作の値（file か program のどちらか1つ）。</param>
+    /// <returns>中身（program なら UTF-8）と、BIN か（SAVE M のヘッダーがあるか、名前が .bin で終わる）。</returns>
+    /// <exception cref="ArgumentException">file と program が両方ある、またはどちらもない（ほかは <see cref="ReadFile"/> と同じ）。</exception>
     (byte[] Data, bool Bin) Program(Values v) {
         string? text = v.Text("program"), file = v.Text("file");
         if ((text is null) == (file is null))
@@ -230,6 +352,10 @@ internal sealed class Ops : IDisposable
             || file!.EndsWith(".bin", StringComparison.OrdinalIgnoreCase);
         return (data, bin);
     }
+    /// <summary>引数 path を、状態ファイルの完全なパスにする。</summary>
+    /// <param name="v">操作の値（path は省けない）。</param>
+    /// <returns>完全なパス。</returns>
+    /// <exception cref="ArgumentException">path がない、または .e500state で終わらない。</exception>
     static string StatePath(Values v) {
         string path = Path.GetFullPath(v.Need("path"));
         if (path.EndsWith(".e500state", StringComparison.OrdinalIgnoreCase))
@@ -238,12 +364,21 @@ internal sealed class Ops : IDisposable
             "ファイル名は .e500state で終わるものにしてください。",
             "The file name must end in .e500state."));
     }
+    /// <summary>CE-140F のファイル名を、そのフォルダの中のパスにする。</summary>
+    /// <param name="name">ファイル名だけ（フォルダの区切り・: を含まない）。</param>
+    /// <returns>CE-140F のフォルダの中のパス。</returns>
+    /// <exception cref="ArgumentException">名前が空、. か ..、または区切りを含む。</exception>
+    /// <exception cref="InvalidOperationException">CE-140F を接続していない。</exception>
     string DriveFile(string name) {
         if (name.Length == 0 || name is "." or ".." || name.IndexOfAny(['/', '\\', ':', '\0']) >= 0)
             throw new ArgumentException(L.T("ファイル名だけを指定してください。", "Give a file name alone."));
         return Path.Combine(Machine.DriveFolder, name);
     }
     /// <summary>16バイトずつの行の16進ダンプ（行頭は at からの番地を format で）。</summary>
+    /// <param name="data">ダンプするバイト列。</param>
+    /// <param name="at">先頭のバイトの番地。</param>
+    /// <param name="format">番地の書式（例：<c>"X5"</c>）。</param>
+    /// <returns>「番地: バイト …」の行を LF でつないだもの。</returns>
     static string Hex(byte[] data, int at, string format) {
         var text = new StringBuilder();
         for (int i = 0; i < data.Length; i += 16) {
@@ -252,8 +387,14 @@ internal sealed class Ops : IDisposable
         }
         return text.ToString().TrimEnd('\n');
     }
+    /// <summary>RAM の区画の並びを、1区画1行の表にする（範囲、大きさ、名前）。</summary>
+    /// <param name="regions">区画（<see cref="RamLayout.Internal"/> か <see cref="RamLayout.Card"/>）。</param>
+    /// <returns>LF でつないだ行。</returns>
     string Map(List<Region> regions) =>
         string.Join("\n", regions.Select(r => $"{r.Start:X5}-{r.End - 1:X5} {RamLayout.Size(r.Size),8}  {r.Name}"));
+    /// <summary>info の中身（ROM・RAM・カード・周辺機器・電源・シンボル・機械語エリア・空き・経過時間）を作る。</summary>
+    /// <remarks>本体がまだなければ起動する。項目名と値は英語のまま（プログラムが読む）。</remarks>
+    /// <returns>「項目: 値」の行を LF でつないだもの。</returns>
     string Info() {
         var machine = Machine;
         var core = machine.Core;
@@ -280,14 +421,22 @@ internal sealed class Ops : IDisposable
         return text.ToString().TrimEnd('\n');
     }
     /// <summary>info に出す CE-140F の接続（フォルダ、書き込み禁止か）。</summary>
+    /// <param name="setup">構成。</param>
+    /// <returns>英語の説明（接続していなければ <c>not connected</c>）。</returns>
     static string DiskInfo(Setup setup) {
         if (!setup.DiskConnected)
             return "not connected";
         string folder = setup.Disk.Length > 0 ? setup.Disk : "a temporary folder";
         return folder + (setup.DiskReadOnly ? " (read only)" : "");
     }
+    /// <summary>ファイルに書く（あれば上書き）。</summary>
+    /// <param name="path">書くファイル。</param>
+    /// <param name="data">中身。</param>
     static void Save(string path, byte[] data) => File.WriteAllBytes(path, data);
 
+    /// <summary>操作の表を作る（名前、説明、引数、行う処理）。</summary>
+    /// <remarks>説明と引数の説明は、ヘルプと MCP の tools/list にそのまま出る。</remarks>
+    /// <returns>すべての操作。</returns>
     List<Op> Table() => [
         // ---- the machine ----
         new("start",
@@ -586,6 +735,12 @@ internal sealed class Ops : IDisposable
 
     // ---- the operations of the table ----
 
+    /// <summary>start：まっさらな本体を起動し直す（今の本体は先に閉じる）。</summary>
+    /// <remarks>省いた引数は前の構成のまま。ROM が決まっていなければ探す。起動できたときだけ、構成を新しいものにする。</remarks>
+    /// <param name="v">rom・ram・card・disk。</param>
+    /// <returns>info と同じ中身（画面も見せる）。</returns>
+    /// <exception cref="ArgumentException">ram が 8・16・32・64・128・256 のどれでもない。</exception>
+    /// <exception cref="FileNotFoundException">ROM が見つからない。</exception>
     Reply StartMachine(Values v) {
         int ram = v.Integer("ram", setup.Ram, 256);
         CheckRam(ram);
@@ -611,6 +766,13 @@ internal sealed class Ops : IDisposable
         setup = next;
         return new(Info());
     }
+    /// <summary>configure：構成を変える（<see cref="Session.Configure"/>）。</summary>
+    /// <remarks>
+    /// card の <c>none</c> か空はカードを外す。disk の <c>none</c> は CE-140F を外し、<c>temporary</c> か空は一時フォルダにする。
+    /// </remarks>
+    /// <param name="v">ram・card・disk・disk_read_only・printer・auto_power_off（省いたものは今のまま）。</param>
+    /// <returns>電源を入れ直したかの知らせと info の中身。画面は入れ直したときだけ見せる。</returns>
+    /// <exception cref="ArgumentException">ram が 8・16・32・64・128・256 のどれでもない、または値の形が違う。</exception>
     Reply ConfigureMachine(Values v) {
         var s = Machine;
         var next = s.Setup;
@@ -638,6 +800,10 @@ internal sealed class Ops : IDisposable
         string switchedOn = again ? L.T("電源を入れ直しました。", "Switched on afresh.") + "\n" : "";
         return new(switchedOn + Info(), again);
     }
+    /// <summary>all_reset：オールリセット（<see cref="Session.AllReset"/>）。</summary>
+    /// <param name="v">answer（<c>yes</c> か <c>no</c>。省けば確認の画面で止める）。</param>
+    /// <returns>画面を見せる結果。</returns>
+    /// <exception cref="ArgumentException">answer が yes・no のどちらでもない。</exception>
     Reply AllReset(Values v) {
         string? answer = v.Text("answer");
         if (answer is not (null or "yes" or "no"))
@@ -645,11 +811,22 @@ internal sealed class Ops : IDisposable
         Machine.AllReset(answer is null ? null : answer == "yes");
         return new();
     }
+    /// <summary>save_state：本体の状態をファイルに保存する。</summary>
+    /// <param name="v">path（.e500state で終わる）。</param>
+    /// <returns>保存したパスの知らせ（画面は見せない）。</returns>
+    /// <exception cref="ArgumentException">path が .e500state で終わらない。</exception>
+    /// <exception cref="InvalidOperationException">今は保存できない状態。</exception>
     Reply SaveState(Values v) {
         string path = StatePath(v);
         Machine.Core.Save(path);
         return new(L.T("保存しました: ", "Saved ") + path, false);
     }
+    /// <summary>load_state：保存した状態に戻す（キーは全部離してから）。</summary>
+    /// <param name="v">path（.e500state で終わる）。</param>
+    /// <returns>画面を見せる結果。</returns>
+    /// <exception cref="ArgumentException">path が .e500state で終わらない。</exception>
+    /// <exception cref="InvalidOperationException">今は読み込めない状態。</exception>
+    /// <exception cref="InvalidDataException">ファイルが不正、ROM が違う、またはカードの容量が違う。</exception>
     Reply LoadState(Values v) {
         string path = StatePath(v);
         var s = Machine;
@@ -659,6 +836,9 @@ internal sealed class Ops : IDisposable
         s.Core.Load(path);
         return new();
     }
+    /// <summary>run：プログラムを読み込んで実行する（BIN なら <see cref="RunBin"/>）。</summary>
+    /// <param name="v">file か program、input、call、seconds（既定 60 秒）。</param>
+    /// <returns>実行中の印字を説明にした結果（終わらなければ Code 3、BASIC のエラーなら Code 4）。</returns>
     Reply RunProgram(Values v) {
         double seconds = v.Number("seconds", 60, 36000);
         var (data, bin) = Program(v);
@@ -674,6 +854,12 @@ internal sealed class Ops : IDisposable
     /// BIN を読み込み、call・ヘッダーの実行アドレス・BASIC の CALL のどれかで分かる番地を CALL する
     /// （どれもなければ読み込むだけ）。
     /// </summary>
+    /// <remarks>推定しただけの番地は CALL しない。CALL は RUN の表示で BASIC の1行として打つ。</remarks>
+    /// <param name="v">操作の値（call を見る）。</param>
+    /// <param name="s">本体。</param>
+    /// <param name="data">BIN の中身。</param>
+    /// <param name="seconds">CALL が終わるのを待つ秒数の上限（エミュレータの時間）。</param>
+    /// <returns>読み込みと実行の説明（印字も添える）。終わらなければ Code 3、BASIC のエラーなら Code 4。</returns>
     Reply RunBin(Values v, Session s, byte[] data, double seconds) {
         int? given = v.Address("call");
         var (said, entry) = s.LoadProgramBin(data, true);
@@ -685,6 +871,9 @@ internal sealed class Ops : IDisposable
         string ran = L.T($" CALL &H{at:X5} で実行しました。", $" Ran it with CALL &H{at:X5}.");
         return Ended(done, said + ran + "\n" + Since(s, from));
     }
+    /// <summary>load：プログラムを読み込むだけで、実行はしない。</summary>
+    /// <param name="v">file か program、no_reserve（BIN の外の機械語エリアを確保しない）。</param>
+    /// <returns>読み込みの説明（BIN なら CALL する番地の知らせも）。</returns>
     Reply LoadProgram(Values v) {
         var (data, bin) = Program(v);
         var s = Machine;
@@ -693,6 +882,10 @@ internal sealed class Ops : IDisposable
         s.LoadBasic(data);
         return new(L.T("読み込みました。", "Loaded."));
     }
+    /// <summary>program：今の BASIC のプログラムを取り出し、見せるかファイルに書く。</summary>
+    /// <param name="v">to（書くファイル）、saved（本体で保存した形。to が要る）。</param>
+    /// <returns>プログラムのテキストか、保存したパスの知らせ（画面は見せない）。</returns>
+    /// <exception cref="ArgumentException">saved なのに to がない。</exception>
     Reply ShowProgram(Values v) {
         bool saved = v.Flag("saved") == true;
         string? to = v.Text("to");
@@ -705,12 +898,20 @@ internal sealed class Ops : IDisposable
         Save(to, saved ? data : Encoding.UTF8.GetBytes(text + "\n"));
         return new(L.T("保存しました: ", "Saved ") + to, false);
     }
+    /// <summary>exec：BASIC の1行を実行する。</summary>
+    /// <param name="v">line、seconds（既定 60 秒）。</param>
+    /// <returns>実行中の印字を説明にした結果（終わらなければ Code 3、BASIC のエラーなら Code 4）。</returns>
     Reply ExecLine(Values v) {
         var s = Machine;
         long before = s.Paper.Dropped + s.Paper.Count;
         bool ended = s.Exec(v.Need("line"), v.Number("seconds", 60, 36000));
         return Ended(ended, Since(s, before));
     }
+    /// <summary>key：キーを順に押して離す（押すごとに 0.1 秒動かす）。</summary>
+    /// <remarks>押す前に全部の名前を確かめるので、1つでも違えば何も押さない。</remarks>
+    /// <param name="v">keys（1〜1000 個）、hold（押している秒数、600 まで）、seconds（最後に動かす秒数、既定 0.3）。</param>
+    /// <returns>画面を見せる結果。</returns>
+    /// <exception cref="ArgumentException">keys の数が範囲の外、または知らないキーがある。</exception>
     Reply PressKeys(Values v) {
         var keys = v.List("keys");
         if (keys.Length is 0 or > 1000)
@@ -726,6 +927,9 @@ internal sealed class Ops : IDisposable
         s.Run(v.Number("seconds", 0.3, 36000));
         return new();
     }
+    /// <summary>key_up：キーを離す（keys がなければ全部を離して 0.05 秒動かす）。</summary>
+    /// <param name="v">keys（省いてよい）。</param>
+    /// <returns>画面を見せる結果。</returns>
     Reply KeyUp(Values v) {
         if (v.List("keys").Length > 0)
             return Hold(v, false);
@@ -733,6 +937,9 @@ internal sealed class Ops : IDisposable
         Machine.Run(0.05);
         return new();
     }
+    /// <summary>wait_text：画面に文字が出るまで動かす（0.05 秒ごとに見る）。</summary>
+    /// <param name="v">text、seconds（上限、既定 60 秒）。</param>
+    /// <returns>出れば Code 0、時間内に出なければ Code 3 の結果。</returns>
     Reply WaitText(Values v) {
         var s = Machine;
         string text = v.Need("text");
@@ -746,6 +953,10 @@ internal sealed class Ops : IDisposable
             return new();
         return new(L.T("時間内に表示されませんでした。", "It did not come up in time."), Code: 3);
     }
+    /// <summary>screen：画面を見せる。頼まれれば LCD の絵を PNG にする。</summary>
+    /// <param name="v">picture（結果に PNG を付ける）、png（PNG を書くファイル）、scale（1〜16、既定 4）。</param>
+    /// <returns>画面を見せる結果（picture なら PNG 付き）。</returns>
+    /// <exception cref="ArgumentException">scale が 1〜16 の外。</exception>
     Reply ShowScreen(Values v) {
         var s = Machine;
         int scale = v.Integer("scale", 4, 16);
@@ -756,6 +967,10 @@ internal sealed class Ops : IDisposable
             Save(f, png!);
         return new(Picture: v.Flag("picture") == true ? png : null);
     }
+    /// <summary>record：本体を動かしながら音を録り、WAV に書く。</summary>
+    /// <remarks>line があれば、RUN の表示にしてから、録音を始めて打つ。録音は終わりに（例外でも）止める。</remarks>
+    /// <param name="v">to（WAV ファイル）、line（先に実行する BASIC の1行）、seconds（録る秒数、600 まで、既定 3）。</param>
+    /// <returns>録音したファイルの知らせ（画面も見せる）。</returns>
     Reply RecordSound(Values v) {
         string to = v.Need("to");
         double seconds = v.Number("seconds", 3, 600);
@@ -774,6 +989,9 @@ internal sealed class Ops : IDisposable
         }
         return new(L.T("録音しました: ", "Recorded ") + to);
     }
+    /// <summary>printed：CE-126P の紙の文字を見せ、頼まれればテキストか PNG に書く。</summary>
+    /// <param name="v">to（テキストファイル）、png（紙の絵の PNG ファイル）。</param>
+    /// <returns>印字の全部（なければその知らせ。画面は見せない）。</returns>
     Reply ShowPrinted(Values v) {
         var s = Machine;
         string text = s.Printed();
@@ -783,6 +1001,14 @@ internal sealed class Ops : IDisposable
             Save(p, Png.Paper(s.Paper, s.Core.Font));
         return new(text.Length > 0 ? text : L.T("（印字はありません）", "(nothing printed)"), false);
     }
+    /// <summary>sio_send：15 ピンのシリアルに PC をつなぎ、本体へ送るバイトを入れる。</summary>
+    /// <remarks>
+    /// raw でなければ、テキストを本体の設定に合わせた形にする（<see cref="SioText.ForMachine"/>）。
+    /// raw の text は Latin-1 で1文字1バイトにする。
+    /// </remarks>
+    /// <param name="v">file か text のどちらか1つ、raw、seconds（入れたあと動かす秒数、既定 0）。</param>
+    /// <returns>入れたバイト数・まだ送っていないバイト数・本体の設定の知らせ（画面は見せない）。</returns>
+    /// <exception cref="ArgumentException">file と text が両方ある、またはどちらもない。</exception>
     Reply SioSend(Values v) {
         string? text = v.Text("text"), file = v.Text("file");
         if ((text is null) == (file is null))
@@ -803,6 +1029,10 @@ internal sealed class Ops : IDisposable
             $"Queued {queued} bytes on the serial port ({pending} not yet sent; the machine's setting: {settings})."),
             false);
     }
+    /// <summary>sio_received：本体が 15 ピンのシリアルで送ったバイトを取り出し、ためたものを空にする。</summary>
+    /// <remarks>PC をまだつないでいなければ、つなぐ（それより前に送られたものはない）。</remarks>
+    /// <param name="v">to（バイトをそのまま書くファイル）、hex（16進で見せる）。</param>
+    /// <returns>本体の設定で読んだテキスト（表せないバイトは「?」）か、16進ダンプか、保存の知らせ（画面は見せない）。</returns>
     Reply SioReceived(Values v) {
         var s = Machine;
         s.ConnectSio();
@@ -824,6 +1054,10 @@ internal sealed class Ops : IDisposable
             : "";
         return new(shown.TrimEnd('\n') + unknownNote, false);
     }
+    /// <summary>drive_files：CE-140F のフォルダのファイルを、大きさと名前の一覧にする（名前の順）。</summary>
+    /// <param name="_">使わない。</param>
+    /// <returns>一覧（画面は見せない）。</returns>
+    /// <exception cref="InvalidOperationException">CE-140F を接続していない。</exception>
     Reply DriveFiles(Values _) {
         var files = new DirectoryInfo(Machine.DriveFolder).GetFiles()
             .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
@@ -831,12 +1065,22 @@ internal sealed class Ops : IDisposable
             .ToList();
         return new(files.Count > 0 ? string.Join("\n", files) : L.T("（ファイルはありません）", "(no files)"), false);
     }
+    /// <summary>drive_put：ファイルを CE-140F のフォルダに置く（同じ名前があれば上書き）。</summary>
+    /// <param name="v">from、name（省けば from のファイル名を大文字にしたもの）。</param>
+    /// <returns>置いた名前の知らせ（画面は見せない）。</returns>
+    /// <exception cref="ArgumentException">name がファイル名だけでない。</exception>
+    /// <exception cref="InvalidOperationException">CE-140F を接続していない。</exception>
     Reply DrivePut(Values v) {
         string from = v.Need("from");
         string to = DriveFile(v.Text("name") ?? Path.GetFileName(from).ToUpperInvariant());
         Save(to, ReadFile(from));
         return new(L.T("置きました: X:", "Copied to X:") + Path.GetFileName(to), false);
     }
+    /// <summary>drive_get：CE-140F のフォルダのファイルをコピーして取り出す（あれば上書き）。</summary>
+    /// <param name="v">name（X: でのファイル名）、to（コピー先）。</param>
+    /// <returns>保存したパスの知らせ（画面は見せない）。</returns>
+    /// <exception cref="FileNotFoundException">X: にそのファイルがない。</exception>
+    /// <exception cref="InvalidOperationException">CE-140F を接続していない。</exception>
     Reply DriveGet(Values v) {
         string from = DriveFile(v.Need("name")), to = v.Need("to");
         if (!File.Exists(from)) {
@@ -846,6 +1090,12 @@ internal sealed class Ops : IDisposable
         File.Copy(from, to, true);
         return new(L.T("保存しました: ", "Saved ") + to, false);
     }
+    /// <summary>card_create：空の RAM カードのイメージファイルを作る（本体は使わない）。</summary>
+    /// <param name="v">path、kb（8・16・32・64・128・256）。</param>
+    /// <returns>作ったパスの知らせ（画面は見せない）。</returns>
+    /// <exception cref="ArgumentException">kb が決まった容量のどれでもない。</exception>
+    /// <exception cref="IOException">そのファイルがもうある。</exception>
+    /// <exception cref="InvalidDataException">カードにしてはいけないファイル（ROM・内蔵 RAM・状態のファイル）の名前（<see cref="Core.CreateCardImage"/>）。</exception>
     Reply CardCreate(Values v) {
         string path = v.Need("path");
         int kb = v.Integer("kb", 0, 256);
@@ -855,6 +1105,9 @@ internal sealed class Ops : IDisposable
         Core.CreateCardImage(path, kb);
         return new(L.T("作りました: ", "Made ") + path, false);
     }
+    /// <summary>registers：CPU のレジスタ、フラグ C・Z、CPU の状態（OFF・HALT・FAULT）を1行にする。</summary>
+    /// <param name="_">使わない。</param>
+    /// <returns>レジスタの行（画面は見せない）。</returns>
     Reply ShowRegisters(Values _) {
         var c = Machine.Core;
         int status = Native.e500_status(c.Handle);
@@ -869,18 +1122,29 @@ internal sealed class Ops : IDisposable
             + ((status & 4) != 0 ? " FAULT" : "");
         return new(registers + flagText + state, false);
     }
+    /// <summary>memory：メモリを16進ダンプにする（FFFFFh で打ち切る）。</summary>
+    /// <param name="v">address、length（4096 まで、既定 64）。</param>
+    /// <returns>ダンプ（画面は見せない）。</returns>
+    /// <exception cref="ArgumentException">length が 1 より小さい。</exception>
     Reply ShowMemory(Values v) {
         int at = v.Address("address")!.Value, length = Math.Min(v.Integer("length", 64, 4096), 0x100000 - at);
         if (length < 1)
             throw new ArgumentException(L.T("length は 1 以上です。", "length must be at least 1."));
         return new(Hex(Machine.Core.Dump(at, length), at, "X5"), false);
     }
+    /// <summary>poke：RAM にバイトを書く（<see cref="Core.Write"/>。RAM でない所を含めば何も書かない）。</summary>
+    /// <param name="v">address、bytes（16進）。</param>
+    /// <returns>書いた番地とバイト数の知らせ（画面は見せない）。</returns>
+    /// <exception cref="InvalidOperationException">RAM でない所を含む。</exception>
     Reply Poke(Values v) {
         byte[] data = v.Bytes("bytes");
         int at = v.Address("address")!.Value;
         Machine.Core.Write(at, data);
         return new(L.T($"{at:X5} に {data.Length} バイト書きました。", $"Wrote {data.Length} bytes at {at:X5}."), false);
     }
+    /// <summary>ram_map：内蔵 RAM（カードがあればカードも）の区画の並びを表にする。</summary>
+    /// <param name="_">使わない。</param>
+    /// <returns>区画の表（画面は見せない）。</returns>
     Reply RamMap(Values _) {
         var c = Machine.Core;
         string text = Map(RamLayout.Internal(c));
@@ -888,6 +1152,9 @@ internal sealed class Ops : IDisposable
             return new(text, false);
         return new(text + "\n\n" + L.T("RAM カード", "RAM card") + "\n" + Map(RamLayout.Card(c)), false);
     }
+    /// <summary>save_bin：メモリの範囲をファイルに書く（頼まれれば SAVE M のヘッダー付き）。</summary>
+    /// <param name="v">file、address、length（16進、100000h まで）、header。</param>
+    /// <returns>保存したファイルの知らせ（画面は見せない）。</returns>
     Reply SaveBin(Values v) {
         string file = v.Need("file");
         var core = Machine.Core;
@@ -898,6 +1165,12 @@ internal sealed class Ops : IDisposable
         return new(L.T("保存しました: ", "Saved ") + file, false);
     }
 
+    /// <summary>key_down・key_up：キーを押したままにする、または離す。</summary>
+    /// <remarks>先に全部の名前を確かめるので、1つでも違えば何もしない。</remarks>
+    /// <param name="v">keys。</param>
+    /// <param name="down">押すなら true、離すなら false。</param>
+    /// <returns>画面を見せる結果。</returns>
+    /// <exception cref="ArgumentException">知らないキーがある。</exception>
     Reply Hold(Values v, bool down) {
         foreach (string k in v.List("keys"))
             Session.CheckKey(k);
@@ -905,13 +1178,22 @@ internal sealed class Ops : IDisposable
             Machine.Hold(k, down);
         return new();
     }
+    /// <summary>ある時から後に CE-126P が印字した行を、結果の説明にする。</summary>
+    /// <param name="s">本体。</param>
+    /// <param name="before">その時の <see cref="PrinterPaper.Dropped"/> と <see cref="PrinterPaper.Count"/> の和（それまでの行数）。</param>
+    /// <returns>「印字:」の行に続けた印字の行。なければ空。</returns>
     static string Since(Session s, long before) {
         int skip = (int)Math.Max(0, before - s.Paper.Dropped);
         var lines = s.Paper.Lines.Skip(skip).Select(LineText).ToList();
         return lines.Count == 0 ? "" : L.T("印字:", "Printed:") + "\n" + string.Join("\n", lines);
     }
     /// <summary>紙の1行を、行末の空白を除いたテキストにする。</summary>
+    /// <param name="line">紙の1行（本体の文字コード）。</param>
+    /// <returns>Unicode のテキスト。</returns>
     static string LineText(byte[] line) => new string(line.Select(PrinterPaper.ToChar).ToArray()).TrimEnd();
+    /// <summary>RAM の容量が、内蔵 RAM と RAM カードにある大きさかを確かめる。</summary>
+    /// <param name="kb">容量（KB）。</param>
+    /// <exception cref="ArgumentException">8・16・32・64・128・256 のどれでもない。</exception>
     internal static void CheckRam(int kb) {
         if (!RamSizes.Sizes.Contains(kb))
             throw new ArgumentException(L.T(

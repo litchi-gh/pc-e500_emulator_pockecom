@@ -30,6 +30,8 @@ internal sealed record Release(
     IReadOnlyList<ReleaseFile>? Files = null)
 {
     /// <summary>名前がこう終わるファイル（なければ null）。</summary>
+    /// <param name="ending">名前の終わり（<see cref="UpdateCheck.WindowsSetup"/> など。大文字・小文字は区別しない）。</param>
+    /// <returns>最初に見つかったファイル。<see cref="Files"/> が null か、見つからなければ null。</returns>
     internal ReleaseFile? File(string ending) =>
         Files?.FirstOrDefault(f => f.Name.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
 }
@@ -57,9 +59,11 @@ internal enum UpdateWay
 /// <summary>新しい版の確認と、頼まれたときの更新（このリポジトリのリリースのファイルだけを、SHA-256 を確かめて使う）。</summary>
 internal static class UpdateCheck
 {
+    /// <summary>GitHub のリポジトリ（所有者/名前）。</summary>
     const string Repository = "litchi-gh/pc-e500_emulator_pockecom";
     /// <summary>リリースの一覧のページと、最新リリースを返す API。</summary>
     internal const string Releases = "https://github.com/" + Repository + "/releases";
+    /// <summary>最新リリースを返す GitHub の API。</summary>
     const string Latest = "https://api.github.com/repos/" + Repository + "/releases/latest";
     /// <summary>Windows のインストーラー、Linux の tar.gz、SHA-256 の一覧の名前の終わり。</summary>
     internal const string WindowsSetup = "-win-x64-setup.exe", LinuxArchive = "-linux-x64.tar.gz", Sums = "-SHA256.txt";
@@ -70,15 +74,24 @@ internal static class UpdateCheck
     internal static Version Current =>
         Normalize(typeof(UpdateCheck).Assembly.GetName().Version ?? new Version(0, 0, 0));
     /// <summary>比べられるよう、版を 3 つの数（major.minor.build）にそろえる。</summary>
+    /// <param name="version">版（2 つ〜4 つの数）。</param>
+    /// <returns>major.minor.build の版（build がなければ 0）。</returns>
     static Version Normalize(Version version) => new(version.Major, version.Minor, Math.Max(0, version.Build));
     /// <summary>API の答え（JSON）を読む。下書き・プレリリース・版として読めないタグなら null。</summary>
     /// <param name="json">releases/latest の答え</param>
+    /// <returns>
+    /// 読んだリリース。ページのアドレスがこのリポジトリのリリースでなければリリースの一覧のページにし、
+    /// このリポジトリのリリースのダウンロードでないファイルは除く。
+    /// </returns>
+    /// <exception cref="JsonException">JSON として読めないとき。</exception>
     internal static Release? Parse(string json) {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             return null;
+        // その名前の値が true か。
         bool Flag(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+        // その名前の文字列の値（なければ ""）。
         string Text(string name) => StringOf(root, name);
         if (Flag("draft") || Flag("prerelease"))
             return null;
@@ -114,11 +127,17 @@ internal static class UpdateCheck
         return new(Normalize(version), tag, Text("name"), url, notes, files);
     }
     /// <summary>JSON のオブジェクトの文字列の値（なければ ""）。</summary>
+    /// <param name="element">JSON のオブジェクト。</param>
+    /// <param name="name">値の名前。</param>
+    /// <returns>文字列の値。ないか文字列でなければ ""。</returns>
     static string StringOf(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? ""
             : "";
     /// <summary>https の github.com で、正規化したパスがこう始まるアドレスなら、その正規化したもの。</summary>
+    /// <param name="url">調べるアドレス。</param>
+    /// <param name="path">パスの始まり（"/所有者/名前/releases/" など）。</param>
+    /// <returns>正規化したアドレス。条件に合わなければ null。</returns>
     static string? Within(string url, string path) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps
@@ -127,20 +146,29 @@ internal static class UpdateCheck
             ? uri.AbsoluteUri
             : null;
     /// <summary>今の版より新しいか。</summary>
+    /// <param name="release">比べるリリース。</param>
+    /// <returns><see cref="Current"/> より新しければ <c>true</c>。</returns>
     internal static bool IsNewer(Release release) => release.Version > Current;
     /// <summary>最新リリースを問い合わせる（10 秒まで）。</summary>
+    /// <returns>最新のリリース。下書き・プレリリース・版として読めないタグなら null。</returns>
     /// <exception cref="HttpRequestException">つながらない、または答えがおかしい</exception>
+    /// <exception cref="TaskCanceledException">10 秒で答えがないとき。</exception>
+    /// <exception cref="JsonException">答えが JSON として読めないとき。</exception>
     internal static async Task<Release?> FetchAsync() {
         using var http = Client(TimeSpan.FromSeconds(10));
         http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return Parse(await http.GetStringAsync(Latest));
     }
+    /// <summary>User-Agent に版を付けた HTTP のクライアントを作る。</summary>
+    /// <param name="timeout">1回の問い合わせを待つ長さ。</param>
+    /// <returns>新しいクライアント。呼んだ側が Dispose する。</returns>
     static HttpClient Client(TimeSpan timeout) {
         var http = new HttpClient { Timeout = timeout };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("PockeCom-PC-E500/" + Current);
         return http;
     }
     /// <summary>リリースのページをブラウザで開く。</summary>
+    /// <param name="url">開くアドレス（<see cref="Release.Url"/> か <see cref="Releases"/>）。</param>
     internal static void Open(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
 
     // --- Updating, when asked ---------------------------------------------------------------
@@ -148,6 +176,12 @@ internal static class UpdateCheck
     /// <param name="release">新しい版</param>
     /// <param name="programFolder">プログラムのフォルダ（AppFolders.Program()）</param>
     /// <param name="processFolder">動いている exe のフォルダ（開発中のビルドを見分ける。省くと今のプロセスのもの）</param>
+    /// <returns>
+    /// 2つのフォルダが違えば（開発中のビルド）<see cref="UpdateWay.Page"/>。Windows はインストール版でインストーラーがあれば
+    /// <see cref="UpdateWay.Installer"/>。Linux はインストール版（.deb）なら <see cref="UpdateWay.DebCommand"/>、
+    /// install.sh で入れたもの（フォルダ名 Emulator、pokecom-e500 があり、書き込める）で tar.gz があれば <see cref="UpdateWay.Script"/>。
+    /// ほかは <see cref="UpdateWay.Page"/>。
+    /// </returns>
     internal static UpdateWay Way(Release release, string programFolder, string? processFolder = null) {
         programFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(programFolder));
         processFolder ??= Path.GetDirectoryName(Environment.ProcessPath) ?? ".";
@@ -173,6 +207,9 @@ internal static class UpdateCheck
             && Writable(programFolder);
         return byInstallScript ? UpdateWay.Script : UpdateWay.Page;
     }
+    /// <summary>フォルダに書き込めるか（小さなファイルを作って消してみる）。</summary>
+    /// <param name="folder">フォルダ。</param>
+    /// <returns>書けて消せれば <c>true</c>。</returns>
     static bool Writable(string folder) {
         string probe = Path.Combine(folder, $".update-{Environment.ProcessId}");
         try {
@@ -188,12 +225,15 @@ internal static class UpdateCheck
     // first, who could then swap the files before they are run.
     // ダウンロードごとに、自分だけが使える新しいフォルダを作る（/tmp は共有なので、決まった名前は使わない）。
     /// <summary>ダウンロードを置く新しいフォルダを作る（一時フォルダの中、利用者だけが使える）。</summary>
+    /// <returns>作ったフォルダのフルパス（名前は "PockeComE500-update-" で始まる）。</returns>
     internal static string NewDownloadFolder() =>
         Directory.CreateTempSubdirectory(DownloadFolderPrefix).FullName;
+    /// <summary>ダウンロードのフォルダの名前の始まり（前の更新のフォルダを探して消すのにも使う）。</summary>
     const string DownloadFolderPrefix = "PockeComE500-update-";
     /// <summary>SHA-256 の一覧（`ハッシュ *名前` の行）から、ファイルのハッシュを探す。</summary>
     /// <param name="name">ファイルの名前</param>
     /// <param name="sums">一覧の中身</param>
+    /// <returns>見つかったハッシュ（16 進の小文字）。なければ null。</returns>
     internal static string? HashIn(string name, string sums) {
         foreach (var line in sums.Split('\n')) {
             var match = Regex.Match(line.Trim(), @"^([0-9a-fA-F]{64})\s+\*?(.+)$");
@@ -210,6 +250,9 @@ internal static class UpdateCheck
     /// <param name="cancel">やめるとき</param>
     /// <returns>置いたファイルのパス</returns>
     /// <exception cref="InvalidDataException">確かめる SHA-256 がない、または合わない</exception>
+    /// <exception cref="HttpRequestException">ダウンロードできないとき。</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancel"/> でやめたとき。</exception>
+    /// <remarks>ファイルに SHA-256 がなければ、リリースの SHA-256 の一覧（<see cref="Sums"/>）から探す。</remarks>
     internal static async Task<string> DownloadAsync(
         Release release, ReleaseFile file, string folder, IProgress<double>? progress, CancellationToken cancel) {
         using var http = Client(TimeSpan.FromMinutes(30));
@@ -234,7 +277,9 @@ internal static class UpdateCheck
     /// <param name="target">置くパス</param>
     /// <param name="progress">進み（0〜1）</param>
     /// <param name="cancel">やめるとき</param>
+    /// <returns>置いたファイルのパス（<paramref name="target"/>）。</returns>
     /// <exception cref="InvalidDataException">大きさか SHA-256 が合わない（ファイルは残さない）</exception>
+    /// <remarks>"target.part" に書いてから、合ったときだけ <paramref name="target"/> へ移す（同じ名前があれば上書き）。</remarks>
     internal static async Task<string> SaveVerified(
         Stream source, long size, string sha256, string target, IProgress<double>? progress, CancellationToken cancel) {
         string part = target + ".part";
@@ -279,6 +324,10 @@ internal static class UpdateCheck
     /// <param name="release">新しい版</param>
     /// <param name="progress">ダウンロードの進み（0〜1）</param>
     /// <param name="cancel">やめるとき</param>
+    /// <exception cref="InvalidOperationException">リリースにインストーラーがないとき。</exception>
+    /// <exception cref="InvalidDataException">SHA-256 がない、または合わないとき。</exception>
+    /// <exception cref="OperationCanceledException">やめたとき（落としたものは消す）。</exception>
+    /// <remarks>前の更新で落としたフォルダは先に消す。今回のインストーラーは、エミュレータを閉じたあとに動くので残す。</remarks>
     internal static async Task StartInstallerAsync(
         Release release, IProgress<double>? progress, CancellationToken cancel) {
         var file = release.File(WindowsSetup)
@@ -311,7 +360,12 @@ internal static class UpdateCheck
     /// <param name="progress">ダウンロードの進み（0〜1）</param>
     /// <param name="cancel">やめるとき（ダウンロードのあいだだけ）</param>
     /// <returns>install.sh の出力</returns>
-    /// <exception cref="InvalidOperationException">install.sh が失敗した</exception>
+    /// <exception cref="InvalidOperationException">install.sh が失敗した、またはリリースに Linux 用のファイルがない</exception>
+    /// <exception cref="InvalidDataException">SHA-256 がない、または合わないとき。</exception>
+    /// <remarks>
+    /// install.sh には POCKECOM_HOME（<paramref name="programFolder"/> の親）と E500_LANG（表示中の言語）を渡す。
+    /// 落としたものは、終わったら（失敗しても）消す。
+    /// </remarks>
     internal static async Task<string> RunInstallScriptAsync(
         Release release, string programFolder, IProgress<double>? progress, CancellationToken cancel) {
         var file = release.File(LinuxArchive)
@@ -353,6 +407,9 @@ internal static class UpdateCheck
         }
     }
     /// <summary>流れてくる行を、終わるまで output に足す（標準出力と標準エラーが同時に書くので lock する）。</summary>
+    /// <param name="reader">読む流れ（標準出力か標準エラー）。</param>
+    /// <param name="output">行を足す先。</param>
+    /// <returns>流れが終わると終わるタスク。</returns>
     static async Task CollectLines(StreamReader reader, StringBuilder output) {
         string? line;
         while ((line = await reader.ReadLineAsync()) != null)
@@ -360,6 +417,7 @@ internal static class UpdateCheck
                 output.AppendLine(line);
     }
     /// <summary>フォルダを中身ごと消す（使用中などで消せなければそのまま）。</summary>
+    /// <param name="folder">消すフォルダ。</param>
     static void DeleteFolder(string folder) {
         try {
             Directory.Delete(folder, true);

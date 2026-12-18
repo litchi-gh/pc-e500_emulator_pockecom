@@ -14,13 +14,19 @@ internal static class L
     }
     /// <summary>今の言語のコード（ja か en）と、選べる言語。</summary>
     internal static string Code => En ? "en" : "ja";
+    /// <summary>選べる言語のコード（ja、en の順）。</summary>
     internal static readonly string[] Codes = ["ja", "en"];
     /// <summary>Windows の表示言語から決める既定の言語。</summary>
+    /// <value>表示言語が日本語なら <c>ja</c>、ほかは <c>en</c>。</value>
     internal static string Default => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ja" ? "ja" : "en";
     /// <summary>言語を設定する（en なら英語、それ以外は日本語）。</summary>
+    /// <remarks>使い方：起動時に設定の言語で呼ぶ。以後の <see cref="T"/> の結果が変わる。</remarks>
+    /// <param name="code">言語のコード（<c>en</c> か <c>ja</c>）。</param>
     internal static void Set(string code) => En = code == "en";
     /// <summary>今の言語の文字列を選ぶ。</summary>
+    /// <remarks>使い方：画面に出す文字列は、使う場所で <c>L.T("日本語", "English")</c> と書く。</remarks>
     /// <param name="ja">日本語</param>
     /// <param name="en">英語</param>
+    /// <returns><see cref="En"/> なら <paramref name="en"/>、そうでなければ <paramref name="ja"/>。</returns>
     internal static string T(string ja, string en) => En ? en : ja;
 }

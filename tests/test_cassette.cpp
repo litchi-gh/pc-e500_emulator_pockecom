@@ -3,6 +3,17 @@
 #include <cassert>
 #include <iostream>
 
+/// <summary>
+/// CassetteSignals だけを、ROM も録音データも使わずに確かめる。
+/// </summary>
+/// <remarks>
+/// 決まった区間の並びを、いろいろな間隔で時刻を進めながら再生して CI のレベルを確かめ、同じ並びを録音して区間がそのまま
+/// 取り出せることを見る。長さ 0 の区間を断ること、再生と録音を同時にできないこと、外すと止まること、再生中に区間を足すこと、
+/// 記録の上限であふれたら録音が止まること、uint32_t を超える無音が2つの区間に分かれること、リモートのモーターが止まっている間は
+/// 再生の位置も録音の長さも止まること、resetTimeline がリモートとモーターを残すことも確かめる。
+/// 失敗すると assert で止まる（NDEBUG を付けずにビルドすること）。
+/// </remarks>
+/// <returns>0（すべての確認が通ったとき。結果を2行表示する）。</returns>
 int main() {
     const std::vector<CassettePulse> wave = {{13, true}, {9, false}, {31, true}, {27, false}, {5, true}};
     for (uint64_t stride : {1, 2, 7, 19, 100}) {

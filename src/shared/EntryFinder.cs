@@ -37,16 +37,24 @@ namespace PokeCom;
 internal static class EntryFinder
 {
     /// <summary>推定の確かさ。High は入口がブロックの先頭か、その前がコードの読むデータのとき。</summary>
+    /// <remarks>
+    /// 対抗は、通るコードの半分以上が 1 位と別の、ほかの入口（上位 200 個まで見る）。その重みを 1 位の重みとの比で比べる。
+    /// Low：RETF に届かない、値を入れる前のレジスタを読む、または対抗が 0.6 倍以上。
+    /// Mid：対抗が 0.6 倍未満で High に当たらない。High：対抗が 0.3 倍未満で、入口がブロックの先頭か、その前がコードの読むデータ。
+    /// </remarks>
     internal enum Confidence
     {
         Low, Mid, High
     }
     /// <summary>推定の結果：入口の候補（確からしい順、最大3つ）と確かさ。</summary>
+    /// <param name="Addresses">入口の候補の番地（確からしい順、最大3つ。なければ空）。</param>
+    /// <param name="Confidence">1つ目の候補の確かさ。</param>
     internal sealed record Guess(IReadOnlyList<int> Addresses, Confidence Confidence);
 
     // Opcodes the ROM's own code never starts an instruction with (counted on
     // ROM 7.2 by following its code from the vectors): rarer in code than in data.
     // ROM 7.2 のコード（ベクタから追ったもの）が一度も使わない命令の先頭バイト。
+    /// <summary>ROM 7.2 のコードが命令の先頭に一度も使わないバイト（コードよりデータに多く出る）。</summary>
     static readonly HashSet<int> Unused = [
         0x10,0x20,0x25,0x26,0x27,0x31,0x33,0x35,0x36,0x37,0x47,0x50,0x51,0x52,0x53,0x55,
         0x56,0x57,0x58,0x59,0x5A,0x5D,0x5E,0x67,0x73,0x77,0x7F,0x87,0x98,0x99,0x9B,0x9D,
@@ -60,9 +68,15 @@ internal static class EntryFinder
     /// 命令1つの重み（NOP・RETI・HALT・OFF・RESET はコードにまず出ないので -2、
     /// ROM が使わない命令は -0.5、ほかは 1）。
     /// </summary>
+    /// <param name="op">命令の先頭バイト（PRE があれば PRE のバイト）。</param>
+    /// <returns>重み（-2、-0.5、1 のどれか）。</returns>
     static double Weight(int op) => op is 0x00 or 0x01 or 0xDE or 0xDF or 0xFF ? -2 : Unused.Contains(op) ? -0.5 : 1;
 
     /// <summary>BIN を CALL する番地：番地、どこから分かったか、ほかの候補、確かか（ファイルか BASIC に書いてある）。</summary>
+    /// <param name="Address">CALL する番地。</param>
+    /// <param name="Source">どこから分かったか（表示する文。今の言語）。</param>
+    /// <param name="Others">ほかの候補の番地（なければ空）。</param>
+    /// <param name="Sure">ヘッダーの実行アドレスか、BASIC の CALL が1つだけのとき true。</param>
     internal sealed record Entry(int Address, string Source, IReadOnlyList<int> Others, bool Sure);
     // Where to CALL a BIN: the run address SAVE M wrote in the header; else the one
     // CALL &H... into it in the BASIC program in RAM; else a guess from its bytes.
@@ -72,6 +86,8 @@ internal static class EntryFinder
     /// <param name="file">ヘッダー付きのファイル</param>
     /// <param name="start">書き込む番地</param>
     /// <param name="length">本体の長さ</param>
+    /// <returns>見つかった番地と出どころ。ヘッダーにも BASIC にもなく、中身からも候補が出なければ null。</returns>
+    /// <remarks><paramref name="file"/> には SAVEM ヘッダーがあること（推定はヘッダーの後ろの中身で行う）。</remarks>
     internal static Entry? Locate(Core core, byte[] file, int start, int length) {
         if (BinaryTransfer.ExecAddress(file) is int exec)
             return new(exec, L.T("ファイルに書かれた実行アドレス", "the run address in the file"), [], true);
@@ -95,6 +111,8 @@ internal static class EntryFinder
         return new(guess.Addresses[0], source, guess.Addresses.Skip(1).ToList(), false);
     }
     /// <summary>ほかの候補を「。ほかの候補：…」の形にする（なければ空）。</summary>
+    /// <param name="e"><see cref="Locate"/> の結果。</param>
+    /// <returns>番地を 5 桁の 16 進＋h で並べた文（今の言語）。ほかの候補がなければ空文字列。</returns>
     internal static string Others(Entry e) {
         if (e.Others.Count == 0)
             return "";
@@ -108,17 +126,26 @@ internal static class EntryFinder
     /// <param name="data">機械語（ヘッダーなし）</param>
     /// <param name="origin">先頭の番地</param>
     /// <returns>推定（候補がなければ空）</returns>
+    /// <remarks>空、または 64KB（10000h バイト）を超えるものは推定しない（候補なし、確かさ Low）。</remarks>
     internal static Guess Find(byte[] data, int origin) {
         if (data.Length == 0 || data.Length > 0x10000)
             return new([], Confidence.Low);
         return new Finder(data, origin).Run();
     }
 
+    /// <summary>入口の候補1つ：<see cref="Finder.Trace"/> で最後まで追えた入口と、その評価。</summary>
+    /// <param name="Offset">入口のブロックの中の位置。</param>
+    /// <param name="Retf">RETF（BASIC へ戻る）に届くか。</param>
+    /// <param name="Score">通った命令の重みの合計。</param>
+    /// <param name="Bytes">通った命令のバイト数の合計。</param>
+    /// <param name="Tables">MV X/Y で番地の表を指す命令を通るか。</param>
     sealed record Candidate(int Offset, bool Retf, double Score, int Bytes, bool Tables)
     {
+        /// <summary>入口から読んで、値を入れる前のものを読む命令の説明（<see cref="Finder.Garbage"/> の結果）。空ならきれいな入口。</summary>
         internal string Garbage = "";
     }
 
+    /// <summary>1つのブロックの入口を推定する本体。ブロックの全部の位置を一度だけ逆アセンブルして持つ。</summary>
     sealed class Finder
     {
         // Kinds: 0 goes on, 1 jumps, 2 branches (both ways), 3 calls (there, then on), 4 stops, 5 RETF.
@@ -127,6 +154,16 @@ internal static class EntryFinder
         /// [番地] で読み書きするブロック内の位置と幅、ほかの形で書く命令か、ブロックの外への分岐か、
         /// MV X/Y で指す表の位置。
         /// </summary>
+        /// <param name="Len">命令の長さ（バイト、PRE を含む）。</param>
+        /// <param name="Kind">種類（0 次へ進む、1 ジャンプ、2 条件分岐、3 CALL、4 止まる、5 RETF）。</param>
+        /// <param name="Target">分岐先のブロックの中の位置（ブロックの外、または分岐でなければ -1）。</param>
+        /// <param name="Bad">命令として読めない（RESET も含む）。</param>
+        /// <param name="Key">命令の先頭バイト（PRE があれば PRE）。</param>
+        /// <param name="DataRef">[番地] で読み書きするブロックの中の位置（なければ -1）。</param>
+        /// <param name="DataWidth">その読み書きの幅（バイト）。</param>
+        /// <param name="Odd">CPU は動かすが、アセンブラならほかの形で書く命令。</param>
+        /// <param name="Wild">ROM 以外の、ブロックの外への分岐。</param>
+        /// <param name="Table">MV X/Y で指す表のブロックの中の位置（なければ -1）。</param>
         readonly record struct Inst(
             int Len,
             int Kind,
@@ -138,23 +175,35 @@ internal static class EntryFinder
             bool Odd = false,
             bool Wild = false,
             int Table = -1);
+        /// <summary>Abs：オペランドの中の 20 ビットの番地（$ と 5 桁の 16 進）。AddressReg：番地に使うレジスタ X・Y・U・S。</summary>
         static readonly Regex Abs = new(@"\$([0-9A-F]{5})"), AddressReg = new(@"\b(X|Y|U|S)\b");
+        /// <summary>ブロックの中身（機械語、ヘッダーなし）。</summary>
         readonly byte[] data;
+        /// <summary>ブロックの先頭の番地。</summary>
         readonly int origin;
         /// <summary>ブロックの長さ（バイト数）。</summary>
         readonly int n;
         /// <summary>各位置から読んだ命令と、逆アセンブルした行（読めなければ null）。</summary>
         readonly Inst[] at;
+        /// <summary>各位置から逆アセンブルした行（読めなければ null）。</summary>
         readonly DecodedLine?[] lines;
         // Per-offset marks of the current Trace (equal to stamp when set in it), so the
         // arrays need no clearing between traces.
         // Trace ごとの印（stamp と同じなら今の Trace で付けたもの）。Trace のたびに消さなくてよい。
+        /// <summary>
+        /// 位置ごとの印。visit：命令の先頭として通った、cover：命令のバイトとして通った、owner：そのバイトを含む命令の先頭の位置。
+        /// </summary>
         readonly int[] visit, cover, owner;
         /// <summary>そこへ来たらどの入口もだめになる位置。</summary>
         readonly bool[] knownBad;
+        /// <summary>今の Trace の番号（Trace のたびに 1 増やす）。</summary>
         int stamp;
+        /// <summary>Trace でこれから追う位置。</summary>
         readonly Stack<int> stack = new();
 
+        /// <summary>ブロックの全部の位置を逆アセンブルして、命令の表を作る。</summary>
+        /// <param name="data">ブロックの中身（機械語、ヘッダーなし）。</param>
+        /// <param name="origin">ブロックの先頭の番地。</param>
         internal Finder(byte[] data, int origin) {
             this.data = data;
             this.origin = origin;
@@ -181,6 +230,13 @@ internal static class EntryFinder
             }
         }
 
+        /// <summary>逆アセンブルした行を、追うための命令（<see cref="Inst"/>）にする。</summary>
+        /// <param name="o">命令のブロックの中の位置。</param>
+        /// <param name="line">その位置から逆アセンブルした行（読めなければ null）。</param>
+        /// <returns>
+        /// 命令。読めない、RESET なら Bad。ROM・RAM の上端（BFBF0h〜、CALL のとき）以外のブロックの外への分岐は Wild。
+        /// ROM への JPF は RETF と同じ種類（5）にする。Odd はここでは false（呼び出し側が入れる）。
+        /// </returns>
         Inst Decode(int o, DecodedLine? line) {
             if (line is null || line.Mnemonic == "RESET")
                 return new(1, 4, -1, true, data[o], -1, 0);
@@ -226,6 +282,8 @@ internal static class EntryFinder
             return new(len, kind, target, false, key, dataRef, width, Table: table);
         }
         /// <summary>オペランドの中の最初の $xxxxx の番地の、ブロックの中の位置（番地がないかブロックの外なら -1）。</summary>
+        /// <param name="operand">逆アセンブルしたオペランド（例：<c>[$B0123]</c>）。</param>
+        /// <returns>ブロックの中の位置。番地がない、ブロックの外なら -1。</returns>
         int OffsetInBlock(string operand) {
             if (Abs.Match(operand) is not { Success: true } address)
                 return -1;
@@ -235,6 +293,10 @@ internal static class EntryFinder
         // The routines a table of 2-byte addresses at p sends to (in p's 64 KB): the
         // entries from its start while each is a start in ok; none unless two or more.
         // 2 バイトの番地が並んだ表の行き先（先頭から、ok の候補を指す間）。2つ以上のときだけ。
+        /// <summary>番地の表から、行き先のルーチンの位置を読む。</summary>
+        /// <param name="p">表のブロックの中の位置。</param>
+        /// <param name="ok">入口になれる位置（ここにない行き先で表が終わる）。</param>
+        /// <returns>行き先の位置（最大 256 個）。2つ未満なら空。</returns>
         List<int> TableTargets(int p, HashSet<int> ok) {
             var found = new List<int>();
             int page = (origin + p) & 0xf0000;
@@ -246,6 +308,10 @@ internal static class EntryFinder
             }
             return found.Count >= 2 ? found : [];
         }
+        /// <summary>[番地] を読み書きする命令の幅を決める。</summary>
+        /// <param name="m">ニーモニック。</param>
+        /// <param name="ops">オペランド。</param>
+        /// <returns>バイト数：MVW と BA・I は 2、MVP と X・Y・U・S は 3、ほかは 1。</returns>
         static int Width(string m, string[] ops) {
             if (m == "MVW")
                 return 2;
@@ -266,6 +332,14 @@ internal static class EntryFinder
         // anything that reaches o as well (not so for a start that is data the code
         // uses, or a jump out of the block whose address the code might write from
         // further back).
+        /// <summary>
+        /// o を入口として命令の流れを追う（分岐は両方、CALL の先とその次、ジャンプの先）。途中でおかしくなれば null。
+        /// </summary>
+        /// <param name="o">入口のブロックの中の位置。</param>
+        /// <param name="keep">null でなければ、通った命令の位置を加える。null のときは、先頭がコードの読むデータの入口も落とす。</param>
+        /// <param name="hard">null を返したとき、o へ来るほかの入口もだめになるなら true（<see cref="knownBad"/> に使う）。</param>
+        /// <param name="tablesTo">null でなければ、番地の表の行き先のうち、ここにあるものも追う。</param>
+        /// <returns>候補。読めない命令、命令の重なり、ブロックの終わりの先へ進む、書き換えない外への分岐などがあれば null。</returns>
         Candidate? Trace(int o, HashSet<int>? keep, out bool hard, HashSet<int>? tablesTo = null) {
             stamp++;
             stack.Clear();
@@ -363,20 +437,28 @@ internal static class EntryFinder
         // has not pushed. Checks the run from o (along jumps and into calls) for a
         // dozen instructions; "" when it is clean.
         // BASIC から CALL された直後の A・B・I・X・Y・フラグ・BP からの内部 RAM は不定。入れる前に読む入口は怪しい。
+        /// <summary>o から入ったとき、値を入れる前のレジスタ・フラグ・内部 RAM を読む命令がないかを見る（最大 12 命令）。</summary>
+        /// <param name="o">入口のブロックの中の位置。</param>
+        /// <returns>
+        /// きれいなら空文字列。そうでなければ理由（例：<c>ADD reads A</c>、<c>POPU first</c>、<c>NOP at entry</c>、読めなければ <c>bad</c>）。
+        /// </returns>
         string Garbage(int o) {
             // The registers (and halves of BA and I) given a value so far.
             // ここまでに値を入れたレジスタ（BA・I は半分ずつ）。
             var set = new HashSet<string> { "U", "S" };
             bool flags = false, bp = false;
             int pushed = 0;
+            // BA・I を半分ずつのレジスタ名にする（ほかはそのまま）。
             static string[] Parts(string r) => r switch {
                 "BA" => ["A", "B"],
                 "I" => ["IL", "IH"],
                 _ => [r]
             };
             static bool IsReg(string r) => r is "A" or "B" or "IL" or "BA" or "I" or "X" or "Y" or "U" or "S";
+            // [ ] の番地の中で使うレジスタ（X・Y・U・S）。
             static IEnumerable<string> AddressRegs(string op) =>
                 op.StartsWith('[') ? AddressReg.Matches(op).Select(m => m.Value) : [];
+            // regs のうち、まだ値を入れていない最初のもの（なければ ""）。
             string Need(IEnumerable<string> regs) {
                 foreach (var r in regs)
                 foreach (var p in Parts(r))
@@ -384,6 +466,7 @@ internal static class EntryFinder
                     return r;
                 return "";
             }
+            // r に値を入れたことにする（IL に入れたら IH も入れたことにする）。
             void Write(string r) {
                 if (r == "IL") {
                     set.Add("IL");
@@ -505,6 +588,9 @@ internal static class EntryFinder
         // first few instructions (MV I,[S++] or POPS before any push to S), in a straight
         // line; calls on the way come back and leave S as it was.
         // t のルーチンが初めの数命令で戻り番地を S から取るか（途中の CALL は S を元に戻すので越える）。
+        /// <summary>CALL の先のルーチンが、戻り番地をスタックから取る（CALL の後ろを読む）か。</summary>
+        /// <param name="t">ルーチンのブロックの中の位置。</param>
+        /// <returns>初めの 8 命令までに POPS か MV …,[S++] があれば true。先に S へ積む、直線上で先へ進まない命令があれば false。</returns>
         bool TakesReturn(int t) {
             for (int k = 0, s = t; k < 8 && s < n && lines[s] is { } l; k++, s += l.Bytes.Length) {
                 bool popsReturn = l.Mnemonic == "POPS"
@@ -521,6 +607,13 @@ internal static class EntryFinder
         // instructions, b one of them (MV IL,48h then 0A 09 47: MV BA,4709h jumps over
         // MV IL,47h), a trick to have two ways in that share the rest.
         // a の即値が命令そのもので b がその1つ（0A で次の MV IL,47h を飛ばす）なら、重なってもよい。
+        /// <summary>命令 a の即値の中に命令 b が隠れている（重なってもよい）か。</summary>
+        /// <param name="a">即値を持つ命令の位置。</param>
+        /// <param name="b">a の中に重なる命令の位置。</param>
+        /// <returns>
+        /// a がレジスタだけを変える、2つ目のオペランドが即値の命令（PRE なし）で、その後ろのバイトがちょうど a の終わりまで命令の並びになり、
+        /// b がその1つなら true。
+        /// </returns>
         bool Skips(int a, int b) {
             int end = a + at[a].Len;
             if (b <= a || b >= end || Sc62015Decoder.IsPrefix(data[a]))
@@ -539,6 +632,14 @@ internal static class EntryFinder
         // Whether the next few instructions from s, in a straight line, push reg back -
         // not at once (POPU r, PUSHU r does nothing: a data byte running into code).
         // すぐ次で積み直すもの（何もしない組）は、コードの前のデータとみなす。
+        /// <summary>取り出したレジスタを、少し先で積み直すか（BASIC が積んだ値を見ているだけか）。</summary>
+        /// <param name="s">POPU・POPS の次の命令の位置。</param>
+        /// <param name="push">積み直す命令（PUSHU か PUSHS）。</param>
+        /// <param name="reg">取り出したレジスタ（X・Y・BA・A・I のときだけ見る）。</param>
+        /// <returns>
+        /// 12 命令までの直線上で、2つ目以降の命令が <paramref name="push"/> <paramref name="reg"/> なら true。
+        /// すぐ次がそれ、先へ進まない命令か POPU・POPS が先に来る、見つからないなら false。
+        /// </returns>
         bool PushedBack(int s, string push, string reg) {
             if (reg is not ("X" or "Y" or "BA" or "A" or "I"))
                 return false;
@@ -553,10 +654,18 @@ internal static class EntryFinder
         // Whether the next instruction in a straight line is still run after l: so after
         // a CALL (it comes back) or a conditional branch (not taken), not after JP or RET.
         // l のあと直線上の次の命令も実行されるか（CALL と条件分岐はそう、JP や RET は違う）。
+        /// <summary>命令 l のあと、直線上の次の命令も実行されるか。</summary>
+        /// <param name="l">逆アセンブルした行。</param>
+        /// <returns>JP・JPF・JR・RET・RETF・RETI・HALT・OFF・RESET でなければ true。</returns>
         static bool GoesOn(DecodedLine l) =>
             l.Mnemonic is not ("JP" or "JPF" or "JR" or "RET" or "RETF" or "RETI" or "HALT" or "OFF" or "RESET");
 
         // Sets registers and nothing else (no memory, no stack, no jump, no flags BASIC reads at RETF).
+        /// <summary>レジスタだけを変える命令か（メモリ・スタック・分岐に触れない）。</summary>
+        /// <param name="l">逆アセンブルした行。</param>
+        /// <returns>
+        /// NOP、または MV・算術・論理・シフト・EX などで、先のオペランドが A・B・IL・BA・I・X・Y、残りがそのレジスタか即値なら true。
+        /// </returns>
         static bool RegisterOnly(DecodedLine l) {
             static bool Reg(string r) => r is "A" or "B" or "IL" or "BA" or "I" or "X" or "Y";
             if (l.Mnemonic == "NOP")
@@ -570,10 +679,17 @@ internal static class EntryFinder
         }
 
         // Whether the bytes before o start as data the code reads at [address].
+        /// <summary>入口 o の前（ブロックの先頭）が、コードが [番地] で読み書きするデータか。</summary>
+        /// <param name="reach">入口から通った命令の位置。</param>
+        /// <param name="o">入口のブロックの中の位置。</param>
+        /// <returns>通った命令のどれかがブロックの先頭（位置 0）を読み書きし、o が 0 でなければ true。</returns>
         bool DataBefore(HashSet<int> reach, int o) => reach.Any(s => at[s].DataRef == 0) && o > 0;
 
         // Whether o follows right after a jump, a return or a stop (within its last five bytes).
         // o の直前（5 バイト以内）が JP・RET・停止の命令で終わっているか。
+        /// <summary>位置 o が、ジャンプ・リターン・停止の命令の直後か。</summary>
+        /// <param name="o">ブロックの中の位置。</param>
+        /// <returns>o の 1〜5 バイト前から始まる読める命令が、ちょうど o の前で終わり、ジャンプ・止まる・RETF の種類なら true。</returns>
         bool AfterStop(int o) {
             for (int k = 1; k <= 5 && k <= o; k++) {
                 var p = at[o - k];
@@ -583,6 +699,13 @@ internal static class EntryFinder
             return false;
         }
 
+        /// <summary>全部の位置を入口として追い、候補を順位付けして推定を返す。</summary>
+        /// <remarks>
+        /// 順位：RETF に届く、値を入れる前のものを読まない、重み、バイト数、ブロックの先頭、止まる命令の直後、位置の若い順。
+        /// そのあと、ブロックの先頭がきれいな入口で、先頭から 1 位へ流れ込まなければ先頭を 1 位にする。
+        /// 1 位が先頭でなければ、1 位から続くレジスタだけを変える命令（最大 6 つ）を越えた所がきれいな入口なら、そこを 1 位にする。
+        /// </remarks>
+        /// <returns>候補の番地（最大3つ）と確かさ。候補がなければ空と Low。</returns>
         internal Guess Run() {
             var ok = new List<Candidate>();
             // From the end back, so that what goes wrong further on is known when an earlier start reaches it.
@@ -676,6 +799,10 @@ internal static class EntryFinder
         }
         // A way in that reaches RETF, reads nothing unset and weighs at least minScore.
         // RETF に届き、値を入れる前のレジスタを読まず、重みが minScore 以上の入口か。
+        /// <summary>候補が、RETF に届き、値を入れる前のものを読まず、重みが <paramref name="minScore"/> 以上の入口か。</summary>
+        /// <param name="c">候補。</param>
+        /// <param name="minScore">重みの下限。</param>
+        /// <returns>きれいな入口なら true。</returns>
         static bool IsCleanEntry(Candidate c, double minScore) =>
             c.Retf && c.Garbage.Length == 0 && c.Score >= minScore;
     }

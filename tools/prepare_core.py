@@ -4,6 +4,12 @@ third_party/pockemul/sc62015.cpp の Csc62015 のメンバ関数のうち、命�
 必要なもの（skip に挙げたもの以外）を、コメントを除いてそのまま写す。メモリ・タイマー・周辺機器と
 つなぐ部分（AddState・step など）は抜き出さず、src/native/machine.cpp に自前で書いてある。
 生成したファイルは直接編集せず、このスクリプトか machine.cpp を直すこと。
+
+使い方:
+    py -3 tools/prepare_core.py
+
+場所はこのスクリプトから決めるので、どのフォルダから実行してもよい。src/native/sc62015.h・.cpp を
+UTF-8・LF で上書きし、抜き出した関数の数を表示する。関数を持たない、上から順に動くだけのスクリプト。
 """
 
 from pathlib import Path
