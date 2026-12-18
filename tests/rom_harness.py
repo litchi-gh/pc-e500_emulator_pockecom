@@ -274,13 +274,13 @@ class Emulator:
         return bytes(buf)
 
     def symbols(self, index):
-        """表示シンボルの点灯ビット（index は 0・4・5 の段）。
+        """表示シンボルの点灯ビット（index は表示 RAM のページ）。
 
         Args:
-            index (int): 表示シンボルの段（0〜7）。
+            index (int): 表示 RAM のページ（0〜7）。
 
         Returns:
-            int: その段の点灯ビット（8 ビット）。範囲外か LCD が消えていれば 0。
+            int: そのページの点灯ビット（8 ビット）。範囲外か LCD が消えていれば 0。
         """
         return self.lib.e500_symbols(self.m, index)
 

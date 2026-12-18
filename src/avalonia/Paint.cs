@@ -6,9 +6,9 @@ using DrawingColor = System.Drawing.Color;
 using RectangleF = System.Drawing.RectangleF;
 namespace PokeCom;
 
-/// <summary>本体の絵を描くための小さな道具（色・角丸・グラデーション・文字）。</summary>
+/// <summary>本体の絵を描くための補助のメソッド（色・角丸・グラデーション・文字）。</summary>
 /// <remarks>
-/// ブラシ、文字の幅、文字の外形をキャッシュする（スレッドで守らない）。UI スレッドの描画からだけ呼ぶ。
+/// ブラシ、文字の幅、文字の外形をキャッシュする（排他制御はしない）。UI スレッドの描画からだけ呼ぶ。
 /// </remarks>
 internal static class Paint
 {
@@ -83,11 +83,11 @@ internal static class Paint
     static readonly FontFamily Serif = new("Times New Roman, Liberation Serif, DejaVu Serif, Noto Serif"),
         Round = new("Century Gothic, URW Gothic, URW Gothic L, TeX Gyre Adventor, Segoe UI Light, "
             + "Liberation Sans");
-    /// <summary>この字で始まる文字は、数式の変数の字（セリフの斜体）で描く。</summary>
+    /// <summary>この字で始まる文字列は数式の変数の字（セリフの斜体）で描く。</summary>
     internal const char MathMark = '\u0001';
-    /// <summary>この字で始まる文字は、細い丸い書体（ENGINEER SOFTWARE の刻印の字）で描く。</summary>
+    /// <summary>この字で始まる文字列は細い丸い書体（ENGINEER SOFTWARE の刻印の字）で描く。</summary>
     internal const char RoundMark = '\u0002';
-    /// <summary>文字が、書体の印（<see cref="MathMark"/> か <see cref="RoundMark"/>）で始まるか。</summary>
+    /// <summary>文字列が書体の印（<see cref="MathMark"/> か <see cref="RoundMark"/>）で始まるか。</summary>
     /// <param name="text">描く文字。</param>
     /// <returns>印で始まれば <c>true</c>。</returns>
     static bool Marked(string text) => text.Length > 0 && text[0] is MathMark or RoundMark;
@@ -110,7 +110,7 @@ internal static class Paint
         bool japanese = text.Any(c => c > 255 && c != 'θ' && c != 'π');
         return new(japanese ? Kana : Latin, FontStyle.Normal, weight);
     }
-    /// <summary>文字を、印を除いて組む。</summary>
+    /// <summary>書体の印を除いて文字を組む。</summary>
     /// <param name="text">描く文字（印を含む）。</param>
     /// <param name="size">文字の大きさ（描くときの座標の単位）。</param>
     /// <param name="bold">太字にするか。</param>
@@ -166,7 +166,7 @@ internal static class Paint
         (Geometry, Rect, Rect)? made = path is null || capital is null ? null : (path, path.Bounds, capital.Bounds);
         return outlines[(text, bold)] = made;
     }
-    /// <summary>text のインクの幅が、measured の何倍か（別の型番を同じ字幅で描くため）。</summary>
+    /// <summary>text のインクの幅が measured の何倍か（別の型番を同じ字幅で描くため）。</summary>
     /// <param name="text">描く文字。</param>
     /// <param name="measured">写真で幅を測った文字。</param>
     /// <param name="bold">太字にするか。</param>
@@ -258,7 +258,7 @@ internal static class Paint
     /// <summary>
     /// 文字を、中心 (x, y)・大文字の高さ cap で、横を squeeze 倍に縮めて描く。幅が most を超えるなら、さらに縮めて収める。
     /// </summary>
-    /// <remarks>空の文字は描かない。外形を作れないときは <see cref="TextAt"/> で、幅 most（と cap × 字数の小さいほう）に収めて描く。</remarks>
+    /// <remarks>空の文字は描かない。外形を作れないときは <see cref="TextAt"/> で、most と cap × 字数の小さいほうの幅に収めて描く。</remarks>
     /// <param name="g">描く先。</param>
     /// <param name="text">描く文字（<see cref="MathMark"/>・<see cref="RoundMark"/> で始めると、その書体）。</param>
     /// <param name="x">中心の横の位置。</param>

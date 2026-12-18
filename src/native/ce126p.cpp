@@ -97,7 +97,7 @@ void Ce126p::tick(uint64_t now, bool xout, bool busy, bool dout) {
     // A line in progress is kept aside, as the CE-140F keeps a transfer: a tone
     // goes back to it, and only a full code ends it.
     // XOUT の立ち上がりで、どの機器宛てでもデバイスコードの受信を始める。
-    // 行の途中なら、戻り先（resume）に残しておく。
+    // 行の途中なら、その段階（Data）を戻り先（resume）に残しておく。
     if (xout && !oldXout) {
         code.begin(phase, Device);
         ack = true;

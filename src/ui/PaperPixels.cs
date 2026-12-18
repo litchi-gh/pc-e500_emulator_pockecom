@@ -4,7 +4,7 @@ namespace PokeCom;
 // PrinterPaper の続き（src/shared/PrinterPaper.cs）：紙を画素に描く部分。
 internal sealed partial class PrinterPaper
 {
-    /// <summary>紙の一部を、ARGB の画素（幅 Width）に描く（1ドット1ピクセル、白地に黒）。</summary>
+    /// <summary>紙の一部を ARGB の画素（幅 Width）に描く（1ドット1ピクセル、白地に黒）。</summary>
     /// <remarks>
     /// プリンタのウィンドウ（PrinterWindow）とスモークテストが呼ぶ。描き先の先頭 Width×<paramref name="height"/> 個を
     /// 白で埋めてから、範囲にかかる行の文字を描く。フォントの範囲の外の文字コードは描かない。

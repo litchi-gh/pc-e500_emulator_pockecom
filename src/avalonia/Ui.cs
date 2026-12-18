@@ -226,7 +226,7 @@ internal static class Ui
     }
     /// <summary>ファイルの種類（patterns は小文字と大文字の両方で選べるようにする）。</summary>
     /// <param name="name">ファイルを選ぶ画面に出す種類の名前。</param>
-    /// <param name="patterns">ファイル名の型（<c>"*.bin"</c> など）。それぞれ大文字にしたものも加える。</param>
+    /// <param name="patterns">ファイル名のパターン（<c>"*.bin"</c> など）。それぞれ大文字にしたものも加える。</param>
     /// <returns><see cref="OpenFile"/>・<see cref="SaveFile"/> に渡すファイルの種類。</returns>
     internal static FilePickerFileType Type(string name, params string[] patterns) => new(name) {
         Patterns = [.. patterns.SelectMany(p => new[] { p, p.ToUpperInvariant() }).Distinct()]
@@ -287,7 +287,7 @@ internal static class Ui
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true });
 }
 
-/// <summary>サブウィンドウの共通の部分：色・書体・Esc で閉じる。</summary>
+/// <summary>サブウィンドウに共通の部分：色、書体、Esc で閉じる動作。</summary>
 internal class AppWindow : Window
 {
     /// <summary>
@@ -299,7 +299,7 @@ internal class AppWindow : Window
     /// </summary>
     /// <remarks>
     /// 高さを省くと、中身に合わせた高さで大きさを変えられないウィンドウになる。
-    /// どのウィンドウも Esc で閉じ（ほかが受け取っていなければ）、開いた画面の作業領域より高くはならない。
+    /// どのウィンドウも Esc で閉じ（中の部品が Esc を処理していなければ）、開いた画面の作業領域より高くはならない。
     /// 中身は派生したクラスが <see cref="Fill"/> で入れる。
     /// </remarks>
     /// <param name="title">ウィンドウの題。</param>
@@ -591,7 +591,7 @@ internal sealed class StatusStrip : Border
             };
         }
         // Shortened, the field keeps its whole text in the tip.
-        // 短くした欄は、もとの文字をヒントに出す。
+        // 短くした欄はもとの文字をヒントに出す。
         string? tip = compact && p.Short is not null
             ? p.Text + (p.Tip is null ? "" : "\n" + p.Tip)
             : p.Tip;
@@ -654,7 +654,7 @@ internal sealed class StatusStrip : Border
             return;
         var compact = new HashSet<int>();
         double room = Bounds.Width - 150 - (message is null ? 0 : 120);
-        // 欄 i の幅（今の長さ・短さで作って測る。区切り線の分 1 を足す）。
+        // 欄 i の幅（短くする欄なら短い文字で作って測る。区切り線の分の 1 を足す）。
         double WidthOf(int i) {
             var field = Field(parts[i], compact.Contains(i));
             field.Measure(Size.Infinity);

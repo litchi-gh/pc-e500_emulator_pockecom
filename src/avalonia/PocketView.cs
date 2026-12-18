@@ -26,7 +26,7 @@ internal sealed class PocketView : Panel
     internal Core? Core;
     /// <summary>キーがクリックされたときに、キーの Id を知らせる。</summary>
     internal event Action<string, KeyModifiers>? KeyClicked;
-    /// <summary>キーのない所（画面だけの表示ではどこでも）のダブルクリックと、ドラッグの始まり。</summary>
+    /// <summary>キーのない所（画面だけの表示ではどこでも）のダブルクリック。</summary>
     internal event Action? BackgroundDoubleClicked;
     /// <summary>キーのない所で左ボタンを押したまま、少し動かしたこと（ドラッグの始まり。引数は押したときのもの）。</summary>
     internal event Action<PointerPressedEventArgs>? BackgroundDragged;
@@ -86,7 +86,7 @@ internal sealed class PocketView : Panel
     internal bool RealAfterimage => motion.Real;
     /// <summary>画面だけの表示か。</summary>
     internal bool ScreenOnly => screenOnly;
-    /// <summary>表示している部分の大きさ（仮想の座標）と、周りの余白（左右・上下それぞれの合計）。</summary>
+    /// <summary>表示している部分の大きさ（仮想の座標）。</summary>
     internal Size ShownSize => screenOnly ? LcdRegion.Size : new Size(CanvasWidth, CanvasHeight);
     /// <summary>本体の絵の周りの余白（左右・上下それぞれの合計。画面だけの表示では 0）。</summary>
     internal double Border => screenOnly ? 0 : CaseBorder;
@@ -247,7 +247,7 @@ internal sealed class PocketView : Panel
     internal Rect PictureArea => screenOnly ? new Rect(Bounds.Size) : ToView(Paint.Of(PocketLayout.Outline(IsWide)));
     /// <summary>点が絵のどの端にあるか（端でなければ null）。キーの上は端にしない。</summary>
     /// <remarks>
-    /// 端の幅は、コントロールの座標で倍率の 6 倍（3〜8 に収める）。角はその2倍まで角として扱う。<see cref="Resizable"/> でなければ
+    /// 端の幅はコントロールの座標で倍率の 6 倍（3〜8 に収める）。角はその2倍まで角として扱う。<see cref="Resizable"/> でなければ
     /// いつも null。
     /// </remarks>
     /// <param name="p">コントロールの座標の点。</param>
@@ -298,7 +298,7 @@ internal sealed class PocketView : Panel
     (PointerPressedEventArgs Args, Point At)? dragFrom;
     /// <summary>
     /// 左ボタンを押したとき：キーの上なら <see cref="KeyClicked"/>、ダブルクリックなら <see cref="BackgroundDoubleClicked"/>、
-    /// 絵の端なら <see cref="EdgeDragged"/> を知らせる。ほかは、ドラッグになるかを見始める。
+    /// 絵の端なら <see cref="EdgeDragged"/> を知らせる。ほかはドラッグになるかを見始める。
     /// </summary>
     /// <param name="e">押したときの引数。</param>
     protected override void OnPointerPressed(PointerPressedEventArgs e) {
@@ -326,7 +326,7 @@ internal sealed class PocketView : Panel
     }
     /// <summary>
     /// マウスカーソルをキーの上なら手、端なら大きさを変える形にする。押した所から <see cref="DragStart"/> より
-    /// 動いたら <see cref="BackgroundDragged"/> を知らせる。
+    /// 遠くへ動いたら <see cref="BackgroundDragged"/> を知らせる。
     /// </summary>
     /// <param name="e">動いたときの引数。</param>
     protected override void OnPointerMoved(PointerEventArgs e) {
@@ -342,7 +342,7 @@ internal sealed class PocketView : Panel
     }
     /// <summary>ボタンを押したまま、これより遠く動かしたらドラッグとする（ピクセル）。</summary>
     const double DragStart = 4;
-    /// <summary>ボタンを離したら、ドラッグを見るのをやめる。</summary>
+    /// <summary>ボタンを離したら、ドラッグになるかを見るのをやめる。</summary>
     /// <param name="e">離したときの引数。</param>
     protected override void OnPointerReleased(PointerReleasedEventArgs e) {
         base.OnPointerReleased(e);
@@ -351,7 +351,7 @@ internal sealed class PocketView : Panel
 
     // --- The LCD ---------------------------------------------------------------
     /// <summary>
-    /// 表示シンボルの e500_symbols の 0・4・5・6 番の値（本体がなければすべて 0）。
+    /// 表示シンボルの値（e500_symbols の 0・4・5・6 番。本体がなければすべて 0）。
     /// 0・4・5 番は <see cref="LcdGlass.Legends"/> に渡し、6 番のビット 0 は BATT。
     /// </summary>
     (int, int, int, int) Symbols => Core is null
@@ -366,15 +366,15 @@ internal sealed class PocketView : Panel
     bool shownAny;
     /// <summary>LCD を描き直させた回数（テスト用）。</summary>
     internal int LcdRepaints;
-    /// <summary>テスト用：ドットの濃さ（0〜255）と、今滑っているドットの数。</summary>
+    /// <summary>テスト用：ドットの濃さ（0〜255）。</summary>
     /// <param name="index">ドットの番号（行 × 240 + 列）。</param>
     /// <returns>そのドットの濃さ（0〜255）。</returns>
     internal byte TestShade(int index) => motion.Shade[index];
     /// <summary>テスト用：今滑っているドットの数。</summary>
     internal int TestSliding => motion.Slides.Count;
     /// <summary>LCD を読み直したあとに呼ぶ：ドットか表示シンボルが変わっていれば、それだけを描き直させる。</summary>
-    /// <remarks>時刻は、このコントロールを作ってからの秒数。<see cref="Core.Refresh"/> のあとに呼ぶ。</remarks>
-    /// <returns>残像のドットがまだ変わっている途中か（なら、次のコマも呼ぶ）</returns>
+    /// <remarks>時刻はこのコントロールを作ってからの秒数。<see cref="Core.Refresh"/> のあとに呼ぶ。</remarks>
+    /// <returns>残像のドットがまだ変わっている途中か（途中なら、次のコマでも呼ぶ）</returns>
     internal bool UpdateLcd() => UpdateLcd(clock.Elapsed.TotalSeconds);
     /// <summary>UpdateLcd を、時刻 now（秒）のこととして行う（テストが時刻を決める）。</summary>
     /// <param name="now">今の時刻（秒。前の呼び出しより後）。</param>
@@ -482,7 +482,7 @@ internal sealed class PocketView : Panel
     static Color Rgb(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
     // The coloured lettering: the medians of the photographs of three PC-E650 cases.
     /// <summary>
-    /// キーの文字の色：Lettering はふつうの白、GreenText・GoldText・RedText は色のないキーに色の文字で書くとき、
+    /// キーの文字の色：Lettering はふつうの白、GreenText・GoldText・RedText はキーに色を付けない外観で使う色付きの文字、
     /// Pressed は押したキーの面の色。
     /// </summary>
     static readonly Color Lettering = Rgb(244, 244, 240),
@@ -963,7 +963,7 @@ internal sealed class PocketView : Panel
     /// 印字を中心 (x, y)・大文字の高さ cap で描く。→ は実機の太い矢印にし、上付きの字（⁻¹ ˣ ² ³）は小さく上げ、
     /// 数式の変数の字は斜体にする。幅が most を超えるなら狭めて収める。
     /// </summary>
-    /// <remarks>小文字だけの語は、大文字の高さの 1.22 倍で描く。</remarks>
+    /// <remarks>小文字だけの語は大文字の高さの 1.22 倍で描く。</remarks>
     /// <param name="g">描く先（仮想の座標）。</param>
     /// <param name="text">印字。</param>
     /// <param name="x">中心の横の位置。</param>
@@ -987,7 +987,7 @@ internal sealed class PocketView : Panel
         foreach (char c in text) {
             bool arrow = c == '→', raised = Raised(c), italic = math && char.IsLetter(Plain(c));
             // A character like the run before it joins that run; an arrow is a run of its own.
-            // 前の区切りと同じ種類の字は、その区切りに足す。矢印はそれだけで1つの区切り。
+            // 前のまとまりと同じ種類の字は、そのまとまりに足す。矢印はそれだけで1つのまとまり。
             bool sameAsLast = runs.Count > 0 && !runs[^1].Arrow && runs[^1].Raised == raised && runs[^1].Italic == italic;
             if (!arrow && sameAsLast)
                 runs[^1] = (runs[^1].Text + Plain(c), raised, false, italic);
@@ -995,9 +995,9 @@ internal sealed class PocketView : Panel
                 runs.Add((arrow ? "" : Plain(c).ToString(), raised, arrow, italic));
         }
         runs = runs.Select(r => r.Italic ? (Paint.MathMark + r.Text, r.Raised, r.Arrow, true) : r).ToList();
-        // Small は上付きの字の大きさ（cap に対する割合）、Gap は区切りの間のすき間（cap に対する割合）。
+        // Small は上付きの字の大きさ（cap に対する割合）、Gap はまとまりの間のすき間（cap に対する割合）。
         const double Small = 0.74, Gap = 0.1;
-        // 区切り1つの幅（矢印は cap の 0.9 倍、上付きは小さく、斜体でない字は squeeze 倍）。
+        // まとまり1つの幅（矢印は cap の 0.9 倍、上付きは小さく、斜体でない字は squeeze 倍）。
         double Width((string Text, bool Raised, bool Arrow, bool Italic) r) => r.Arrow
             ? cap * 0.9
             : Paint.InkWidth(r.Text, bold) * cap * (r.Raised ? Small : 1) * (r.Italic ? 1 : squeeze);

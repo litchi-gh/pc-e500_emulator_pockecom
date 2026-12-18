@@ -444,7 +444,7 @@ internal sealed class Decoder(byte[] data, int origin)
     /// <summary>offset から1命令を、CPU が実行するとおりに逆アセンブルする。</summary>
     /// <param name="offset">機械語の中の位置（0 から <c>data.Length - 1</c>）。</param>
     /// <param name="why">
-    /// 理由。空文字列：アセンブラの書く形、<c>noncanonical</c>：CPU は動かすがアセンブラならほかの形で書く、
+    /// 理由。空文字列：アセンブラの書く形、<c>noncanonical</c>：CPU は実行するがアセンブラならほかの形で書く、
     /// <c>pre</c>：PRE の後ろが PRE か終わり、<c>end</c>：命令の途中で終わる、<c>reserved</c>：命令にならないバイト。
     /// </param>
     /// <returns>命令の行。<paramref name="why"/> が pre・end・reserved のときは null。</returns>

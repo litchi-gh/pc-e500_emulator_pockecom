@@ -7,7 +7,7 @@
 #include "devicecode.h"
 
 /// <summary>
-/// SC62015 の UART と、その先につながる PC の側の端。電気の波形ではなく、1文字ずつ（フレーム）でやり取りする。
+/// SC62015 の UART と、その先につながる PC の側。電気の波形ではなく、1文字（フレーム）ずつやり取りする。
 /// </summary>
 /// <remarks>
 /// 本体は命令ごとに <see cref="tick"/> を呼び、内部メモリのポート（UCR・USR・RxD・TxD など）を読み書きしたときに
@@ -15,7 +15,7 @@
 /// 受け取る（<see cref="receive"/>）。1文字にかかる時間は UCR の設定（<see cref="frameCycles"/>）で決まる。
 /// </remarks>
 struct SerialPort {
-    /// <summary>PC から送る文字と、本体が送った文字のそれぞれを、ためておける数（バイト）。</summary>
+    /// <summary>PC から送る文字と本体が送った文字を、それぞれためておける数（バイト）。</summary>
     static constexpr size_t MaxQueue = 65536;
     // The internal-memory ports the UART works through (the same as IMEM_* in sc62015.h).
     /// <summary>
@@ -69,12 +69,14 @@ struct SerialPort {
     // snapshot leaves them out, loading one drops them), so while the machine holds them off with
     // RR down (before OPEN "COM:", after CLOSE) they do not keep it from being saved.
     /// <summary>
-    /// 線の上に何もない。PC の側に残った文字は本体の状態ではないので、本体が RR を下げて止めている間は保存を妨げない。
+    /// 送受信の途中の文字がないか。PC の側に残った文字は本体の状態ではないので、本体が RR を下げて受信を止めている間は、
+    /// 残っていても保存を妨げない。
     /// </summary>
     /// <remarks>e500_can_save・e500_can_load が状態保存してよいかを決めるのに使う。</remarks>
     /// <param name="imem">CPU の内部メモリ（256 バイト）。RR は F1h のビット5。</param>
     /// <returns>
-    /// 送信・受信の途中でなく、RxD の読み出しの後始末も残っておらず、PC から待っている文字がないか RR が下がっていれば true。
+    /// 送信・受信の途中でなく、RxD の読み出しの後始末も残っておらず、PC から送られて待っている文字がないか、
+    /// RR が下がっていれば true。
     /// </returns>
     bool quiescent(const uint8_t *imem) const {
         return !holding && !shifting && !rxRead && !rxCycles && (input.empty() || !(imem[Koh] & 0x20));
@@ -191,10 +193,10 @@ struct SerialPort {
     /// UART を cycles サイクル進める。命令ごとに本体（Machine::peripherals）から呼ばれる。
     /// </summary>
     /// <remarks>
-    /// CTS・CD を EIL に出し、RxD が読まれていれば RXR を落とす。UART が止まっているか、本体が HALT・電源 OFF の間は
+    /// CTS・CD を EIL に出し、RxD が読まれていれば RXR を落とす。UART が止まっている間と、本体が HALT・電源 OFF の間は、
     /// それ以上進めない。送信：1文字を送り終えたら <see cref="output"/> に入れ（ループバックなら受信にも戻し）、USR のビット4 を立てる。
     /// 保持レジスタの文字を送り始めるときは USR のビット3 を立ててビット4 を落とし、ISR のビット4 を立てる。
-    /// 受信：RR（F1h のビット5）が上がっている間だけ次の文字を始め、始めた文字は受け取り切る。受け取ったら RxD に入れ、
+    /// 受信：RR（F1h のビット5）が上がっている間だけ次の文字を受け取り始め、始めた文字は受け取り切る。受け取ったら RxD に入れ、
     /// USR のビット5（RXR）と ISR のビット5 を立てる。前の文字がまだ読まれていなければ RxD は変えず、USR のビット1 を立てる。
     /// </remarks>
     /// <param name="cycles">進めるサイクル数（その命令にかかったサイクル数）。</param>
@@ -237,7 +239,7 @@ struct SerialPort {
         // RR (pin 11, KO13 = F1h bit 5) is up, and finishes one it has started. The ROM raises RR
         // at OPEN and drops it when its 10-character buffer is 6 full (pc-e500_tools analysis §7.5).
         // PC の側はハードウェアのフロー制御を守る：本体の RR（11 番、KO13 = F1h ビット 5）が上がっている間だけ
-        // 次の文字を始め、始めた文字は送り切る。
+        // 次の文字を送り始め、始めた文字は送り切る。
         if (!rxCycles) {
             if (!(imem[Koh] & 0x20))
                 return;

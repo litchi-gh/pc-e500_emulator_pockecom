@@ -22,7 +22,7 @@ internal sealed class PadConfig
 {
     /// <summary>コントローラーを使うか。</summary>
     public bool Enabled { get; set; } = true;
-    /// <summary>ファイルがあったのに読めず、既定の設定で代わりにしたか（保存しない。ファイルには書かない）。</summary>
+    /// <summary>ファイルがあったのに読めず、代わりに既定の設定を使ったか（保存しない。ファイルには書かない）。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool Unread {
         get; set;
@@ -66,7 +66,7 @@ internal sealed class PadConfig
         ["LB"] = 5, ["RB"] = 6, ["LT"] = 7, ["RT"] = 8,
         ["Back"] = 9, ["Start"] = 10, ["LS"] = 11, ["RS"] = 12, ["Home"] = 13
     };
-    /// <summary>ELECOM の USB ベンダー ID（レイアウトの名前 VID:PID の頭）。</summary>
+    /// <summary>ELECOM の USB ベンダー ID（レイアウトの名前 VID:PID の先頭）。</summary>
     const string ElecomVendorPrefix = "056E:";
     /// <summary>パッドのボタンの位置：位置合わせしたもの、なければメーカーの並び、なければよくある並び。</summary>
     /// <param name="device">コントローラー（XInput や null なら、よくある並び）。</param>
@@ -169,7 +169,7 @@ internal sealed class PadConfig
         return this;
     }
 
-    /// <summary>読み込んだ値を直す：プリセットがなければ既定、名前の重なりや空の名前、知らないキーの割り当てを除く。</summary>
+    /// <summary>読み込んだ値を直す：プリセットがなければ既定のものにし、名前が重なるものと空のもの、知らないキーの割り当てを除く。</summary>
     /// <remarks><see cref="Load"/> が読んだあとに呼ぶ。プリセットが1つも残らなければ最初に用意するものにし、使うプリセットがなければ最初のものにする。</remarks>
     /// <returns>この設定そのもの（続けて呼べるように）。</returns>
     internal PadConfig Repair() {
@@ -203,7 +203,8 @@ internal sealed class PadConfig
     /// <summary>設定ファイルを読む（なければ既定。壊れていれば別名で残して既定）。</summary>
     /// <remarks>
     /// JSON として読めなければ、ファイルを「元の名前.bad-日時」に移して既定にする。
-    /// 今は開けないだけ（ロック中、同期の途中）ならファイルはそのままにし、<see cref="Unread"/> を立てた既定を返す（呼んだ側は上書き保存しないこと）。
+    /// 今は開けないだけ（ロック中、同期の途中）ならファイルはそのままにし、<see cref="Unread"/> を立てた既定の設定を返す
+    /// （呼んだ側は上書き保存しないこと）。
     /// </remarks>
     /// <param name="path">設定ファイル（state/controller.json）。</param>
     /// <returns>読んで直した設定（上の場合は既定）。</returns>

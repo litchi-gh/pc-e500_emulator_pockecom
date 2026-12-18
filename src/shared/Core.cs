@@ -88,7 +88,7 @@ internal static class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int e500_disk_trace(IntPtr m, [Out] byte[] output, int length);
     /// <summary>
-    /// CE-126P をつなぐ、または外す。バスの上の受け取りの途中（送りかけの行など）は捨てる。
+    /// CE-126P をつなぐ、または外す。バスで受け取っている途中のデータ（送りかけの行など）は捨てる。
     /// 外したときは、CE-126P を通したカセットのモーターのリモートも切る。
     /// </summary>
     /// <param name="m">本体のハンドル（<see cref="IntPtr.Zero"/> なら何もしない）。</param>
@@ -198,14 +198,15 @@ internal static class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void e500_pixels(IntPtr m, [Out] byte[] pixels);
     /// <summary>
-    /// LCD の 240×32 ドットの、前に呼んでから点いていた時間の割合（0〜255）を書き、数え直しを始める。点滅で出す灰色もこの濃さになる。
+    /// LCD の 240×32 ドットそれぞれについて、前に呼んでから点いていた時間の割合（0〜255）を書き、数え直しを始める。
+    /// 点滅で出す灰色もこの濃さになる。
     /// </summary>
     /// <param name="m">本体のハンドル。</param>
     /// <param name="duty">書き込み先（7680 バイト。並びは <see cref="e500_pixels"/> と同じ）。</param>
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void e500_pixels_duty(IntPtr m, [Out] byte[] duty);
     /// <summary>
-    /// LCD の 240×32 ドットの、前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255）を書く。
+    /// LCD の 240×32 ドットそれぞれについて、前に呼んでから液晶の走査で行が選ばれたときに点いていた割合（0〜255）を書く。
     /// その間に選ばれなかった行は、最後に選ばれたときの点灯・消灯。実機に近い残像に使う。
     /// </summary>
     /// <param name="m">本体のハンドル。</param>
@@ -271,7 +272,7 @@ internal static class Native
     /// <returns>バイト数。</returns>
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int e500_state_size();
-    /// <summary>状態のデータに記録された RAM カードの容量を返す。形式の知識はネイティブの側だけが持つ。</summary>
+    /// <summary>状態のデータに記録された RAM カードの容量を返す。データの形式はネイティブの側だけで扱う。</summary>
     /// <param name="data">状態のデータ（古い形式も可）。</param>
     /// <param name="size"><paramref name="data"/> のバイト数。</param>
     /// <returns>容量（KB、カードなしは 0）。知らない形式、壊れたデータなら -1。</returns>
@@ -303,7 +304,7 @@ internal static class Native
 }
 
 /// <summary>状態保存ファイル（*.e500state、JSON）の中身。</summary>
-/// <param name="Version">ファイル形式の版（1〜4。3 はスナップショットが E500ST04、4 は E500ST05 の形式）</param>
+/// <param name="Version">ファイル形式のバージョン（1〜4。3 はスナップショットが E500ST04、4 は E500ST05 の形式）</param>
 /// <param name="RomSha256">保存したときの ROM の SHA-256（別の ROM では読み込まない）</param>
 /// <param name="DataSha256">Data の SHA-256（壊れていないかの確認）</param>
 /// <param name="Data">ネイティブのスナップショット（e500_save の出力）</param>
@@ -346,7 +347,7 @@ internal sealed class Core : IDisposable
     // The autosave belongs to one card, not to its size: resumed with another card
     // of the same size, the ROM's pointers into the card (S1:, a RAM disk) would
     // point into the other card's contents and the next write would damage it.
-    // 自動保存はカードの容量ではなくカードそのものに属する（同じ容量の別のカードで再開すると、
+    // 自動保存はカードの容量ごとではなくカードごとに持つ（同じ容量の別のカードで再開すると、
     // ROM が持つカード内の番地が別のカードの中身を指し、次の書き込みでそのカードを壊す）。
     /// <summary>自動保存のファイル名（ROM・内蔵 RAM の容量・カードごと）。</summary>
     /// <value>
@@ -367,15 +368,15 @@ internal sealed class Core : IDisposable
     // Before the card's own name, one file served every card of a size. It is still
     // tried when there is none of the new name (once after an update, or a folder
     // moved elsewhere), and Load(sameCard) refuses it when its card differs.
-    // カードごとの名前の前は、容量ごとの名前だった。新しい名前がなければ試す（更新の直後やフォルダを
-    // 移したとき）。カードの中身が違えば Load(sameCard) が断る。
+    // カードごとの名前にする前は、容量ごとの名前だった。新しい名前のファイルがなければ、この名前を試す
+    // （更新の直後やフォルダを移したとき）。カードの中身が違えば Load(sameCard) が断る。
     /// <summary>以前の自動保存のファイル名（カードの区別のないもの）。</summary>
     internal string LegacyAutoSaveName => $"{Hash}.i{InternalKB}-c{CardKB}.e500state";
     /// <summary>ROM の容量（KB）。256 は PC-E500・E550・1480U・1490U・1490UII、384 は PC-E500S・PC-E650・PC-U6000。</summary>
     internal int RomKB {
         get;
     }
-    /// <summary>ROM の機種コード（版の下の桁）。PC-E500S は 3、PC-U6000 は 4、PC-E650 は 5。</summary>
+    /// <summary>ROM の機種コード（ROM のバージョンの下の桁）。PC-E500S は 3、PC-U6000 は 4、PC-E650 は 5。</summary>
     internal int RomModel {
         get;
     }
@@ -388,7 +389,7 @@ internal sealed class Core : IDisposable
     /// <param name="model">ROM の機種コード（<see cref="RomModel"/>）。</param>
     /// <returns>標準の内蔵 RAM の容量（KB）。384KB の ROM で機種コードが 3（PC-E500S）以外なら 64、ほかは 32。</returns>
     internal static int StandardRam(int romKB, int model) => romKB == 384 && model != 3 ? 64 : 32;
-    /// <summary>ROM の版（末尾16バイトの先頭2バイト）。読めなければ「不明」。</summary>
+    /// <summary>ROM のバージョン（末尾16バイトの先頭2バイト）。読めなければ「不明」。</summary>
     internal string RomVersion {
         get;
     }
@@ -399,12 +400,12 @@ internal sealed class Core : IDisposable
     /// <summary>LCD の 240×32 ドット（Refresh で更新、1 なら点灯）。</summary>
     internal byte[] Pixels { get; } = new byte[LcdDots];
     /// <summary>
-    /// LCD の 240×32 ドットの、前の Refresh から点いていた時間の割合（0〜255）。
+    /// LCD の 240×32 ドットそれぞれの、前の Refresh から点いていた時間の割合（0〜255）。
     /// 点滅で出す灰色もこの濃さになる。
     /// </summary>
     internal byte[] Duty { get; } = new byte[LcdDots];
     /// <summary>
-    /// LCD の 240×32 ドットの、前の Refresh から、液晶の走査で行が選ばれたときに点いていた割合
+    /// LCD の 240×32 ドットそれぞれの、前の Refresh から液晶の走査で行が選ばれたときに点いていた割合
     /// （0〜255。実機に近い残像に使う）。
     /// </summary>
     internal byte[] Scan { get; } = new byte[LcdDots];
@@ -546,7 +547,7 @@ internal sealed class Core : IDisposable
         // internal RAM file or a state file picked as a card (they have card sizes:
         // 32KB, 256KB) would be overwritten with the card's contents.
         // カードのイメージは数秒ごとに書き戻されるので、ROM・内蔵 RAM のファイル・状態ファイルはカードにしない
-        // （32KB や 256KB でカードの大きさに合ってしまい、カードの中身で上書きされる）。
+        // （これらのファイルは 32KB や 256KB でカードの容量と同じ大きさになり、カードの中身で上書きされてしまう）。
         CheckCardFile(cardPath, romPath);
         // Its size is checked before it is read, as the ROM's is.
         long bytes = new FileInfo(cardPath).Length;
@@ -690,7 +691,7 @@ internal sealed class Core : IDisposable
         if (Native.e500_load(Handle, state, state.Length) == 0)
             throw new InvalidOperationException(CannotSave);
     }
-    /// <summary>起動からの CPU のサイクル数。</summary>
+    /// <summary>本体を作るかリセットしてからの CPU のサイクル数。</summary>
     internal ulong Cycles => Native.e500_cycles(Handle);
     /// <summary>CPU のレジスタの値（id はネイティブの REGNAME）。</summary>
     /// <param name="id">REGNAME の番号（0 A、1 IL、2 BA、3 I、4 X、5 Y、6 PC、7 U、8 S、9 P、10 F）。</param>
@@ -711,7 +712,7 @@ internal sealed class Core : IDisposable
     internal void Release() => Native.e500_release_keys(Handle);
     // Raised with each native layout, so that a build that cannot read a newer
     // file says so: 3 came with E500ST04. Older ones load still.
-    /// <summary>保存するファイル形式の版（ネイティブの形式が変わるたびに上げる。3 は E500ST04、今の 4 は E500ST05）。</summary>
+    /// <summary>保存するファイル形式のバージョン（ネイティブの形式が変わるたびに上げる。3 は E500ST04、今の 4 は E500ST05）。</summary>
     const int CurrentVersion = 4;
     /// <summary>状態を保存する（一時ファイルに書いてから置き換える）。</summary>
     /// <param name="path">保存先（*.e500state）</param>
@@ -767,7 +768,7 @@ internal sealed class Core : IDisposable
         // resumed with a card of another capacity in the slot. The native core reads
         // the capacity, so the layouts are known in one place; a layout it does not
         // know is no card question but an invalid file.
-        // カードの容量はネイティブ側が読む（形式の知識はネイティブ側だけに置く）。
+        // カードの容量はネイティブ側が読む（状態のデータの形式はネイティブ側だけで扱う）。
         int snapshotCard = Native.e500_state_card(state.Data, state.Data.Length);
         if (snapshotCard < 0)
             throw new InvalidDataException(L.T(
@@ -791,7 +792,7 @@ internal sealed class Core : IDisposable
         // back from a copy, or another card at this path, would have the ROM's pointers
         // into the card point into other contents. Then the saved RAM starts instead.
         // 自動保存は、取ったときと同じ中身のカードでだけ再開する（コピーから戻したカードなどでは、
-        // ROM が持つカード内の番地が別の中身を指す）。そのときは保存 RAM から起動する。
+        // ROM が持つカード内の番地が別の中身を指す）。中身が違うときは、保存してある RAM から起動する。
         if (sameCard && card is not null && !CanSnapshot)
             throw new InvalidOperationException(CannotSave);
         byte[]? before = sameCard && card is not null ? Snapshot() : null;
@@ -830,7 +831,7 @@ internal sealed class Core : IDisposable
             AtomicFile.Write(card.Path, card.Data);
     }
     /// <summary>RAM カードのファイルとその中身（カードがなければ null）。</summary>
-    /// <returns><see cref="PersistentWriter"/> に渡す書くもの。カードのファイルがない、または容量が 0 なら null。</returns>
+    /// <returns><see cref="PersistentWriter"/> に渡す項目（書くファイルと中身）。カードのファイルがない、または容量が 0 なら null。</returns>
     internal PersistentWriter.Item? CardItem() => CardPath is null || CardKB == 0 ? null : new(CardPath, CardImage());
     /// <summary>CE-140F にフォルダを接続する。</summary>
     /// <param name="path">フォルダ（null なら取り外す）</param>
@@ -848,7 +849,8 @@ internal sealed class Core : IDisposable
     }
     // The PC end of the 15-pin serial port (COM:, the CPU's UART; src/native/serial.h): plugged in, it
     // holds CS and CD up, takes what the machine sends, and sends bytes while the machine's RR is up.
-    // 15 ピンのシリアル（COM:、CPU の UART）の PC の側：つなぐと CS と CD を上げ、本体の送るものを受け、本体の RR が上がっている間に送る。
+    // 15 ピンのシリアル（COM:、CPU の UART）の PC の側：つなぐと CS と CD を上げ、本体が送るバイトを受け、
+    // 本体の RR が上がっている間に本体へバイトを送る。
     /// <summary>15 ピンのシリアルに PC をつないでいるか。</summary>
     /// <value>
     /// 設定すると、今と違うときだけつなぎ直す（つなぐときは CS と CD を上げ、折り返しはなし）。つなぎ直すと、まだ送っていないバイトは捨てる。
@@ -898,7 +900,7 @@ internal sealed class Core : IDisposable
     // The CE-140F's part, the same in every message about it.
     /// <summary>状態を保存・読み込みできない理由のうち、CE-140F の分（各メッセージで共通）。</summary>
     const string DiskJa = "CE-140Fの通信中・ファイルOPEN中", DiskEn = "during a CE-140F transfer or with a file OPEN";
-    /// <summary>CPU のエラー中でないのに状態保存できないときに示すメッセージ（理由は CE-140F だけ）。</summary>
+    /// <summary>CPU のエラー中でないのに状態保存できないときに示すメッセージ（理由として挙げるのは CE-140F だけ）。</summary>
     internal static string DiskBusy => L.T(
         DiskJa + "は状態保存できません。CLOSEの後にやり直してください。",
         $"The state cannot be saved {DiskEn}. Try again after CLOSE.");
@@ -942,7 +944,7 @@ internal sealed class Core : IDisposable
     }
     /// <summary>今の容量の内蔵 RAM のファイルとその中身。</summary>
     /// <param name="directory">保存先のフォルダ</param>
-    /// <returns><see cref="PersistentWriter"/> に渡す書くもの（パスは <see cref="InternalFile"/>）。</returns>
+    /// <returns><see cref="PersistentWriter"/> に渡す項目（書くファイルと中身。パスは <see cref="InternalFile"/>）。</returns>
     internal PersistentWriter.Item InternalItem(string directory) => new(InternalFile(directory), InternalImage());
     /// <summary>内蔵 RAM の今の中身。</summary>
     /// <returns>内蔵 RAM の写し（<see cref="InternalKB"/>×1024 バイト、下端の番地から順）。</returns>
@@ -1006,7 +1008,7 @@ internal sealed class Core : IDisposable
 // rewrite its card for the sync client every five seconds.
 // 自動保存：中身の取り出しは UI スレッドで、ファイルへの書き込みは別のスレッドで行う。書き込みは重ならない。
 // 失敗はステータスバーに出し、次の回にもう一度試す。前に書いた中身と同じ RAM・カードのファイルは書き直さない。
-/// <summary>内蔵 RAM・RAM カード・状態のファイルを書く（裏のスレッドでも、その場でも）。</summary>
+/// <summary>内蔵 RAM・RAM カード・状態のファイルを書く（別のスレッドでも、その場でも）。</summary>
 internal sealed class PersistentWriter
 {
     /// <summary>書くもの：ファイル、中身、状態ファイルなら ROM の SHA-256（RAM・カードなら null）。</summary>

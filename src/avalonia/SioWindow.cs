@@ -26,7 +26,7 @@ internal sealed class SioWindow : AppWindow
     /// </summary>
     readonly Action<bool> setConnected;
     /// <summary>
-    /// 本体が送ったバイトのたまり（メインウィンドウのもの。「消す」で空にする）を返す。
+    /// 本体が送ったバイトをためたリスト（メインウィンドウのもの。「消す」で空にする）を返す。
     /// </summary>
     readonly Func<List<byte>> received;
     /// <summary>
@@ -273,7 +273,7 @@ internal sealed class SioWindow : AppWindow
     }
     /// <summary>COM ポートをつなぐ（つないでいれば外す）。</summary>
     /// <remarks>
-    /// つなぐときは選んだポートを PC 側の速さで開き、「1 行ごとに少し待つ」を伝える。ポートを開けないときの例外は、そのまま出る。
+    /// つなぐときは選んだポートを PC 側の速さで開き、「1 行ごとに少し待つ」を伝える。ポートを開けないときの例外はそのまま出る。
     /// </remarks>
     /// <returns>完了したタスク（<see cref="TryAsync"/> に渡すための形）。</returns>
     /// <exception cref="InvalidOperationException">つなぐときに COM ポートを選んでいないとき。</exception>
@@ -302,7 +302,7 @@ internal sealed class SioWindow : AppWindow
             await Ask.Message(this, ex.Message, Title ?? "");
         }
     }
-    /// <summary>本体の線（ER・RR・RS）を読みやすく。</summary>
+    /// <summary>本体の線（ER・RR・RS）の状態を読みやすい文字にする。</summary>
     /// <param name="core">線を読むコア（<see cref="Core.SioLines"/>）。</param>
     /// <returns>"ER↑ RR↓ RS↓" の形（↑ が上がっている線）。</returns>
     static string Lines(Core core) {

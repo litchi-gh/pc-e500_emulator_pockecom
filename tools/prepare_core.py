@@ -20,7 +20,7 @@ root = Path(__file__).resolve().parents[1]
 source = (root / 'third_party/pockemul/sc62015.cpp').read_text()
 source = re.sub(r'/\*.*?\*/', '', source, flags=re.S)
 source = re.sub(r'//[^\n]*', '', source)
-# Csc62015::名前(引数) { ... } をすべて拾い、名前ごとに（戻り値の型、引数、本体）を持つ。
+# Csc62015::名前(引数) { ... } をすべて探し、名前ごとに（戻り値の型、引数、本体）を持つ。
 functions = {}
 for match in re.finditer(r'(?:inline\s+)?(\w+)\s+Csc62015::(\w+)\s*\(([^)]*)\)\s*\{', source):
     body_start = match.end()
@@ -138,7 +138,8 @@ for name, (return_type, params, body) in selected.items():
     # prefix bytes (a runaway into '0'-'7', 30h-37h) nested a call per byte and
     # overflowed the stack. It now only marks the prefix; the next step runs the
     # instruction (machine.cpp), with no interrupt in between, as the CPU does.
-    # プリフィクスは次の命令を再帰で実行していた（続くとスタックがあふれる）。印を付けるだけにし、次の step で実行する。
+    # 元のソースでは、プリフィクスが次の命令を再帰で実行していた（プリフィクスが続くとスタックがあふれる）。
+    # ここでは prefixed を true にするだけにし、次の命令は次の step で実行する。
     if name.startswith('Op_') and 'Step_sc62015_();' in body:
         body = body.replace('Step_sc62015_();', 'prefixed=true;')
     out += f'\n{return_type} Csc62015::{name}({params}) {{{body}}}\n'

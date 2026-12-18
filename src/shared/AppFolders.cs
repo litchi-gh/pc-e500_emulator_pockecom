@@ -8,7 +8,7 @@ namespace PokeCom;
 // cannot write, so its data lives per user in %LocalAppData%\PockeComE500,
 // the same whether it was installed for one user or for all.
 /// <summary>
-/// プログラムとデータのフォルダ。zip 版はすべて exe の横、インストール版（exe の横に目印のファイルがある）は
+/// プログラムとデータのフォルダ。zip 版はすべてを exe の横に置き、インストール版（exe の横に目印のファイルがある）は
 /// データを利用者ごとの %LocalAppData%\PockeComE500 に置く（Program Files には書き込めないため）。
 /// </summary>
 internal static class AppFolders
@@ -69,20 +69,21 @@ internal static class AppFolders
     // file held open without sharing (on Linux and macOS .NET locks it as well) and
     // goes with the process. A copy started again (a new language, an update) waits
     // a little for the old one to let go.
-    // データのフォルダごとに1つだけ動かす（2つが互いの RAM・カード・自動保存を上書きし合い、後に閉じた方の
-    // 古い RAM が残る）。ロックは共有なしで開いたファイル。起動し直したものは、前のものが手放すのを少し待つ。
-    /// <summary>起動し直したもの（言語の変更、更新のあと）に付ける環境変数。前のものが閉じ終わるのを長く待つ。</summary>
+    // プログラムはデータのフォルダごとに1つだけ動かす（2つ動かすと、互いの RAM・カード・自動保存を上書きし合い、
+    // 後に閉じた方の古い RAM が残る）。ロックは共有なしで開いたファイル。起動し直したプロセスは、前のプロセスが
+    // ロックを手放すのを待つ。
+    /// <summary>起動し直したプロセス（言語の変更、更新のあと）に付ける環境変数。あれば、前のプロセスが閉じ終わるのを長く待つ。</summary>
     internal const string Restarted = "POCKECOM_E500_RESTARTED";
-    /// <summary>データのフォルダを使う権利を取る（ほかのものが持っていれば null）。プロセスが終わるまで持っておく。</summary>
+    /// <summary>データのフォルダを使う権利を取る（ほかのプロセスが持っていれば null）。プロセスが終わるまで持っておく。</summary>
     /// <param name="data">データのフォルダ</param>
-    /// <returns>手放すときに Dispose するもの。ほかのものが動いていれば null</returns>
+    /// <returns>手放すときに Dispose するオブジェクト。ほかのプロセスが動いていれば null</returns>
     /// <remarks>
-    /// state\running.lock を共有なしで開く。ほかのものが持っていれば、<see cref="Restarted"/> があれば 20 秒、なければ 2 秒待つ。
-    /// 書けないフォルダではロックを取らずに、何もしないものを返す。
+    /// state\running.lock を共有なしで開く。ほかのプロセスが開いている間は、環境変数 <see cref="Restarted"/> があれば 20 秒、
+    /// なければ 2 秒まで待つ。書けないフォルダではロックを取らずに、Dispose しても何もしないオブジェクトを返す。
     /// </remarks>
     internal static IDisposable? Hold(string data) {
         // A copy started again waits for the old one to close; one started by hand
-        // says so soon. 起動し直したものは長く待ち、手で起動したものはすぐ知らせる。
+        // says so soon. 起動し直したプロセスは長く待ち、手で起動したプロセスはもう動いていることをすぐ知らせる。
         var wait = TimeSpan.FromSeconds(Environment.GetEnvironmentVariable(Restarted) is null ? 2 : 20);
         string folder = Path.Combine(data, "state"), path = Path.Combine(folder, "running.lock");
         var until = DateTime.UtcNow + wait;
@@ -103,14 +104,14 @@ internal static class AppFolders
             }
         }
     }
-    /// <summary>ロックを取れないフォルダで、何も持たずに起動するときの代わり。</summary>
+    /// <summary>ロックを取れないフォルダで、ロックなしで起動するときに、ロックの代わりに返すオブジェクト。</summary>
     sealed class Unlocked : IDisposable
     {
         /// <summary>何もしない（手放すロックがない）。</summary>
         public void Dispose() {
         }
     }
-    /// <summary>もう動いているときの知らせ。</summary>
+    /// <summary>もう動いているときに示すメッセージ。</summary>
     internal static string AlreadyRunning => L.T(
         "PC-E500 Emulator はもう動いています（同じデータのフォルダで2つ動かすと、RAM のファイルを上書きし合います）。",
         "PC-E500 Emulator is already running (two on the same data folder would write over each other's RAM files).");
@@ -127,7 +128,7 @@ internal static class AppFolders
     // For the Start menu's "data folder" shortcut and the installer's last page:
     // the folder of whoever runs it, even when installed for all users.
     /// <summary>データのフォルダ（または、その中の rom などのフォルダ）をエクスプローラーで開く。</summary>
-    /// <param name="sub">開く中のフォルダ（空ならデータのフォルダ）</param>
+    /// <param name="sub">データのフォルダの中の、開くフォルダの名前（空ならデータのフォルダ）</param>
     /// <remarks><see cref="Folders"/> にない名前ならデータのフォルダを開く。フォルダがなければ作ってから開く。</remarks>
     internal static void Open(string sub = "") {
         string data = Prepare(Data(Program()));

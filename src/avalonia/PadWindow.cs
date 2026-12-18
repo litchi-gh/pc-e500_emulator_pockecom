@@ -36,12 +36,12 @@ internal sealed class PadPicture : Control
     /// DirectInput のボタンの位置（位置の名前からボタンの番号への表）。
     /// </summary>
     Dictionary<string, int> layout = PadConfig.StandardLayout();
-    /// <summary>位置合わせで聞いている場所（なければ null）と、出しているヒントの文字。</summary>
+    /// <summary>位置合わせで利用者に聞いている場所（なければ null）と、出しているヒントの文字。</summary>
     string? target, tipText;
     /// <summary>絵の座標からコントロールの座標への拡大率とずれ（Render で決める）。</summary>
     double scale = 1;
     /// <summary>
-    /// 絵の座標の原点が来るコントロールの点（<see cref="scale"/> と一緒に Render で決める）。
+    /// 絵の座標の原点に当たる、コントロールの座標の点（<see cref="scale"/> と一緒に Render で決める）。
     /// </summary>
     Point origin;
     /// <summary>操作の割り当て（マウスを重ねたときに出す。なければ null）。</summary>
@@ -101,7 +101,7 @@ internal sealed class PadPicture : Control
         a.CopyTo(axes);
         InvalidateVisual();
     }
-    /// <summary>テスト用：絵に描いた操作（ボタン・軸）と、場所 pos に書いた文字。</summary>
+    /// <summary>テスト用：絵に描いた操作（ボタン・軸）。</summary>
     internal IEnumerable<string> TestDrawn => parts.SelectMany(p => p.Controls).Where(c => c.Length > 0);
     /// <summary>
     /// テスト用：位置 pos の部品に書いた文字。
@@ -110,7 +110,7 @@ internal sealed class PadPicture : Control
     /// <returns>その文字。その位置の部品がなければ null。</returns>
     internal string? TestLabelAt(string pos) => parts.FirstOrDefault(p => p.Pos == pos)?.Label;
     /// <summary>
-    /// 今のコントローラー・ボタンの位置・位置合わせ中かで部品を作り直し、描き直す。
+    /// 今のコントローラー、ボタンの位置、位置合わせ中かどうかに合わせて部品を作り直し、描き直す。
     /// </summary>
     void Build() {
         parts.Clear();
@@ -319,7 +319,7 @@ internal sealed class PadPicture : Control
     }
     /// <summary>十字キーの1方向。</summary>
     /// <remarks>
-    /// 向きは、その方向の部品の中心を含む十字キーの台（なければ部品そのもの）の中心から見て決める。
+    /// 向きはその方向の部品の中心を含む十字キーの台（なければ部品そのもの）の中心から見て決める。
     /// </remarks>
     /// <param name="g">描く先。</param>
     /// <param name="r">その方向の部品の場所（絵の座標）。</param>
@@ -510,7 +510,7 @@ internal sealed class PadPicture : Control
     // 肩ボタン：上の角の輪郭を外へ押し出した形。内側の端から 5 分の 2 のところがいちばん厚く、両端で細くなる。
     // トリガーはバンパーの奥にある、背の高いもの。
     /// <summary>
-    /// 作った肩ボタンの形と文字の位置（種類と右側かごと。<see cref="Cap"/> が初めて使うときに作って入れる）。
+    /// 作った肩ボタンの形と文字の位置（種類と、右側かどうかの組ごと。<see cref="Cap"/> が初めて使うときに作って入れる）。
     /// </summary>
     static readonly Dictionary<(Shape, bool), (Geometry Shape, Point Label)> Caps = [];
     /// <summary>
@@ -518,7 +518,7 @@ internal sealed class PadPicture : Control
     /// </summary>
     /// <remarks>
     /// 左半分の輪郭の上の角（トリガーは x=70〜138、バンパーは x=54〜144）を、トリガーは 19、バンパーは 10 まで外へ押し出す。
-    /// 右側のものは左の形の鏡像。UI のスレッドだけから呼ぶ（取っておく表は鍵をかけない）。
+    /// 右側のものは左の形の鏡像。UI のスレッドだけから呼ぶ（作った形を取っておく表にはロックをかけない）。
     /// </remarks>
     /// <param name="p">肩ボタンの部品（<see cref="Shape.Trigger"/> か <see cref="Shape.Bumper"/>）。</param>
     /// <returns>形（絵の座標）と、文字の中心の点。</returns>
@@ -561,8 +561,8 @@ internal sealed class PadPicture : Control
     }
     /// <summary>コントロールの点 p にある、操作のある部品（なければ null）。</summary>
     /// <remarks>
-    /// 最後の Render の拡大率とずれで絵の座標に直して探す。肩ボタン以外は場所を 3 広げた四角で（後に描いたものが先）、
-    /// 肩ボタンは形で（バンパーがトリガーより先）。
+    /// 最後の Render の拡大率とずれで絵の座標に直して探す。肩ボタン以外は場所を 3 広げた四角で探し（後に描いたものが先）、
+    /// 肩ボタンは形で探す（バンパーがトリガーより先）。
     /// </remarks>
     /// <param name="p">このコントロールの座標の点。</param>
     /// <returns>その部品、または null。</returns>
@@ -595,9 +595,9 @@ internal sealed class PadPicture : Control
         }
     }
     /// <summary>
-    /// ボタンを部品の上で離したら、<see cref="ControlClicked"/> でその部品の最初の操作を知らせる（どのボタンでも）。
+    /// マウスのボタンを部品の上で離したら、<see cref="ControlClicked"/> でその部品の最初の操作を知らせる（どのボタンでも）。
     /// </summary>
-    /// <param name="e">ボタンを離したこと。</param>
+    /// <param name="e">マウスのボタンを離したイベント。</param>
     protected override void OnPointerReleased(PointerReleasedEventArgs e) {
         base.OnPointerReleased(e);
         if (At(e.GetPosition(this)) is { } p)
@@ -694,7 +694,7 @@ internal sealed class PadWindow : AppWindow
         /// <returns><see cref="Text"/>。</returns>
         public override string ToString() => Text;
     }
-    /// <summary>キーの一覧：割り当てない、と本体のキーすべて。</summary>
+    /// <summary>キーの一覧：「（なし）」と、本体のキーすべて。</summary>
     static readonly Item[] KeyItems = [
         new("", L.T("（なし）", "(none)")),
         .. Keyboard.Matrix.SelectMany(r => r).Where(k => k.Length > 0).Select(k => new Item(k, KeyLabel(k)))
@@ -841,7 +841,7 @@ internal sealed class PadWindow : AppWindow
         FillPresets();
     }
     /// <summary>
-    /// 「削除」：確かめてから表示中のプリセットを消し、一覧の最初のものを使うものにする。
+    /// 「削除」：利用者に確認してから表示中のプリセットを消し、一覧の最初のものを使うものにする。
     /// </summary>
     /// <remarks>
     /// プリセットが1つしかなければ消さずに知らせる。
@@ -891,7 +891,7 @@ internal sealed class PadWindow : AppWindow
             found = [];
         }
         scanning = false;
-        // A test showing a made-up pad keeps it (TestShow). 試験が作り物のコントローラーを見せているときは、それのまま。
+        // A test showing a made-up pad keeps it (TestShow). テストが作り物のコントローラーを見せているときは、そのままにする。
         if (testOnly)
             return;
         devices = found;
@@ -910,7 +910,7 @@ internal sealed class PadWindow : AppWindow
     /// </summary>
     /// <remarks>
     /// 「ボタンの位置合わせ」は DirectInput のコントローラーのときだけ見せる。位置合わせの途中でコントローラーが変わるか
-    /// DirectInput でなくなれば、位置合わせを覚えずにやめる。操作の並びが変わったときだけ表を作り直す。
+    /// DirectInput でなくなれば、覚えた位置を捨てて位置合わせをやめる。操作の並びが変わったときだけ表を作り直す。
     /// </remarks>
     void ShowDevice() {
         var picked = GamePad.Pick(devices, config.Device);
@@ -1020,10 +1020,11 @@ internal sealed class PadWindow : AppWindow
         ShowBindings();
     }
     /// <summary>
-    /// コントローラーを読み（16 ミリ秒ごと）、絵と押しているボタンの行・表の光りを合わせる。
+    /// コントローラーを読み（16 ミリ秒ごと）、絵、押しているボタンの行、光らせる表の行をそれに合わせる。
     /// </summary>
     /// <remarks>
-    /// 読めなければ外れたとみなして探し直す。位置合わせの間は、新しく押した番号のボタン（"Button…"）を聞いている場所に覚える。
+    /// 読めなければコントローラーが外れたとみなして探し直す。
+    /// 位置合わせの間は、新しく押した番号のボタン（"Button…"）を、聞いている場所のボタンとして覚える。
     /// 新しく押した操作があれば、その表の行を見える所まで動かす。
     /// </remarks>
     void Poll() {
@@ -1051,13 +1052,13 @@ internal sealed class PadWindow : AppWindow
         if (pressed.Except(pressedBefore).FirstOrDefault(bindingRows.ContainsKey) is string fresh)
             bindingRows[fresh].Row.BringIntoView();
     }
-    /// <summary>押しているボタンを下の行に書き、その表の行を光らせる。</summary>
+    /// <summary>押しているボタンを絵の下の行に書き、表のそのボタンの行を光らせる。</summary>
     /// <remarks>
     /// ボタンは表の順に、「操作の名前 → 割り当て」の形で並べる。
     /// </remarks>
     void Highlight() {
         var order = GamePad.Controls(shown);
-        // 操作の表の中の順（表にない操作は最後）。
+        // 操作が表の何番目か（表にない操作は最後）。
         int Place(string control) {
             int i = Array.IndexOf(order, control);
             return i < 0 ? int.MaxValue : i;
@@ -1077,7 +1078,7 @@ internal sealed class PadWindow : AppWindow
     }
     // For the tests: a made-up pad shown as if plugged in (no scanning or reading after it), its
     // buttons pressed, the table.
-    // 試験用：作り物のコントローラーをつながっているものとして見せ（そのあとは探さず読まない）、ボタンを押し、表を読む。
+    // テスト用：作り物のコントローラーをつながっているものとして見せ（そのあとは探さず読まない）、ボタンを押し、表を読む。
     /// <summary>テスト用：d をつながっているコントローラーとして見せる（null なら見つからないとき）。</summary>
     /// <remarks>
     /// タイマーを止め、このあとは探しも読みもしない。位置合わせはやめ、使うコントローラーの設定は「自動」にする。
@@ -1113,7 +1114,7 @@ internal sealed class PadWindow : AppWindow
     /// テスト用：位置合わせの最中か。
     /// </summary>
     internal bool TestLearning => learning is not null;
-    /// <summary>テスト用：ids を押して、axes に倒している（ほかは離している）。</summary>
+    /// <summary>テスト用：ids を押し、スティックとトリガーを a の量にした状態にする（ほかは離している）。</summary>
     /// <param name="a">スティックとトリガーの量。</param>
     /// <param name="ids">押している操作の名前。</param>
     internal void TestPress(PadAxes a, params string[] ids) {
@@ -1124,7 +1125,7 @@ internal sealed class PadWindow : AppWindow
         Highlight();
     }
     /// <summary>
-    /// テスト用：ids を押している（スティックとトリガーは 0、ほかは離している）。
+    /// テスト用：ids を押した状態にする（スティックとトリガーは 0、ほかは離している）。
     /// </summary>
     /// <param name="ids">押している操作の名前。</param>
     internal void TestPress(params string[] ids) => TestPress(new PadAxes(), ids);
@@ -1169,7 +1170,7 @@ internal sealed class PadWindow : AppWindow
         skip.IsVisible = stopLearn.IsVisible = true;
         ShowLearn();
     }
-    /// <summary>次に聞く場所を絵と下の行に出す（聞き終えたら位置合わせを終える）。</summary>
+    /// <summary>次に聞く場所を、絵とその下の行に出す（聞き終えたら位置合わせを終える）。</summary>
     void ShowLearn() {
         if (learning is null)
             return;
@@ -1184,7 +1185,7 @@ internal sealed class PadWindow : AppWindow
             $"位置合わせ {learnStep + 1}/{PadLayout.Positions.Length}: 「{PadLayout.PositionName(pos)}」のボタンを押してください（ないときは「とばす」）",
             $"Matching {learnStep + 1}/{PadLayout.Positions.Length}: press the button at the {PadLayout.PositionName(pos)} (or Skip)");
     }
-    /// <summary>聞いている場所を button の番号にする（ほかの場所にあった同じ番号は外す）。</summary>
+    /// <summary>聞いている場所のボタンの番号を button にする（ほかの場所にあった同じ番号は外す）。</summary>
     /// <remarks>
     /// 覚えたら次の場所を聞く。位置合わせ中でなければ何もしない。
     /// </remarks>
@@ -1202,7 +1203,7 @@ internal sealed class PadWindow : AppWindow
     /// 位置合わせを終える（位置合わせ中でなければ何もしない）。
     /// </summary>
     /// <remarks>
-    /// 覚えた位置は、そのコントローラーの VID:PID（<see cref="PadConfig.LayoutKey"/>）の名前で編集中の設定に入れる。
+    /// 覚えた位置はそのコントローラーの VID:PID（<see cref="PadConfig.LayoutKey"/>）の名前で編集中の設定に入れる。
     /// 設定のファイルに残るのは「適用」のとき。
     /// </remarks>
     /// <param name="keep"><c>true</c> なら覚えた位置を設定に入れる（最後まで聞いたとき、「適用」のとき）。<c>false</c> なら捨てる（「やめる」など）。</param>

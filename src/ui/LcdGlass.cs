@@ -51,7 +51,8 @@ internal static class LcdGlass
     /// <summary>コントラストに応じた、点灯した所の色、消えたドットの色（透明度つき）、消えた表示シンボルの色。</summary>
     /// <param name="contrast">コントラスト（0〜100、既定は <see cref="DefaultContrast"/>）。</param>
     /// <param name="showDotLines">
-    /// 消えたドットもうっすら見せるか（実機らしい LCD のとき <c>true</c>）。<c>false</c> なら、コントラスト 60 以下で消えたドットは透明。
+    /// 消えたドットもうっすら見せるか（実機らしい LCD のとき <c>true</c>）。
+    /// <c>false</c> なら、コントラストが 60 以下のときに、消えたドットを透明にする。
     /// </param>
     /// <returns>
     /// <c>Lit</c>：点灯した所の色。<c>Unlit</c>：消えたドットの色（<c>Lit</c> と同じ色に透明度をつけたもの）。

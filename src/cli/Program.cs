@@ -6,7 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 namespace PokeCom;
 
-/// <summary>pokecom-e500：エミュレータを、画面なしでコマンドラインか MCP から使う。</summary>
+/// <summary>pokecom-e500：エミュレータを画面なしでコマンドラインか MCP から使う。</summary>
 internal static class Program
 {
     // Options that go with any command: how the machine is made, and what is done with the end of it.
@@ -27,9 +27,9 @@ internal static class Program
     /// <summary>script と mcp の中だけで使える操作の名前（1回のコマンドでは断る）。</summary>
     static readonly string[] Lasting = ["start", "key_down", "key_up"];
 
-    /// <summary>pokecom-e500 の入口。コマンドを1つ行い、終了コードを返す。</summary>
+    /// <summary>pokecom-e500 のエントリーポイント。コマンドを1つ行い、終了コードを返す。</summary>
     /// <remarks>
-    /// 標準入出力を BOM なしの UTF-8 にし、言語を表示言語から決める。利用者の誤りの例外はメッセージを標準エラー出力に書いて終わる。
+    /// 標準入出力を BOM なしの UTF-8 にし、言語を表示言語から決める。利用者の誤りで出た例外は、メッセージを標準エラー出力に書いて終わる。
     /// ほかの例外（プログラムの誤り）は捕まえない。
     /// </remarks>
     /// <param name="args">コマンドラインの引数。</param>
@@ -59,8 +59,8 @@ internal static class Program
         or DllNotFoundException or EntryPointNotFoundException;
     /// <summary>引数からコマンドを選んで行う（help・version・script・mcp と、表の操作）。</summary>
     /// <remarks>
-    /// --lang は最初に読む（後の誤りの文もその言語にする）。コマンドは、値を取る共通のオプションの値を飛ばした最初の
-    /// -- で始まらない語。終わりに --png・--state を頼まれていれば残す。
+    /// --lang は最初に読む（後で出すエラーの文もその言語にする）。コマンドは、-- で始まらない最初の語（値を取る共通の
+    /// オプションの値は飛ばす）。--png・--state を頼まれていれば、終わりに画面と状態を残す。
     /// </remarks>
     /// <param name="args">コマンドラインの引数。</param>
     /// <returns>終了コード（<see cref="Main"/> と同じ。コマンドがなければ <c>2</c>、--help だけなら <c>0</c>）。</returns>
@@ -140,7 +140,7 @@ internal static class Program
         string disk = v.Text("disk") is string d ? Path.GetFullPath(d) : "";
         return new Setup(rom, ram, card, disk, v.Flag("disk_read_only") == true, Printer: v.Flag("no_printer") != true);
     }
-    /// <summary>--名前 の形の共通のオプション（なければ null）。</summary>
+    /// <summary>--名前 の形の語に当たる共通のオプション（なければ null）。</summary>
     /// <param name="arg">コマンドラインの1語（例：<c>--disk-read-only</c>）。</param>
     /// <returns>その共通のオプション。</returns>
     static Field? CommonOption(string arg) => Common.FirstOrDefault(f => "--" + f.Name.Replace('_', '-') == arg);
@@ -190,7 +190,7 @@ internal static class Program
     /// <param name="file">スクリプトのファイル（UTF-8）か、<c>-</c>（標準入力）。</param>
     /// <param name="json">結果を JSON で書くか。</param>
     /// <returns>最後の結果の Code（全部の行が正常なら <c>0</c>）。</returns>
-    /// <exception cref="InvalidOperationException">ある行が誤りか失敗した（メッセージの頭に行番号を付ける）。</exception>
+    /// <exception cref="InvalidOperationException">どれかの行に誤りがあるか、その実行に失敗した（メッセージの先頭に行番号を付ける）。</exception>
     static int Script(Ops ops, string file, bool json) {
         if (file == "-")
             Ops.StandardInputTaken = true;
@@ -221,8 +221,8 @@ internal static class Program
         }
         return 0;
     }
-    /// <summary>1行を語に分ける（空白区切り、"..." でまとめる、その中の "" は " 1つ、# から後は読み飛ばす）。</summary>
-    /// <remarks># で読み飛ばすのは、引用符の外で語の頭にあるときだけ（語の途中の # は文字のまま）。</remarks>
+    /// <summary>1行を語に分ける（空白で区切る。"..." の中は1語にまとめ、その中の "" は " 1つとして読む。# から後は読み飛ばす）。</summary>
+    /// <remarks># で読み飛ばすのは、引用符の外で語の先頭にあるときだけ（語の途中の # は文字のまま）。</remarks>
     /// <param name="line">script の1行。</param>
     /// <returns>語の並び（空の行なら空）。</returns>
     /// <exception cref="UsageException">引用符が閉じていない。</exception>
@@ -266,7 +266,7 @@ internal static class Program
     /// <remarks>
     /// --名前 の - は _ と同じ。同じ名前なら操作のオプションが共通のものに勝つ。-- のあとは全部を名前なしの引数にする。
     /// Flag は次の語が true・false・on・off・yes・no なら、操作のオプションに限りその値を取る。
-    /// List の名前なしの引数は、残りの語を全部取る。
+    /// List の名前なしの引数は残りの語を全部取る。
     /// </remarks>
     /// <param name="op">引数を受け取る操作。</param>
     /// <param name="args">コマンドの語（コマンドの名前は除く）。</param>
@@ -329,7 +329,7 @@ internal static class Program
         }
     }
     // Text to be typed and programs given on the command line have no other way to a new line.
-    /// <summary>打つ文字とプログラムの引数（type・run・load の text・input・program）だけ、\n と \\ を戻す。</summary>
+    /// <summary>打つ文字とプログラムの引数（type・run・load の text・input・program）だけ、\n と \\ を改行と \ に戻す。</summary>
     /// <param name="op">操作。</param>
     /// <param name="f">引数。</param>
     /// <param name="s">コマンドラインの語。</param>
@@ -370,7 +370,7 @@ internal static class Program
         return f.Required ? $" <{n}>" : $" [{n}]";
     }
     /// <summary>コマンド1つのヘルプ（書き方、説明、引数の一覧）を作る。</summary>
-    /// <remarks>日本語のときは、英語の説明の前に一覧用の日本語の1行を置く。</remarks>
+    /// <remarks>日本語のときは英語の説明の前に一覧用の日本語の1行を置く。</remarks>
     /// <param name="op">操作。</param>
     /// <returns>ヘルプの文（終わりの改行なし）。</returns>
     static string Help(Op op) {
@@ -422,7 +422,7 @@ internal static class Program
         return b.ToString().TrimEnd('\n');
     }
     /// <summary>一覧に出す1行の説明（日本語、英語）。</summary>
-    /// <remarks>キーは操作の名前。表の操作は全部ここにないと、<see cref="About"/> が例外になる。</remarks>
+    /// <remarks>キーは操作の名前。表の操作は、すべてここに要る（ないと <see cref="About"/> が例外になる）。</remarks>
     static readonly Dictionary<string, (string Ja, string En)> Summary = new() {
         ["start"] = ("まっさらな本体を起動し直す", "a fresh machine"),
         ["info"] = ("ROM・RAM・周辺機器・空きなどを表示", "ROM, RAM, peripherals, free memory"),
@@ -511,9 +511,9 @@ internal static class Roms
     /// <summary>見つかった ROM。</summary>
     /// <returns>候補のフォルダ（あるもの）の ROM を、フォルダの順に並べたもの。</returns>
     internal static List<string> All() => [.. Folders().Distinct().Where(Directory.Exists).SelectMany(In)];
-    /// <summary>名前「PC-E500(7.2).ROM」の版（その形でなければ null）。</summary>
+    /// <summary>「PC-E500(7.2).ROM」の形の名前にある ROM のバージョン（その形でなければ null）。</summary>
     /// <param name="path">ROM のパス（ファイル名だけを見る。大文字小文字を区別しない）。</param>
-    /// <returns>括弧の中の版。</returns>
+    /// <returns>括弧の中のバージョン。</returns>
     static Version? E500Version(string path) {
         var m = System.Text.RegularExpressions.Regex.Match(
             Path.GetFileName(path), @"^PC-E500\((\d+\.\d+)\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -521,7 +521,8 @@ internal static class Roms
     }
     /// <summary>使う ROM（指定、環境変数 POKECOM_E500_ROM、見つかったものの順）。</summary>
     /// <remarks>
-    /// 探すときは、ROM のある最初のフォルダで、名前から版が分かる PC-E500 のいちばん新しいもの、なければ名前の順の最初のもの。
+    /// 探すときは、ROM のある最初のフォルダの中から、名前でバージョンが分かる PC-E500 のうちいちばん新しいものを選ぶ。
+    /// なければ、名前の順で最初のものにする。
     /// </remarks>
     /// <param name="asked">指定された ROM のパス（null なら環境変数、それもなければ探す）。</param>
     /// <returns>ROM のパス。</returns>

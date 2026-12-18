@@ -5,7 +5,7 @@ namespace PokeCom;
 
 /// <summary>
 /// 本体の絵の配置：キーの位置と印字、LCD の範囲、機種ごとの色と刻印。座標は高さ400の仮想の座標で、
-/// PC-E500 の形のケースは幅775、ふたの付く PC-E650 の形のケースは幅809（左上が (14.5, -9) から）。
+/// PC-E500 の形のケースは幅775、ふたの付く PC-E650 の形のケースは幅809（左上の座標は (14.5, -9)）。
 /// </summary>
 // Every place and colour here was measured on photographs of the real machines, straightened and
 // laid over each other: a PC-E550 for the PC-E500 case (its keys are dark on a light case), a
@@ -118,10 +118,10 @@ internal static class PocketLayout
         model == "PC-E500BL(PJ)"
             ? ["E500BL", "E500PJ"]
             : [model.StartsWith("PC-", StringComparison.Ordinal) ? model[3..] : model];
-    /// <summary>ファイル名（拡張子なし）が、その書き方の型番を名乗っているか（後ろに英数字が続けば別の型番：E500 は E500S ではない）。</summary>
+    /// <summary>ファイル名（拡張子なし）に、その書き方の型番が入っているか（後ろに英数字が続けば別の型番：E500 は E500S ではない）。</summary>
     /// <param name="fileName">ファイル名（拡張子なし）。</param>
     /// <param name="written">型番の書き方（<see cref="FileNamesOf"/> の1つ）。大文字・小文字は区別しない。</param>
-    /// <returns>名乗っていれば <c>true</c>。</returns>
+    /// <returns>入っていれば <c>true</c>。</returns>
     internal static bool Names(string fileName, string written) {
         int at = fileName.IndexOf(written, StringComparison.OrdinalIgnoreCase);
         if (at < 0)
@@ -131,16 +131,16 @@ internal static class PocketLayout
     }
     // The ROMs at hand, by version (pc-e500_tools docs/analysis 27, the table of models):
     // the upper digit is the revision, the lower one the model code.
-    // 手元の ROM の版と機種（解析資料 27 章の機種の一覧。上の桁が改訂、下の桁が機種コード）。
-    /// <summary>手元の ROM の版（「7.2」など）と、その外観の型番。</summary>
+    // 手元の ROM のバージョンと機種（解析資料 27 章の機種の一覧。上の桁が改訂、下の桁が機種コード）。
+    /// <summary>手元の ROM のバージョン（「7.2」など）と、その外観の型番。</summary>
     static readonly (string Version, string Model)[] KnownRoms = [("2.1","PC-1480U"),("2.2","PC-E500"),("3.2","PC-E500"),("7.2","PC-E500"),("6.2","PC-E500BL(PJ)"),
         ("5.3","PC-E500"),("6.3","PC-E500"),("7.3","PC-E500"),("8.3","PC-E500S"),("6.4","PC-1490UII"),("8.4","PC-U6000"),("7.5","PC-E550"),("8.5","PC-E650")];
-    /// <summary>ROM に合う外観。ROM の大きさと機種コードで候補を絞り、ファイル名がその中の型番を名乗ればそれ、
-    /// なければ版から、知らない版なら機種コードから決める。</summary>
+    /// <summary>ROM に合う外観。ROM の大きさと機種コードで候補を絞り、ファイル名に候補の型番が入っていればそれにする。
+    /// なければ ROM のバージョンから、知らないバージョンなら機種コードから決める。</summary>
     /// <param name="fileName">ROM のファイル名（拡張子なし）</param>
     /// <param name="romKB">ROM の容量（256 か 384）</param>
-    /// <param name="code">機種コード（版の下の桁）</param>
-    /// <param name="version">版（「7.2」など）</param>
+    /// <param name="code">機種コード（バージョンの下の桁）</param>
+    /// <param name="version">バージョン（「7.2」など）</param>
     /// <returns>外観の型番（<see cref="Looks"/> のどれか）。</returns>
     internal static string LookOfRom(string fileName, int romKB, int code, string version) {
         // The PC-1490U's ROM is not at hand: a model code 4 one is taken for the PC-1490UII
@@ -230,7 +230,7 @@ internal static class PocketLayout
     {
         /// <summary>並べたキー。</summary>
         internal readonly List<Key> Keys = [];
-        /// <summary>キーを1つ一覧に加える（引数は Key と同じ。右下の印字と2文字目は Marks から決まる）。</summary>
+        /// <summary>キーを1つ一覧に加える（引数は Key と同じ。右下の印字と、小さく添える BASIC の文字は Marks から決まる）。</summary>
         /// <param name="id">キーの名前（Keyboard.Codes のキー）。</param>
         /// <param name="label">キートップの文字。</param>
         /// <param name="x">左端（仮想の座標）。</param>

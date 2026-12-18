@@ -62,10 +62,11 @@ internal sealed class LcdMotion
     // D + X (1-D) share, share the darkness of that other column, as fitted.
     // 実機に近い残像（PC-E500 と PC-E650 を毎秒 120 コマで撮って、同じ試験プログラムで測った）：ドットの濃さ D（光の量で、
     // 全点灯を 1）そのものが動く。点けているときは a (1−D)^q、消しているときは b D^s の速さ。E500 の液晶は点くのがほぼ一定の
-    // 速さで、消えるのはほぼ指数関数。E650 の液晶は速く点き、遅く消える。駆動は液晶の走査が取ったもの（Core.Scan）なので、
-    // フレームに近い周期で開始ラインを切り替えると、実機と同じくうなる。ドットは、同じ縦の線（左右の半分で x 列と
-    // 239−x 列）の反対の半分の点いたドットの割合で少し濃く見える（クロストーク）。見える濃さ = D + X (1−D) 割合
-    // （割合は反対の列の濃さの平均。撮った値を合わせたときと同じ形）。
+    // 速さで、消えるのはほぼ指数関数。E650 の液晶は速く点き、遅く消える。駆動には、液晶の走査で行が選ばれたときの
+    // ドットの値（Core.Scan）を使うので、フレームに近い周期で開始ラインを切り替えると、実機と同じうなりが出る。
+    // ドットは、同じ縦の線（左右の半分で x 列と 239−x 列）のうち、反対の半分で点いているドットの割合に応じて
+    // 少し濃く見える（クロストーク）。見える濃さ = D + X (1−D) 割合
+    // （割合は反対の列の濃さの平均。撮った値に式を合わせたときと同じ形）。
     /// <summary>実機に近い残像の液晶の値（点く速さ a・q、消える速さ b・s、クロストーク X）。</summary>
     /// <param name="A">点けているときの速さの係数 a（1/秒）。</param>
     /// <param name="Q">点けているときの指数 q（dD/dt = a (1−D)^q）。</param>
@@ -73,7 +74,7 @@ internal sealed class LcdMotion
     /// <param name="S">消しているときの指数 s（dD/dt = −b D^s）。</param>
     /// <param name="X">クロストークの強さ（反対の半分の列の濃さの平均に掛ける）。</param>
     internal readonly record struct Glass(double A, double Q, double B, double S, double X);
-    /// <summary>PC-E500 系統（PC-E500・E550・1480U・1490U・1490UII）と、PC-E650 系統（PC-E650・E500S・U6000）の液晶。</summary>
+    /// <summary>PC-E500 系統（PC-E500・E550・1480U・1490U・1490UII）の液晶の値。</summary>
     internal static readonly Glass E500Glass = new(12.10, 0.774, 13.08, 1.192, 0.106);
     /// <summary>PC-E650 系統（PC-E650・E500S・U6000）の液晶の値。</summary>
     internal static readonly Glass E650Glass = new(32.49, 1.253, 6.00, 0.251, 0.287);
@@ -146,12 +147,12 @@ internal sealed class LcdMotion
         }
         return (float)Math.Pow(Math.Pow(darkness, 1 - glass.S) + (glass.S - 1) * glass.B * seconds, 1 / (1 - glass.S));
     }
-    /// <summary>実機に近い残像：濃さを、行が選ばれたときの点・消の割合に向けて now までの時間だけ進める。</summary>
+    /// <summary>実機に近い残像：濃さを、行が選ばれたときに点いていた割合に向けて now までの時間だけ進める。</summary>
     /// <param name="now">今の時刻（秒）。</param>
     /// <param name="scan">液晶の走査で行が選ばれたときに点いていた割合（240×32、0〜255）。</param>
     /// <param name="e650">PC-E650 系統の液晶か。</param>
     /// <returns>まだ変わっている途中のドットがあるか。</returns>
-    /// <remarks>初めて・時刻が戻った・液晶が変わったときは、今の割合から始め直す。1回に進めるのは1秒まで。</remarks>
+    /// <remarks>初めて呼ばれたとき、時刻が戻ったとき、液晶が変わったときは、今の割合から始め直す。1回に進めるのは1秒まで。</remarks>
     bool SettleReal(double now, byte[] scan, bool e650) {
         var glass = e650 ? E650Glass : E500Glass;
         bool restart = levelAt < 0 || now < levelAt || darkFor650 != e650;
@@ -273,11 +274,14 @@ internal sealed class LcdMotion
     // 前の位置に描いて、そのドットの前の1歩にかかった時間で新しい位置まで滑らせる（次の1歩が来るころに着く。
     // 速さの違うものもそれぞれの速さになる）。動きは2通りで見つける：8×8 の区画の新しい絵が前の絵を1ドット
     // 動かしたもの（流れる帯。1つおきのドットはどちら向きにも合う）と、消えたドットのとなりに点いたドット
-    // （止まった文字の間を流れる星）。長く止まっていたあとの変化や、そうでない変化（文字、1行分のスクロール）は
-    // 今までどおり。途中まで描かれ、残りが次のコマに描かれたものは1歩と数える。
+    // （止まった文字の間を流れる星）。長く止まっていたあとの変化や、こうした動きでない変化（文字、1行分のスクロール）は
+    // 今までどおりに見せる。途中まで描かれ、残りが次のコマに描かれたものは1歩と数える。
     /// <summary>8×8 ドットの区画の横と縦の数、区画の数、ドットの数。</summary>
     const int BlockCols = 30, BlockRows = 4, Blocks = BlockCols * BlockRows, Dots = 240 * 32;
-    /// <summary>この時間より近い変化は同じ1歩（描き直しの途中）、この時間より長く止まったあとは動きと見ない。</summary>
+    /// <summary>
+    /// 変化の間隔を見分ける時間（秒）：<c>JoinSeconds</c> より短ければ同じ1歩（描き直しの途中）とみなし、
+    /// <c>MaxStepSeconds</c> より長く止まったあとの変化は動きとみなさない。
+    /// </summary>
     const double JoinSeconds = 0.05, MaxStepSeconds = 0.6;
     /// <summary>見る動きの向き：左・右・上・下（この順）。</summary>
     static readonly (sbyte X, sbyte Y)[] Moves = [(-1, 0), (1, 0), (0, -1), (0, 1)];
@@ -287,9 +291,9 @@ internal sealed class LcdMotion
     readonly double[] blockStart = new double[Blocks], blockStep = new double[Blocks];
     /// <summary>区画が最後に動いた向き。</summary>
     readonly sbyte[] lastSx = new sbyte[Blocks], lastSy = new sbyte[Blocks];
-    /// <summary>ドットが点いた（動いて来た）時刻、消えた時刻、消えたドットが動きの元に使われたときの消えた時刻。</summary>
+    /// <summary>ドットが点いた（動いて来た）時刻、消えた時刻、消えたドットを動きの元に使ったときの、そのドットの消えた時刻。</summary>
     readonly double[] dotOn = new double[Dots], dotOff = new double[Dots], usedOff = new double[Dots];
-    /// <summary>点いているドットが、どちらから動いて来たか（滑り終わっても残す。次の1歩の向きの手がかり）。</summary>
+    /// <summary>点いているドットがどちらから動いて来たか（滑り終わっても残す。次の1歩の向きの手がかり）。</summary>
     readonly sbyte[] cameX = new sbyte[Dots], cameY = new sbyte[Dots];
     /// <summary>滑らせている1歩の始まりと長さ（長さ 0 なら滑っていない）。</summary>
     readonly double[] slideStart = new double[Dots], slideStep = new double[Dots];
@@ -298,11 +302,11 @@ internal sealed class LcdMotion
     // step came is carried into it (up to a dot), so the speed runs on.
     // 1歩が少し早く・遅く来てもガクッとさせない：1歩の時間は前の見込みと今の1歩の平均で見込み、次の1歩が来たときに
     // 残っていた分（1ドットまで）を次の1歩に足して、同じ速さで滑り続ける。
-    /// <summary>ドットの1歩の見込みの時間と、滑らせる長さ（ドット。1＋持ち越し）。</summary>
+    /// <summary>ドットの1歩の見込みの時間（秒）。</summary>
     readonly double[] dotPace = new double[Dots];
-    /// <summary>滑らせる長さ（ドット）と、新しい1歩の前に残っていた長さ（ドット）。</summary>
+    /// <summary>滑らせる長さ（ドット。1＋持ち越し）と、新しい1歩の前に残っていた長さ（ドット）。</summary>
     readonly float[] slideDist = new float[Dots], remain = new float[Dots];
-    /// <summary>新しい1歩の前に、まだ滑っていたドットの残り（ドット）と向き。</summary>
+    /// <summary>新しい1歩の前に、ドットが滑っていた向き（横と縦）。</summary>
     readonly sbyte[] remainX = new sbyte[Dots], remainY = new sbyte[Dots];
     /// <summary>区画の1歩の見込みの時間（秒）。</summary>
     readonly double[] blockPace = new double[Blocks];
@@ -380,7 +384,7 @@ internal sealed class LcdMotion
     /// <param name="y">来た向きの縦（-1・0・1）。</param>
     /// <param name="start">1歩の始まりの時刻（秒）。</param>
     /// <param name="step">1歩の時間（秒）。</param>
-    /// <param name="from">前にいたドット（その残りを持ち越す。なければ -1）</param>
+    /// <param name="from">動く前の位置のドットの番号（そのドットの滑りの残りを持ち越す。なければ -1）</param>
     void StartSlide(int i, sbyte x, sbyte y, double start, double step, int from) {
         float carry = from >= 0 && remainX[from] == x && remainY[from] == y ? remain[from] : 0;
         cameX[i] = x;
@@ -461,7 +465,7 @@ internal sealed class LcdMotion
     }
     // What each sliding dot still had to go, before this step ends the slides.
     // Taken when a block's step starts; the frames that finish a half-drawn step keep it.
-    // 区画の1歩が始まるコマで取る（描きかけの1歩を描き終えるコマでは、取ったものを使う）。
+    // 滑りの残りは、区画の1歩が始まるコマで取る（描きかけの1歩を描き終えるコマでは、そのとき取った値を使う）。
     /// <summary>今1歩が始まった区画のドットについて、滑りの残り（ドット）と向きを取っておく。</summary>
     /// <param name="now">今の時刻（秒）。</param>
     void TakeRemains(double now) {
@@ -505,7 +509,7 @@ internal sealed class LcdMotion
         return now - blockStart[b] < JoinSeconds ? motionBase[y * 240 + x] : motionPrev[y * 240 + x];
     }
     /// <summary>1歩のあいだに変わった区画のうち、前の絵を1ドット動かしたものを滑らせる。</summary>
-    /// <remarks>2ドット以上変わり、合わないドットが変わったドットの 1/4 以下の向きを動きとする。</remarks>
+    /// <remarks>変わったドットが2つ以上あり、動かした絵と合わないドットの数がその 1/4 以下になる向きを動きとする。</remarks>
     /// <param name="now">今の時刻（秒）。</param>
     /// <param name="pixels">このコマの、半分より長く点いていたドット（240×32、1 か 0）。</param>
     void FindBlockMoves(double now, byte[] pixels) {

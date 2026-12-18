@@ -75,13 +75,13 @@ public:
     int romKB = 256;
     /// <summary>標準の内蔵 RAM（KB）。62256 が 1 個の PC-E500・E500S は 32、2 個の PC-E650・U6000 は 64。</summary>
     int standardKB = 32;
-    /// <summary>ROM の中身のチェックサム（FNV-1a）。状態ファイルが同じ ROM のものかを確かめる。</summary>
+    /// <summary>ROM の中身のチェックサム（FNV-1a）。状態ファイルが同じ ROM のものかを確かめるのに使う。</summary>
     uint32_t romSum = 0;
     /// <summary>11ピンにつながる周辺機器：CE-140F ディスクドライブ。</summary>
     Ce140f disk;
     /// <summary>11ピンにつながる周辺機器：CE-126P プリンタ。</summary>
     Ce126p printer;
-    /// <summary>UART（シリアル）と、その先の PC の側の端。</summary>
+    /// <summary>UART（シリアル）と、その先につながる PC の側。</summary>
     SerialPort serial;
     /// <summary>カセットの信号（CI の再生と、CO の記録）。</summary>
     CassetteSignals tape;
@@ -99,7 +99,7 @@ public:
     UINT32 watchHits = 0;
     // The debugger API (e500_debug_*, used by the VS Code debug server) only:
     // the emulator's own run (e500_run) never looks at these, so it costs it nothing.
-    /// <summary>デバッガのブレークポイント（1MB を1ビットずつ。設定したときだけ確保する）。</summary>
+    /// <summary>デバッガのブレークポイント（1MB の番地ごとに1ビット。設定したときだけ確保する）。</summary>
     std::vector<BYTE> breakBits;
     /// <summary>
     /// 呼び出しの記録1つ：呼んだ番地、飛び先、戻り先を積んだあとの S、割り込みか。
@@ -111,7 +111,7 @@ public:
     /// <summary>デバッガが数える呼び出しの記録（CALL・CALLF・割り込みで積み、戻り先が取り出されたら外す）。</summary>
     std::vector<CallFrame> frames;
     /// <summary>
-    /// 読み出しウォッチ（実際の格納先の番地で 1MB を1ビットずつ）と、最後に引っかかった番地（なければ 0xffffffff）。
+    /// 読み出しウォッチ（1MB の実際の格納先の番地ごとに1ビット）と、最後に引っかかった番地（なければ 0xffffffff）。
     /// BASIC のデバッグで、インタプリタが行の最初のバイトを読んだところで止めるのに使う。
     /// </summary>
     std::vector<BYTE> readBits;
@@ -119,7 +119,7 @@ public:
     UINT32 readHit = NoAddress;
     /// <summary>
     /// 読み出しウォッチの絞り込み：読んだ命令のあとの P がこの番地のときだけ止まる（NoAddress なら絞らない）。
-    /// BASIC の行は、インタプリタが文を取り出す同じ1か所で読み始めるので、その場所だけに絞る。
+    /// インタプリタが BASIC の行を読み始めるのは、いつも文を取り出す同じ1か所なので、その場所だけに絞る。
     /// </summary>
     UINT32 readFilter = NoAddress;
     /// <summary>
@@ -132,7 +132,8 @@ public:
         return !breakBits.empty() && (breakBits[a >> 3] >> (a & 7) & 1);
     }
     /// <summary>
-    /// デバッガの1命令（プリフィクスとその命令は1つ）。呼び出しの記録も更新する。budget は HALT 中に進めてよいサイクル数。
+    /// デバッガの1命令を実行する（プリフィクスとその命令は合わせて1つと数える）。呼び出しの記録も更新する。
+    /// budget は HALT 中に進めてよいサイクル数。
     /// </summary>
     /// <remarks>e500_debug_run・e500_debug_step から呼ぶ。</remarks>
     /// <param name="budget">HALT・電源 OFF の間に、1回で進めてよいサイクル数の上限。</param>
@@ -319,7 +320,7 @@ public:
     /// <param name="out">240×32 バイトの書き込み先（y * 240 + x の順）。</param>
     void pixels(BYTE *out);
     /// <summary>
-    /// 前に呼んでから今までに、ドットが点いていた時間の割合を out に書く（0〜255）。数え直しを始める。
+    /// 前に呼んでから今までに、ドットが点いていた時間の割合を out に書く（0〜255）。呼ぶたびに数え直す。
     /// ドットを速く点滅させる灰色（実機の液晶は遅く反応して、平均の濃さに見える）を、画面のコマの周期によらずに出す。
     /// </summary>
     /// <param name="out">240×32 バイトの書き込み先（y * 240 + x の順）。</param>
@@ -327,7 +328,7 @@ public:
     /// <summary>
     /// 今の表示 RAM から、点いていた時間を数え直す（リセット、状態の読み込みの後）。
     /// </summary>
-    /// <remarks>走査の数え（<see cref="scanReset"/>）も始め直す。</remarks>
+    /// <remarks>走査で数えた回数も 0 に戻す（<see cref="scanReset"/>）。</remarks>
     void dotsResync();
     /// <summary>
     /// 前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合を out に書く（0〜255）。その間に選ばれなかった
@@ -337,7 +338,7 @@ public:
     void pixelsScan(BYTE *out);
     /// <summary>
     /// 液晶の走査（実機を撮って測った）。1 フレームで 64 本の行（左半分の 32 行、続いて右半分の 32 行）を順に選ぶ。
-    /// 表示開始ラインはフレームの頭で取り込むので、フレームの途中で書き替えても次のフレームから効く。
+    /// 表示開始ラインはフレームの先頭で取り込むので、フレームの途中で書き替えた値は次のフレームから使われる。
     /// 1 フレームは PC-E500 で 10,988 サイクル（69.4 Hz）、PC-E650 で 10,608 サイクル（72.0 Hz）。
     /// </summary>
     static constexpr uint64_t ScanFrameE500 = 10988, ScanFrameE650 = 10608;
@@ -347,7 +348,7 @@ public:
     uint64_t scanCycles = ScanFrameE500, scanFrame = 0, scanNext = 0;
     /// <summary>次に選ぶ行（0〜63。0〜31 が左半分、32〜63 が右半分）。</summary>
     int scanRow = 0;
-    /// <summary>今のフレームの頭で取り込んだ、2つのコントローラの表示開始ライン。</summary>
+    /// <summary>今のフレームの先頭で取り込んだ、2つのコントローラの表示開始ライン。</summary>
     BYTE scanStart[2]{};
     /// <summary>ドットごとの、選ばれたときに点いていた回数。</summary>
     std::array<uint16_t, 240 * 32> scanLit{};
@@ -365,7 +366,7 @@ public:
     /// <param name="cyc">CPU のサイクル数。</param>
     void scanUntil(uint64_t cyc);
     /// <summary>
-    /// 走査の数えを空にして、今の時刻から始め直す（リセット、状態の読み込みの後）。
+    /// 走査で数えた回数を 0 に戻して、今の時刻から数え直す（リセット、状態の読み込みの後）。
     /// </summary>
     void scanReset();
     // 点いていた時間：ドットごとに、今点いているか、点いた時刻、それまでに点いていたサイクル数。
@@ -376,7 +377,7 @@ public:
     std::array<uint64_t, 240 * 32> dotSince{}, dotAccum{};
     /// <summary>前に <see cref="duty"/> で見た時刻（サイクル数）。</summary>
     uint64_t dutyFrom = 0;
-    // 速く点滅しているドット（4回前の切り替えが近い）は、液晶の遅い反応のように時間でならす。
+    // 速く点滅しているドット（4回前の切り替えが近い）の濃さは、液晶の遅い反応のように時間でならす。
     /// <summary>ドットごとの、最近4回の切り替えの時刻（[0] が最新、0 はまだない）。</summary>
     std::array<std::array<uint64_t, 4>, 240 * 32> dotToggles{};
     /// <summary>ドットごとの、ならした濃さ（0〜1）。</summary>

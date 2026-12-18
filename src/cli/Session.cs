@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 namespace PokeCom;
 
-/// <summary>コアのうち、デバッグ用の書き込み。</summary>
+/// <summary>コアの関数のうち、デバッグ用の書き込みをするもの。</summary>
 /// <remarks>
 /// CLI の set_register・poke_imem だけが使う。ほかのネイティブ関数は <see cref="Native"/> にある。
 /// </remarks>
@@ -11,7 +11,7 @@ internal static class DebugNative
 {
     /// <summary>CPU のレジスタを書く（e500_set_reg）。</summary>
     /// <remarks>
-    /// コアが値をレジスタの幅に切る（A・IL・F は 8 ビット、BA・I は 16 ビット、ほかは 20 ビット）。
+    /// コアが値をレジスタの幅に切り詰める（A・IL・F は 8 ビット、BA・I は 16 ビット、ほかは 20 ビット）。
     /// <paramref name="id"/> が範囲の外か REG_PC なら何もしない。
     /// </remarks>
     /// <param name="m">本体（<see cref="PokeCom.Core.Handle"/>）。</param>
@@ -25,7 +25,7 @@ internal static class DebugNative
     /// <param name="at">書き始める内部 RAM の番地（00h〜EEh）。</param>
     /// <param name="data">書くバイト列。</param>
     /// <param name="length"><paramref name="data"/> のうち書くバイト数（1 以上）。</param>
-    /// <returns>書けば <c>1</c>、範囲の外か本体・データがなければ <c>0</c>。</returns>
+    /// <returns>書けば <c>1</c>。範囲の外か、本体・データのどちらかがなければ <c>0</c>。</returns>
     [DllImport("e500core", CallingConvention = CallingConvention.Cdecl)]
     internal static extern int e500_debug_write_imem(IntPtr m, int at, byte[] data, int length);
 }
@@ -56,7 +56,7 @@ internal sealed record Setup(
 /// <summary>画面のない本体1台。普段のエミュレータの RAM・設定には触れず、PC の速さいっぱいで動かす。</summary>
 /// <remarks>
 /// <see cref="Ops"/> が1つだけ持つ。作ったら <see cref="Boot"/> で BASIC の表示まで進めてから使い、
-/// 使い終わったら <see cref="Dispose"/> する。スレッドは1つから使う。
+/// 使い終わったら <see cref="Dispose"/> する。1つのスレッドから使う。
 /// </remarks>
 internal sealed class Session : IDisposable
 {
@@ -106,7 +106,7 @@ internal sealed class Session : IDisposable
         }
     }
     /// <summary>構成どおりのコアを作り、CE-126P・CE-140F をつなぐ。</summary>
-    /// <remarks>RAM カードの今の中身を、ファイルと同じものとして覚える。途中で失敗すれば、作ったコアを閉じてから投げ直す。</remarks>
+    /// <remarks>RAM カードの今の中身を、ファイルと同じものとして覚える。途中で失敗すれば、作ったコアを閉じてから例外を投げ直す。</remarks>
     /// <param name="s">構成。</param>
     /// <returns>作ったコア。</returns>
     Core Make(Setup s) {
@@ -169,7 +169,7 @@ internal sealed class Session : IDisposable
     /// </summary>
     /// <remarks>
     /// ROM・内蔵 RAM・カードが同じなら、CE-140F と CE-126P だけをその場でつなぎ直す。
-    /// 違えばカードを書いてからコアを作り直し、15 ピンのシリアルをつないでいたらつなぎ直して、<see cref="Boot"/> まで進める。
+    /// どれかが違えば、カードを書いてからコアを作り直し、15 ピンのシリアルをつないでいたらつなぎ直して、<see cref="Boot"/> まで進める。
     /// 内蔵 RAM の中身を移すのは、ROM が同じで容量も同じときだけ。
     /// </remarks>
     /// <param name="next">新しい構成。</param>
@@ -250,7 +250,7 @@ internal sealed class Session : IDisposable
     /// <summary>電源が切れているか（CPU の状態のビット 0）。</summary>
     internal bool PowerOff => (Native.e500_status(Core.Handle) & 1) != 0;
     /// <summary>点いている表示シンボルの名前。</summary>
-    /// <remarks>DE・G・RAD の組み合わせは、DEG・GRAD・RAD の1つにまとめる。</remarks>
+    /// <remarks>DE・G・RAD の組み合わせは DEG・GRAD・RAD の1つにまとめる。</remarks>
     /// <returns>BUSY・RUN・PRO・DBL・小文字・カナ・HYP・CAPS・2ndF・PRINT・E・角度・BATT のうち、点いているものの名前（この順）。</returns>
     internal List<string> Symbols() {
         int a = Native.e500_symbols(Core.Handle, 0);
@@ -347,7 +347,7 @@ internal sealed class Session : IDisposable
         }
     }
     /// <summary>キーを押したままにする、または離す。</summary>
-    /// <remarks>key_down・key_up が使う。1つごとに本体を少し進める。</remarks>
+    /// <remarks>key_down・key_up が使う。キー1つごとに本体を少し進める。</remarks>
     /// <param name="names">キーの名前（+ でつなぐと、その全部）。</param>
     /// <param name="down">押すなら true、離すなら false。</param>
     /// <exception cref="ArgumentException">名前がない、または知らないキーがある。</exception>
@@ -634,8 +634,8 @@ internal sealed class Session : IDisposable
     // was, screen and all: reading it changes nothing.
     /// <summary>今の BASIC のプログラムを取り出す（本体の状態は変えない）。</summary>
     /// <remarks>
-    /// 状態を取っておき、一時フォルダへ SAVE "X:PROG.BAS"（テキストなら ,A を付ける）させてから状態を戻す。
-    /// RAM カードには、戻したあとで SAVE のあとの中身を書き戻す。
+    /// 状態を取っておき、SAVE "X:PROG.BAS"（テキストなら ,A を付ける）で一時フォルダに保存させてから状態を戻す。
+    /// 状態を戻したら、RAM カードだけは SAVE したあとの中身に書き直す。
     /// </remarks>
     /// <param name="saved">本体で保存した形か（false ならテキスト）</param>
     /// <returns>中身（プログラムがなければ空）</returns>
@@ -674,7 +674,7 @@ internal sealed class Session : IDisposable
                 text.Append(LcdTextDecoder.Unicode(code) ?? '□');
         return text.ToString().TrimEnd('\n');
     }
-    /// <summary>読み込んだプログラムを実行する。input は、実行中に打つ文字（INPUT への答えなど）。</summary>
+    /// <summary>読み込んだプログラムを実行する。input は実行中に打つ文字（INPUT への答えなど）。</summary>
     /// <remarks>RUN を打ってから 0.5 秒待ち、<paramref name="input"/> を1行ずつ、ENTER と 0.5 秒の待ちを挟んで打つ。</remarks>
     /// <param name="input">実行中に打つ文字（1行が1回の入力）。null か空なら打たない。</param>
     /// <param name="seconds">終わるのを待つ秒数の上限（エミュレータの時間）。</param>
@@ -699,7 +699,7 @@ internal sealed class Session : IDisposable
     /// 今と同じ大きさなら何もしない。BASIC の命令（POKE と CALL）で ROM の処理を呼び、メニューに戻った本体を RUN の表示に戻す。
     /// プログラムと変数は残る。
     /// </remarks>
-    /// <param name="size">機械語エリアのバイト数（0 で返す）。</param>
+    /// <param name="size">機械語エリアのバイト数（0 なら、確保していた分を返す）。</param>
     /// <exception cref="InvalidOperationException">
     /// 機械語エリアや空きを RAM から読めない、<paramref name="size"/> が負か大きすぎる、または確保できなかった。
     /// </exception>
@@ -733,12 +733,12 @@ internal sealed class Session : IDisposable
     }
     // As the emulator's "Load program" does, it also says where to CALL it: the run
     // address in the header, the one CALL &H... into it in the BASIC program, or a guess.
-    /// <summary>ヘッダー付きの BIN を「プログラム読込」と同じに読み込み、CALL する番地も返す。</summary>
+    /// <summary>ヘッダー付きの BIN を「プログラム読込」と同じように読み込み、CALL する番地も返す。</summary>
     /// <remarks>番地は読み込む前に探す（<see cref="EntryFinder.Locate"/>）。読み込みは <see cref="LoadBin"/> と同じ決まり。</remarks>
     /// <param name="file">ファイルの中身（SAVE M のヘッダー付き）。</param>
-    /// <param name="reserve">機械語エリアの外なら、先に確保するか。</param>
+    /// <param name="reserve">書く範囲が機械語エリアの外なら、先にエリアを確保するか。</param>
     /// <returns>結果の説明と、CALL する番地（分からなければ null）</returns>
-    /// <exception cref="InvalidDataException">ヘッダーがない、この本体の RAM にない、または使用中の所に重なる。</exception>
+    /// <exception cref="InvalidDataException">ヘッダーがない、書く範囲がこの本体の RAM にない、または使用中の所に重なる。</exception>
     internal (string Said, EntryFinder.Entry? Entry) LoadProgramBin(byte[] file, bool reserve) {
         var entry = BinaryTransfer.TryReadHeader(file, out int start, out int length)
             ? EntryFinder.Locate(Core, file, start, length)
@@ -769,13 +769,14 @@ internal sealed class Session : IDisposable
     /// <summary>BIN を読み込む。address があればその番地へ（RAM ならどこでも）、なければヘッダーの番地へ。</summary>
     /// <remarks>
     /// <paramref name="address"/> がなければ、ヘッダーの範囲が内蔵 RAM かカードに収まり、使用中の所（空きと機械語エリアの外）に
-    /// 重ならないときだけ書く。機械語エリアより下の内蔵 RAM なら、<paramref name="reserve"/> のとき先に BFC00h までを確保する。
+    /// 重ならないときだけ書く。範囲が機械語エリアより下の内蔵 RAM から始まるなら、
+    /// <paramref name="reserve"/> のとき、その先頭から BFC00h の手前までを先に機械語エリアとして確保する。
     /// </remarks>
     /// <param name="file">ファイルの中身（ヘッダーがあれば、番地を指定してもヘッダーの後ろだけを書く）。</param>
     /// <param name="address">書く番地。null ならヘッダーの番地。</param>
-    /// <param name="reserve">機械語エリアの外なら、先に確保するか</param>
+    /// <param name="reserve">書く範囲が機械語エリアの外なら、先にエリアを確保するか</param>
     /// <returns>結果の説明</returns>
-    /// <exception cref="InvalidDataException">番地がなくヘッダーもない、この本体の RAM にない、または使用中の所に重なる。</exception>
+    /// <exception cref="InvalidDataException">番地がなくヘッダーもない、書く範囲がこの本体の RAM にない、または使用中の所に重なる。</exception>
     /// <exception cref="InvalidOperationException">機械語エリアを確保できなかった。</exception>
     internal string LoadBin(byte[] file, int? address, bool reserve) {
         bool headed = BinaryTransfer.TryReadHeader(file, out int start, out int length);
@@ -846,7 +847,7 @@ internal sealed class Session : IDisposable
         ["Y"] = 5, ["U"] = 7, ["S"] = 8, ["P"] = 9, ["F"] = 10
     };
     /// <summary>CPU のレジスタに書く。</summary>
-    /// <remarks>値はコアがレジスタの幅に切る（A・IL・F は 8 ビット、BA・I は 16 ビット、ほかは 20 ビット）。</remarks>
+    /// <remarks>値はコアがレジスタの幅に切り詰める（A・IL・F は 8 ビット、BA・I は 16 ビット、ほかは 20 ビット）。</remarks>
     /// <param name="name">レジスタの名前（<see cref="Registers"/> のキー）。</param>
     /// <param name="value">書く値。</param>
     /// <exception cref="ArgumentException">その名前のレジスタがない（使える名前の一覧を添える）。</exception>

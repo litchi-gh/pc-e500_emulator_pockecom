@@ -10,9 +10,10 @@ namespace PokeCom;
 // machine takes what comes in while its RR is up (serial.h), so nothing has to be paced for it; a real
 // machine on the far end drops RR (or sends XOFF) when its 10-character buffer fills, so the port uses
 // RTS/CTS, and a gap after each line can be added for a link without the control lines.
-// エミュレートしている本体の 15 ピンのシリアルの、PC の代わりに COM ポートをつなぐ。本体が送るものはポートから出し（レベル変換器の先の実機など）、
-// 入ってきたものは本体へ渡す。ポートの設定は本体の OPEN "COM:" の形に合わせる。エミュレートしている本体は RR が上がっている間に受ける（serial.h）ので、
-// そちらに合わせて待つ必要はない。先の実機は 10 文字のバッファが埋まると RR を下げる（または XOFF を送る）ので、ポートは RTS/CTS を使う。
+// エミュレートしている本体の 15 ピンのシリアルに、PC の代わりとして COM ポートをつなぐ。本体が送るものはポートから出し
+// （たとえば、レベル変換器の先の実機へ送る）、入ってきたものは本体へ渡す。ポートの設定は本体の OPEN "COM:" の形に合わせる。
+// エミュレートしている本体は RR が上がっている間に受ける（serial.h）ので、そちらに合わせて待つ必要はない。つないだ先の実機は
+// 10 文字のバッファが埋まると RR を下げる（または XOFF を送る）ので、ポートは RTS/CTS を使う。
 // 制御の線のないつなぎ方のために、1 行ごとに待つこともできる。
 /// <summary>15 ピンのシリアルと COM ポートの中継。</summary>
 internal sealed class SioComBridge : IDisposable
@@ -45,7 +46,7 @@ internal sealed class SioComBridge : IDisposable
     internal string Name {
         get;
     }
-    /// <summary>ポートの速さ（PC 側。本体の設定と違ってもよい。合わせるのは先の実機の設定）。</summary>
+    /// <summary>ポートの速さ（PC 側。本体の設定と違ってもよい。合わせるのはつないだ先の実機の設定）。</summary>
     internal int Baud => baud;
     /// <summary>本体の設定の速さに合わせているか（PC 側で速さを選んでいなければ）。</summary>
     internal bool FollowsMachine {
@@ -82,7 +83,8 @@ internal sealed class SioComBridge : IDisposable
     /// <param name="speed">PC 側の速さ（null なら本体の設定の速さ。本体の設定が「なし」なら 1200）</param>
     // The emulated machine only passes bytes to and from the bridge, so the port's speed need only match the
     // real machine's on the far end; the bits, parity and stop bits stay those of the emulated machine.
-    // エミュレートしている本体とはバイトを受け渡すだけなので、ポートの速さは先の実機と合っていればよい。語長・パリティ・ストップビットは本体の設定のまま。
+    // エミュレートしている本体とはバイトを受け渡すだけなので、ポートの速さはつないだ先の実機と合っていればよい。
+    // 語長・パリティ・ストップビットは本体の設定のまま。
     internal SioComBridge(string name, Core core, int? speed = null) {
         var machineForm = SioText.PortForm(core);
         baud = speed ?? (machineForm.Baud > 0 ? machineForm.Baud : 1200);
@@ -92,7 +94,7 @@ internal sealed class SioComBridge : IDisposable
         port = new SerialPort(name, baud, parity, machineForm.DataBits, stopBits) {
             Encoding = System.Text.Encoding.Latin1, Handshake = Handshake.RequestToSend, DtrEnable = true,
             // A write waits on CTS for as long as the far end is not taking; closing the port ends it.
-            // 先が受けていない間は CTS を待ち続ける。ポートを閉じると終わる。
+            // 書き込みは、つないだ先が受けていない間は CTS を待ち続ける。ポートを閉じると終わる。
             WriteTimeout = SerialPort.InfiniteTimeout, ReadTimeout = 500,
         };
         var lineEnd = SioText.LineEnd(core);

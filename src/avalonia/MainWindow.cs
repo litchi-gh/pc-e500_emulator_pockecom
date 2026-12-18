@@ -20,11 +20,11 @@ namespace PokeCom;
 /// <remarks>
 /// 使い方：<see cref="App"/> が起動の引数を渡して1つだけ作る。開いたあと（Opened）に <see cref="StartUp"/> が ROM を開いて
 /// 動かし始める。本体は画面の書き換えごと（<see cref="NextFrame"/>）と 8 ミリ秒ごとのタイマーで進める。
-/// すべて UI スレッドで動く。試験の起動のための入口は MainWindow.Test.cs にある。
+/// すべて UI スレッドで動く。試験の起動で使うメンバーは MainWindow.Test.cs にある。
 /// </remarks>
 internal sealed partial class MainWindow : Window
 {
-    /// <summary>テーマのスタイルは、ふつうの <see cref="Window"/> のものを使う。</summary>
+    /// <summary>テーマのスタイルはふつうの <see cref="Window"/> のものを使う。</summary>
     protected override Type StyleKeyOverride => typeof(Window);
     /// <summary>今の本体（ROM を開いていなければ null）。</summary>
     Core? core;
@@ -54,20 +54,20 @@ internal sealed partial class MainWindow : Window
     readonly DispatcherTimer timer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(8) };
     /// <summary>root はデータのフォルダ（rom・state・drive-x など）、programRoot はプログラムのフォルダ。</summary>
     readonly string root, programRoot;
-    /// <summary>試験用（--shot・--script・--smoke-test・--manual-shots）。設定と自動保存を書かない。</summary>
+    /// <summary>試験用（--shot・--script・--smoke-test・--manual-shots）。設定と自動保存のファイルを書かない。</summary>
     readonly bool testing;
-    /// <summary>試験が本体を動かす（--smoke-test・--manual-shots。タイマーでは動かさず、質問はその場で答える）。</summary>
+    /// <summary>試験が本体を動かす（--smoke-test・--manual-shots。タイマーでは動かさず、質問にはウィンドウを出さずに答える）。</summary>
     readonly bool driven;
     /// <summary>今の設定（settings.json）。</summary>
     HardwareSettings settings = new();
     /// <summary>
     /// paused は一時停止中か、settling は LCD の残像がまだ変わっている途中か、lastOff は前のコマで電源 OFF だったか、
-    /// saveOwed は自動保存が前の書き込みの途中で延びているか、fault は実行停止をもう知らせたか。
+    /// saveOwed は前の書き込みが終わらず自動保存を延ばしているか、fault は実行停止をもう知らせたか。
     /// </summary>
     bool paused, settling, lastOff, saveOwed, fault;
     /// <summary>previous は前に本体を進めた時刻、lastSaved は前に自動保存した時刻、frameAt は前に描いた時刻（どれも秒）。</summary>
     double previous, lastSaved, frameAt;
-    /// <summary>自動電源 OFF の残り時間を前に戻したときの、本体のサイクル数。</summary>
+    /// <summary>自動電源 OFF の残り時間を最後に初めの値へ戻したときの、本体のサイクル数。</summary>
     ulong heldAt;
     /// <summary>speedIndex は速さ（<see cref="Speeds"/> の番号。初めは 1x）、frames は描いた回数。</summary>
     int speedIndex = 1, frames;
@@ -89,17 +89,17 @@ internal sealed partial class MainWindow : Window
     readonly WrapPanel bar = new() { Margin = new Thickness(10, 6, 10, 4) };
     /// <summary>ステータスバー。</summary>
     readonly StatusStrip status = new() { ShortOrder = [3, 4, 6, 5, 2, 1, 0] };
-    /// <summary>開いている窓（"settings"、"display" などの名前ごとに1つ）。</summary>
+    /// <summary>開いているウィンドウ（"settings"、"display" などの名前ごとに1つ）。</summary>
     readonly Dictionary<string, Window> windows = [];
-    /// <summary>ツールバーの「一時停止」の文字とアイコン（再開と切り替える）。</summary>
+    /// <summary>ツールバーの「一時停止」の文字（「再開」と切り替える）。</summary>
     TextBlock? pauseText;
     /// <summary>ツールバーの「一時停止」のアイコン（再開の形と差し替える）。</summary>
     Viewbox? pauseIcon;
-    /// <summary>ツールバーの新しい版のお知らせのボタン（新しい版がなければ隠す）。</summary>
+    /// <summary>ツールバーの、新しいバージョンのお知らせのボタン（新しいバージョンがなければ隠す）。</summary>
     Button? updateNotice;
-    /// <summary>見つけた新しい版（なければ null）。</summary>
+    /// <summary>見つけた新しいバージョン（なければ null）。</summary>
     Release? available;
-    /// <summary>ステータスバーのお知らせの文と、消す時刻（秒）。</summary>
+    /// <summary>ステータスバーのお知らせの文。</summary>
     string? notice;
     /// <summary>ステータスバーのお知らせを消す時刻（秒）。</summary>
     double noticeUntil;
@@ -114,7 +114,7 @@ internal sealed partial class MainWindow : Window
         } catch (Exception) { return "System"; }
     }
     /// <summary>
-    /// 設定を読み、音声・本体の絵・ツールバー・ステータスバーを用意し、イベントをつなぐ。ROM は開いたあとで開く。
+    /// 設定を読み、音声・本体の絵・ツールバー・ステータスバーを用意し、イベントをつなぐ。ROM はウィンドウを開いたあとで開く。
     /// </summary>
     /// <remarks>
     /// 試験の起動（<c>--shot</c>・<c>--script</c>・<c>--smoke-test</c>・<c>--manual-shots</c>）では設定ファイルを読まず、
@@ -132,7 +132,7 @@ internal sealed partial class MainWindow : Window
         string? shot = Option("--shot"), script = Option("--script");
         // --smoke-test ROM folder and --manual-shots ROM folder [ja|en] [Light|Dark]: run by SmokeTest.cs and
         // ManualShots.cs once open.
-        // --smoke-test と --manual-shots は、開いたあとで SmokeTest.cs・ManualShots.cs が行う。
+        // --smoke-test と --manual-shots は、ウィンドウを開いたあとで SmokeTest.cs・ManualShots.cs が行う。
         string? job = args.Length > 2 && args[0] is "--smoke-test" or "--manual-shots" ? args[0] : null;
         driven = job is not null;
         testing = shot is not null || script is not null || driven;
@@ -150,7 +150,7 @@ internal sealed partial class MainWindow : Window
         }
         // The smoke test reads the Japanese words, whatever the system's language; the manual's pictures are in
         // the one asked for.
-        // スモークテストはシステムの言語によらず日本語の文字を読む。マニュアルの画像は指定の言語で撮る。
+        // スモークテストは日本語の表示を読むので、システムの言語によらず日本語にする。マニュアルの画像は指定の言語で撮る。
         if (job == "--smoke-test")
             settings = settings with {
                 Language = "ja"
@@ -192,7 +192,7 @@ internal sealed partial class MainWindow : Window
         };
         Closing += OnClosing;
         // A frameless view moved by its case keeps its place, written once the moving has stopped.
-        // 枠のない表示を動かしたら、止まってから位置を書く。
+        // 枠のない表示のウィンドウを動かしたら、止まってから位置を設定に書く。
         moved.Tick += (_, _) => {
             moved.Stop();
             if (view != WindowView.Normal) {
@@ -220,7 +220,7 @@ internal sealed partial class MainWindow : Window
             printOut.Select(settings.PrintTo);
         // The machine runs between frames too, for the keys and the sound.
         // Avalonia drops an exception thrown in a timer's tick and the timer never ticks again: it is caught here.
-        // Avalonia はタイマーの Tick で起きた例外を捨て、そのタイマーは二度と動かない。ここで受け止める。
+        // Avalonia はタイマーの Tick で起きた例外を捨て、そのタイマーを二度と動かさない。そのため、例外はここで受け止める。
         timer.Tick += (_, _) => Guard(() => {
             Advance();
             if (clock.Elapsed.TotalSeconds - frameAt > 0.1)
@@ -228,8 +228,8 @@ internal sealed partial class MainWindow : Window
         });
         Opened += async (_, _) => await StartUp(args, shot, script, job, problem, kept);
     }
-    /// <summary>ProgramLoader の質問に答える（試験では TestAnswer、ふだんは窓で聞く）。</summary>
-    /// <param name="title">質問の題。</param>
+    /// <summary>ProgramLoader の質問に答える（試験では TestAnswer が答え、ふだんはウィンドウで聞く）。</summary>
+    /// <param name="title">質問のタイトル。</param>
     /// <param name="question">質問の文。</param>
     /// <param name="cancel">「キャンセル」も選べる質問か。</param>
     /// <returns>選んだ答え。</returns>
@@ -240,7 +240,7 @@ internal sealed partial class MainWindow : Window
             return await Ask.YesNoCancel(this, question, title);
         return await Ask.YesNo(this, question, title) ? ProgramLoader.Answer.Yes : ProgramLoader.Answer.No;
     }
-    /// <summary>開いたときの大きさ（画面に収まるように縮める）。</summary>
+    /// <summary>開いたときの大きさを決める（画面に収まるように縮める）。</summary>
     void SetStartSize() {
         Width = 1180;
         Height = 725;
@@ -263,7 +263,7 @@ internal sealed partial class MainWindow : Window
         Content = frame;
         // Built afresh each time, so its checks and its pause item say what is so now.
         // On the toolbar and the status bar too, as the Windows program had it.
-        // ツールバーとステータスバーでも開く（Windows 版と同じ）。
+        // 右クリックのメニューはツールバーとステータスバーでも開く（Windows 版と同じ）。
         foreach (var on in (Control[])[surface, bar, status]) {
             var menu = new ContextMenu();
             menu.Opening += (_, _) => FillMenu(menu, commands);
@@ -289,8 +289,8 @@ internal sealed partial class MainWindow : Window
         surface.EdgeDragged += StartSizing;
     }
     // A .BAS or .BIN dropped on the window loads as "Load program" does.
-    /// <summary>ウィンドウにファイルを落とせるようにする。落としたファイルは「プログラム読込」と同じく読み込む。</summary>
-    /// <remarks>読み込んだあと実行するかは、設定の LoadRun に従う。複数を落としたときは最初の1つだけ。</remarks>
+    /// <summary>ウィンドウにファイルをドロップできるようにする。ドロップしたファイルは「プログラム読込」と同じく読み込む。</summary>
+    /// <remarks>読み込んだあと実行するかは、設定の LoadRun に従う。複数をドロップしたときは最初の1つだけ読み込む。</remarks>
     void HookFileDrop() {
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, (_, e) =>
@@ -308,7 +308,7 @@ internal sealed partial class MainWindow : Window
     /// <summary>Windows のときだけ、ウィンドウのメッセージを受ける処理を付ける。</summary>
     /// <remarks>
     /// WM_DEVICECHANGE で 0.5 秒後にコントローラーを探し直す。WM_QUERYENDSESSION で保存し、WM_ENDSESSION
-    /// （終わるとき）でも保存して閉じる。
+    /// （セッションが終わるとき）でも保存して閉じる。
     /// </remarks>
     void HookWindowsMessages() {
         if (!OperatingSystem.IsWindows())
@@ -327,7 +327,7 @@ internal sealed partial class MainWindow : Window
             return IntPtr.Zero;
         });
     }
-    /// <summary>閉じたあとの片付け：窓、COM ポート、音声、プリンター、本体を閉じ、頼まれていれば起動し直す。</summary>
+    /// <summary>閉じたあとの片付け：ウィンドウ、COM ポート、音声、プリンター、本体を閉じ、startAfterClose があればそのプログラムを起動する。</summary>
     void CleanUpAfterClose() {
         // Each step on its own: one that fails does not skip the rest, nor the restart.
         // 1つずつ行う（どれかが失敗しても、残りと再起動は飛ばさない）。
@@ -348,8 +348,8 @@ internal sealed partial class MainWindow : Window
         // The new one starts once this one has saved and let go of the machine's files, with the ROM in use:
         // not the one given at the start (it may have been changed since), nor only the one in the settings
         // (a ROM given at the start is not written there).
-        // 新しいものは、これが保存してファイルを手放してから、今使っている ROM で起動する（起動時に渡した ROM は
-        // その後替えたかもしれず、設定の ROM には起動時に渡したものが書かれていないため）。
+        // 新しいプログラムは、このプログラムが保存してファイルを手放してから、今使っている ROM で起動する（ROM は起動後に
+        // 替えたかもしれず、起動時に渡した ROM は設定に書かれていないため）。
         if (startAfterClose is string program)
             try {
                 var start = new ProcessStartInfo(program) { UseShellExecute = false };
@@ -364,15 +364,15 @@ internal sealed partial class MainWindow : Window
     /// </summary>
     /// <remarks>
     /// ROM は、引数のうちオプションでない最初のもの、なければ <see cref="StartRom()"/>。どれもなければ、ROM の置き場所を
-    /// ステータスバーで知らせる。1日に1回まで、裏で新しい版を確かめる（設定で切れる）。
+    /// ステータスバーで知らせる。1日に1回まで、裏で新しいバージョンを確かめる（設定でオフにできる）。
     /// </remarks>
     /// <param name="args">起動の引数。</param>
     /// <param name="shot"><c>--shot</c> のファイル（なければ null）。</param>
     /// <param name="script"><c>--script</c> のファイル（なければ null）。</param>
     /// <param name="job">"--smoke-test" か "--manual-shots"（ほかは null）。</param>
-    /// <param name="problem">設定ファイルを読めなかったわけ（読めたら null）。</param>
+    /// <param name="problem">設定ファイルを読めなかった理由（読めたら null）。</param>
     /// <param name="kept">読めなかった設定ファイルを残した先の説明（なければ null）。</param>
-    /// <returns>起動の仕事が終わったら終わるタスク（試験はその後も裏で走る）。</returns>
+    /// <returns>起動の処理が終わると完了するタスク（試験はその後も裏で走る）。</returns>
     async Task StartUp(string[] args, string? shot, string? script, string? job, string? problem, string? kept) {
         surface.Focus();
         string? rom = args.FirstOrDefault(a => !a.StartsWith('-') && a != shot && a != script) ?? StartRom();
@@ -407,9 +407,9 @@ internal sealed partial class MainWindow : Window
         if (testing)
             _ = RunScript(shot, script);
     }
-    /// <summary>ウィンドウの題を作る。</summary>
+    /// <summary>ウィンドウのタイトルを作る。</summary>
     /// <param name="model">外観の型番。</param>
-    /// <returns>「型番 Emulator v版 | PokeComE500」。</returns>
+    /// <returns>「型番 Emulator vバージョン | PokeComE500」。</returns>
     internal static string TitleOf(string model) => $"{model} Emulator v{UpdateCheck.Current} | PokeComE500";
 
     // --- Commands ----------------------------------------------------------------
@@ -457,7 +457,7 @@ internal sealed partial class MainWindow : Window
         button.Click += (_, _) => action();
         return button;
     }
-    /// <summary>コマンドをツールバーに並べ、最後に新しい版のお知らせのボタン（初めは隠す）を置く。</summary>
+    /// <summary>コマンドをツールバーに並べ、最後に新しいバージョンのお知らせのボタン（初めは隠す）を置く。</summary>
     /// <param name="commands">並べるコマンド。</param>
     void BuildToolbar(Command[] commands) {
         foreach (var c in commands) {
@@ -482,7 +482,7 @@ internal sealed partial class MainWindow : Window
         pauseIcon.Child = child;
     }
     /// <summary>
-    /// 右クリックのメニューの項目を、今の状態で作り直す（新しい版、コマンド、機械語エリア、15ピン通信、速度、
+    /// 右クリックのメニューの項目を、今の状態で作り直す（新しいバージョン、コマンド、機械語エリア、15ピン通信、速度、
     /// ウィンドウの表示、常に手前に表示、最小化、終了）。
     /// </summary>
     /// <remarks>メニューを開くたびに呼ぶ（Opening）。</remarks>
@@ -556,7 +556,7 @@ internal sealed partial class MainWindow : Window
     }
     /// <summary>コマンドを実行し、例外はメッセージで見せる（取り消しはステータスバーで知らせる）。</summary>
     /// <remarks>
-    /// <see cref="OperationCanceledException"/> はステータスバーのお知らせに、ほかの例外は窓で見せる。
+    /// <see cref="OperationCanceledException"/> はステータスバーのお知らせで、ほかの例外はウィンドウで見せる。
     /// 試験が本体を動かしているときは、見せた例外を <see cref="TestFailure"/> にも残す。例外は外へ出さない。
     /// </remarks>
     /// <param name="action">実行する処理。</param>
@@ -572,7 +572,7 @@ internal sealed partial class MainWindow : Window
     }
     /// <summary>非同期のコマンドを実行し、例外はメッセージで見せる（<see cref="Try(Action)"/> と同じ扱い）。</summary>
     /// <param name="action">実行する処理。</param>
-    /// <returns>処理が終わり、例外を見せ終えたら終わるタスク（例外では終わらない）。</returns>
+    /// <returns>処理が終わり、例外を見せ終えると完了するタスク（例外があっても失敗にはならない）。</returns>
     async Task Try(Func<Task> action) {
         try {
             await action();
@@ -607,9 +607,9 @@ internal sealed partial class MainWindow : Window
         statusKey = default;
     }
     // Going on again may meet the fault again: that one is told too.
-    // 再開すると同じ停止にまた当たることがある。そのときも知らせる。
+    // 再開すると、同じ実行停止がまた起きることがある。そのときも知らせる。
     /// <summary>一時停止と再開を切り替える。キーを離し、たまった音を捨てて描き直す。</summary>
-    /// <remarks>再開したときは、実行停止を知らせた印も消す（また止まれば、また知らせる）。</remarks>
+    /// <remarks>再開したときは、実行停止を知らせたことを示すフラグも戻す（また止まれば、また知らせる）。</remarks>
     void TogglePause() {
         paused = !paused;
         if (!paused)
@@ -620,7 +620,7 @@ internal sealed partial class MainWindow : Window
         Draw();
     }
     /// <summary>
-    /// 押しているキーを全部離し、入力の待ち行列を空にする。確保を待っている BIN の読み込みもやめる。
+    /// 押しているキーを全部離し、入力の待ち行列を空にする。機械語エリアの確保を待っている BIN の読み込みもやめる。
     /// </summary>
     /// <remarks>貼り付けの残りや BIN の読み込みを取り消したときは、ステータスバーで知らせる。</remarks>
     void ReleaseKeys() {
@@ -691,8 +691,8 @@ internal sealed partial class MainWindow : Window
             Ui.Launch("https://github.com/litchi-gh/pc-e500_emulator_pockecom");
     }
     /// <summary>ROM を選んで開き、設定に残す（「ROMを開く」）。</summary>
-    /// <remarks>今の本体の RAM を保存してから替える。試験でなければ、新しい ROM の保存した RAM と状態から戻す。</remarks>
-    /// <returns>終わったら終わるタスク（失敗はメッセージで見せる）。</returns>
+    /// <remarks>今の本体の RAM を保存してから替える。試験でなければ、新しい ROM 用に保存してある RAM と状態を戻す。</remarks>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
     Task OpenRom() => Try(async () => {
         if (await Ui.OpenFile(this, Path.Combine(root, "rom"), Ui.Type("ROM", "*.rom", "*.bin")) is not string path)
             return;
@@ -704,15 +704,15 @@ internal sealed partial class MainWindow : Window
     });
     /// <summary>BASIC か機械語のファイルを選んで読み込む（「プログラム読込」）。</summary>
     /// <remarks>
-    /// Windows ではファイルの窓に「読み込んだら実行する」のチェックボックスを置き、ほかのシステムでは選んだあとに聞く。
-    /// 選んだ答えは設定に残す。ROM を開いていなければ、メッセージで知らせる。
+    /// Windows ではファイルを選ぶウィンドウに「読み込んだら実行する」のチェックボックスを置き、ほかのシステムではファイルを選んだ
+    /// あとに聞く。答えは設定に残す。ROM を開いていなければ、メッセージで知らせる。
     /// </remarks>
-    /// <returns>終わったら終わるタスク（失敗はメッセージで見せる）。</returns>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
     Task LoadFile() => Try(async () => {
         if (core is null)
             throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
         // Windows' own file window takes the check box, below the list (FileDialogs).
-        // Windows のファイルの窓には、チェックボックスを置ける（FileDialogs）。
+        // Windows のファイルを選ぶウィンドウには、チェックボックスを置ける（FileDialogs）。
         if (OperatingSystem.IsWindows() && TryGetPlatformHandle() is { } handle) {
             bool check = settings.LoadRun;
             (string Name, string Pattern)[] filters = [
@@ -751,12 +751,12 @@ internal sealed partial class MainWindow : Window
     /// <summary>ファイルを <see cref="ProgramLoader"/> で読み込み、結果をステータスバーで知らせる。</summary>
     /// <param name="path">読み込むファイル。</param>
     /// <param name="run">読み込んだあと実行するか（BAS は RUN、BIN は CALL）。</param>
-    /// <returns>終わったら終わるタスク（失敗はメッセージで見せる）。</returns>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
     Task Load(string path, bool run) => Try(async () => Notify(await loader.Load(path, run)));
-    /// <summary>ファイルの窓で選ぶ状態ファイルの種類（*.e500state）。</summary>
+    /// <summary>ファイルを選ぶウィンドウに出す状態ファイルの種類（*.e500state）。</summary>
     static FilePickerFileType StateType => Ui.Type(L.T("PC-E500シリーズ state", "PC-E500 series state"), "*.e500state");
     /// <summary>本体の状態をファイルに保存する（「ステータス保存」）。ROM を開いていなければ何もしない。</summary>
-    /// <returns>終わったら終わるタスク（失敗はメッセージで見せる）。</returns>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
     Task SaveState() => Try(async () => {
         if (core is null)
             return;
@@ -771,7 +771,7 @@ internal sealed partial class MainWindow : Window
     /// 読み込む前に今の RAM を保存する。内蔵 RAM の大きさが設定と違えば、状態に合わせて設定を書き換える。
     /// 今は読み込めないとき（<see cref="Core.CanLoad"/> が false）は、メッセージで知らせる。
     /// </remarks>
-    /// <returns>終わったら終わるタスク（失敗はメッセージで見せる）。</returns>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
     Task LoadState() => Try(async () => {
         if (core is null)
             return;
@@ -796,12 +796,12 @@ internal sealed partial class MainWindow : Window
 
     // --- Windows -------------------------------------------------------------------
     // Modeless, one of each: opened again, it comes to the front.
-    /// <summary>名前の窓を開く。もう開いていれば、最小化を戻して前に出す。</summary>
-    /// <remarks>窓はモードレスで、名前ごとに1つ。閉じたら <see cref="windows"/> から外す。</remarks>
-    /// <typeparam name="T">窓の型。</typeparam>
-    /// <param name="key">窓の名前（"settings" など）。</param>
-    /// <param name="create">開いていないときに窓を作る処理。</param>
-    /// <returns>開いた窓、または開いていた窓。</returns>
+    /// <summary>名前 key のウィンドウを開く。もう開いていれば、最小化を戻して前に出す。</summary>
+    /// <remarks>ウィンドウはモードレスで、名前ごとに1つ。閉じたら <see cref="windows"/> から外す。</remarks>
+    /// <typeparam name="T">ウィンドウの型。</typeparam>
+    /// <param name="key">ウィンドウの名前（"settings" など）。</param>
+    /// <param name="create">開いていないときにウィンドウを作る処理。</param>
+    /// <returns>開いたウィンドウ、または開いていたウィンドウ。</returns>
     T ShowWindow<T>(string key, Func<T> create) where T : Window {
         if (windows.TryGetValue(key, out var open)) {
             if (open.WindowState == WindowState.Minimized)
@@ -816,8 +816,8 @@ internal sealed partial class MainWindow : Window
         window.Show(this);
         return window;
     }
-    /// <summary>「設定」の窓を開き、適用したら <see cref="ApplySettings"/> で設定を変える。</summary>
-    /// <remarks>適用に失敗したときは、その窓の上でメッセージを見せ、false を返す（窓は閉じない）。</remarks>
+    /// <summary>「設定」のウィンドウを開き、適用したら <see cref="ApplySettings"/> で設定を変える。</summary>
+    /// <remarks>適用に失敗したときは、そのウィンドウの上でメッセージを見せ、Apply が false を返す（ウィンドウは閉じない）。</remarks>
     void ShowSettings() {
         string ramFolder = Path.Combine(root, "ram");
         Directory.CreateDirectory(ramFolder);
@@ -834,12 +834,12 @@ internal sealed partial class MainWindow : Window
             }
         };
     }
-    /// <summary>「画面」の窓を開き、リアル表示・コントラスト・ウィンドウの表示・残像を今の値に合わせる。</summary>
-    /// <remarks>リアル表示とコントラストは、窓を閉じたときに設定ファイルへ書く。</remarks>
+    /// <summary>「画面」のウィンドウを開き、リアル表示・コントラスト・ウィンドウの表示・残像を今の値に合わせる。</summary>
+    /// <remarks>リアル表示とコントラストは、「画面」のウィンドウを閉じたときに設定ファイルへ書く。</remarks>
     void ShowDisplay() {
         // The real LCD and the contrast go to the file when the window closes, as the WinForms program did;
         // a slider's every step is not written.
-        // リアル表示とコントラストは、WinForms 版と同じく窓を閉じたときにファイルへ書く（つまみを動かすたびには書かない）。
+        // リアル表示とコントラストは、WinForms 版と同じくウィンドウを閉じたときにファイルへ書く（つまみを動かすたびには書かない）。
         var w = ShowWindow("display", () => {
             var d = new DisplayWindow();
             d.Closed += (_, _) => SaveSettings();
@@ -861,7 +861,7 @@ internal sealed partial class MainWindow : Window
         };
         SaveSettings();
     }
-    /// <summary>リアル表示とコントラストを変える。設定は書き換えるが、ファイルには書かない（「画面」の窓を閉じたときに書く）。</summary>
+    /// <summary>リアル表示とコントラストを変える。設定は書き換えるが、ファイルには書かない（「画面」のウィンドウを閉じたときに書く）。</summary>
     /// <param name="real">リアル表示にするか。</param>
     /// <param name="contrast">コントラスト（0〜100）。</param>
     void SetLcd(bool real, int contrast) {
@@ -871,18 +871,18 @@ internal sealed partial class MainWindow : Window
             LcdContrast = surface.Contrast
         };
     }
-    /// <summary>「CE-140F」の窓を開く。</summary>
+    /// <summary>「CE-140F」のウィンドウを開く。</summary>
     void ShowDisk() => ShowWindow("disk", () => new DiskWindow(() => core, () => settings.DiskFolder));
-    /// <summary>「文字入出力」の窓を開く（LCD の文字を読む、文字列を貼り付ける）。</summary>
+    /// <summary>「文字入出力」のウィンドウを開く（LCD の文字を読む、文字列を貼り付ける）。</summary>
     void ShowText() => ShowWindow("text", () => new TextWindow(() => core?.ScreenText() ?? "", input.Paste));
-    /// <summary>「デバッグ」の窓を開く。</summary>
+    /// <summary>「デバッグ」のウィンドウを開く。</summary>
     void ShowDebugger() => ShowWindow("debug", () => new DebugWindow(() => core));
     // The 15-pin serial port's PC end (SioWindow): plugged in by the user, not kept in the settings.
     // What the machine sends is kept here until cleared.
-    // 15 ピンのシリアルの PC の側（SioWindow）。設定には残さない。本体が送ったものはここにためる。
+    // 15 ピンのシリアルの PC 側（SioWindow）。PC をつないだことは設定に残さない。本体が送ったものはここにためる。
     /// <summary>15 ピンに PC をつないでいるか（ROM を替えてもつないだまま）。</summary>
     bool sioWanted;
-    /// <summary>15 ピンで本体が送ったバイト（「15ピン通信」の窓で消すまでためる）。</summary>
+    /// <summary>15 ピンで本体が送ったバイト（「15ピン通信」のウィンドウで消すまでためる）。</summary>
     readonly List<byte> sioReceived = new();
     /// <summary>15 ピンに PC をつなぐか外す。外したときは COM ポートも閉じる。ROM を開いていなければ何もしない。</summary>
     /// <param name="on">つなぐなら <c>true</c>。</param>
@@ -896,7 +896,7 @@ internal sealed partial class MainWindow : Window
         statusKey = default;
         ShowStatus();
     }
-    /// <summary>「15ピン通信」の窓を開く。</summary>
+    /// <summary>「15ピン通信」のウィンドウを開く。</summary>
     void ShowSio() => ShowWindow("sio", () => new SioWindow(
         () => core, () => core?.SioConnected ?? false, SetSio, () => sioReceived, () => com, OpenCom, CloseCom));
     // A COM port can stand in for the PC (a real machine through a level converter): opening it plugs the PC in.
@@ -926,7 +926,7 @@ internal sealed partial class MainWindow : Window
         c?.Dispose();
         statusKey = default;
     }
-    /// <summary>「CE-126P」の窓を開く。</summary>
+    /// <summary>「CE-126P」のウィンドウを開く。</summary>
     void ShowPrinter() => ShowWindow("printer", () => new PrinterWindow(
         paper, () => core?.Font ?? [], settings.PrinterConnected, printOut, ChoosePrinter, ConnectPrinter));
     /// <summary>印刷先を変えて、設定に残す。</summary>
@@ -949,7 +949,7 @@ internal sealed partial class MainWindow : Window
         Draw();
         SaveSettings();
     }
-    /// <summary>「機械語エリア」の窓を開き、適用したら機械語エリアの大きさを変える。</summary>
+    /// <summary>「機械語エリア」のウィンドウを開き、適用したら機械語エリアの大きさを変える。</summary>
     /// <exception cref="InvalidOperationException">ROM を開いていない。または今の RAM から機械語エリアを読めない（初期化の前など）。</exception>
     void ShowMachineCode() {
         if (core is null)
@@ -974,7 +974,7 @@ internal sealed partial class MainWindow : Window
     }
     /// <summary>設定を適用する。RAM の構成が変われば ROM を開き直し、言語・テーマが変われば再起動する。</summary>
     /// <remarks>
-    /// 内蔵 RAM の大きさか RAM カードが変わるときは、先に試しの本体で CE-140F のフォルダとカードを開いてみて、
+    /// 内蔵 RAM の大きさか RAM カードが変わるときは、先に試し用の本体を作って CE-140F のフォルダとカードを開き、
     /// 開けなければ何も変えずに例外を出す。言語かテーマが変わるときは、設定を書いてからウィンドウを閉じ、
     /// 閉じ終わったらプログラムを起動し直す（試験の起動では起動し直さない）。
     /// </remarks>
@@ -1004,7 +1004,7 @@ internal sealed partial class MainWindow : Window
             SaveSettings();
             // One flag, not a handler per request: a close called off (the state could
             // not be saved) must not leave starts behind for a later close.
-            // 再起動は旗1つで持つ（閉じるのを取り消したあと、あとで閉じたときに起動しないように）。
+            // 再起動の予定は変数1つで持つ（閉じるのを取り消したら、あとで閉じたときには起動し直さないように）。
             startAfterClose = Environment.ProcessPath;
             Close();
             return;
@@ -1047,13 +1047,13 @@ internal sealed partial class MainWindow : Window
     }
 
     // --- A new version ---------------------------------------------------------------
-    /// <summary>GitHub で新しい版を確かめ、あればツールバーとメニューで知らせる。</summary>
+    /// <summary>GitHub で新しいバージョンを確かめ、あればツールバーとメニューで知らせる。</summary>
     /// <remarks>
-    /// 確かめた日時を設定に残す。自動の確認（<paramref name="manual"/> が false）では、失敗や最新のときは何も言わず、
-    /// 通知しないことにした版も知らせない。
+    /// 確かめた日時を設定に残す。自動の確認（<paramref name="manual"/> が false）では、失敗や最新のときは何も知らせず、
+    /// 通知しないことにしたバージョンも知らせない。
     /// </remarks>
-    /// <param name="manual">メニューから頼まれたか（なら結果を窓で見せ、新しい版があれば更新の窓を開く）。</param>
-    /// <returns>終わったら終わるタスク。</returns>
+    /// <param name="manual">メニューから選んだ確認か（そうなら結果をウィンドウで見せ、新しいバージョンがあれば更新のウィンドウを開く）。</param>
+    /// <returns>確認が終わると完了するタスク。</returns>
     async Task CheckForUpdate(bool manual) {
         Release? release;
         try {
@@ -1081,8 +1081,8 @@ internal sealed partial class MainWindow : Window
         if (manual)
             await OpenUpdate();
     }
-    /// <summary>新しい版を覚えて、ツールバーのお知らせに出す（右クリックのメニューにも出る）。</summary>
-    /// <param name="release">新しい版。</param>
+    /// <summary>新しいバージョンを覚えて、ツールバーのお知らせに出す（右クリックのメニューにも出る）。</summary>
+    /// <param name="release">新しいバージョン。</param>
     void ShowUpdateNotice(Release release) {
         available = release;
         if (updateNotice?.Content is StackPanel row && row.Children[1] is TextBlock label) {
@@ -1090,12 +1090,12 @@ internal sealed partial class MainWindow : Window
             updateNotice.IsVisible = true;
         }
     }
-    /// <summary>新しい版の窓を開き、選んだことを行う。</summary>
+    /// <summary>新しいバージョンのウィンドウを開き、そこで選んだことを行う。</summary>
     /// <remarks>
-    /// インストーラーを起動したら閉じる。プログラムを置き換えたら、閉じたあとで新しいものを起動する。
-    /// 「このバージョンは通知しない」なら設定に残し、お知らせを消す。新しい版がなければ何もしない。
+    /// インストーラーを起動したら、メインウィンドウを閉じる。プログラムを置き換えたら、閉じたあとで新しいプログラムを起動する。
+    /// 「このバージョンは通知しない」なら設定に残し、お知らせを消す。新しいバージョンがなければ何もしない。
     /// </remarks>
-    /// <returns>窓を閉じ、選んだことを済ませたら終わるタスク。</returns>
+    /// <returns>開いたウィンドウが閉じ、選んだことを済ませると完了するタスク。</returns>
     async Task OpenUpdate() {
         if (available is null)
             return;
@@ -1139,7 +1139,7 @@ internal sealed partial class MainWindow : Window
     /// <summary>起動時に開く ROM：最後に開いたもの、なければ rom フォルダから外観に合うもの。</summary>
     /// <remarks>
     /// rom フォルダの .rom のうち、型番の名前と大きさ（PC-E500 の形は 256KB、PC-E650 の形は 384KB）が合うものを探す。
-    /// 256KB に 16 バイト足りた大きさのファイルは 256KB として扱う。どれも合わず .rom が1つだけなら、それを返す。
+    /// 256KB より 16 バイト大きいファイルは 256KB として扱う。どれも合わず .rom が1つだけなら、それを返す。
     /// </remarks>
     /// <param name="root">データのフォルダ（その rom フォルダから探す）</param>
     /// <param name="settings">設定（最後に開いた ROM と外観）</param>
@@ -1149,7 +1149,7 @@ internal sealed partial class MainWindow : Window
         if (settings.RomFile.Length > 0 && File.Exists(settings.RomFile))
             return settings.RomFile;
         string folder = Path.Combine(root, "rom");
-        // ファイルの大きさ（バイト）。256KB に 16 バイト足りた大きさは 256KB として数える。
+        // ファイルの大きさ（バイト）。256KB より 16 バイト大きければ 256KB とする。
         static long Bytes(string f) {
             long n = new FileInfo(f).Length;
             return n == 256 * 1024 + 16 ? 256 * 1024 : n;
@@ -1197,7 +1197,7 @@ internal sealed partial class MainWindow : Window
         return items;
     }
     /// <summary>RAM と状態を、その場でファイルに書く（裏の書き込みが終わるのを待つ）。ROM がないときと試験の起動では書かない。</summary>
-    /// <remarks>書けなければ例外を出す（<see cref="PersistentWriter.WriteNow"/> のまま）。</remarks>
+    /// <remarks>書けなければ、<see cref="PersistentWriter.WriteNow"/> の例外をそのまま出す。</remarks>
     void SavePersistent() {
         if (core is not null && !testing)
             writer.WriteNow(PersistentItems());
@@ -1212,7 +1212,7 @@ internal sealed partial class MainWindow : Window
     void SwitchRom(string path, bool restore) {
         // Saved before the new machine reads the card image, or it would hold the card
         // as at the last autosave and write that back over newer contents.
-        // 新しいコアがカードを読む前に今のコアを保存する（後だと古いカードで上書きしていた）。
+        // 新しいコアがカードを読む前に今のコアを保存する（後に保存すると、新しいコアが読んだ古いカードの内容で上書きしてしまう）。
         if (core is not null) {
             ReleaseKeys();
             SavePersistent();
@@ -1320,7 +1320,7 @@ internal sealed partial class MainWindow : Window
             fault = true;
             _ = Tell(ex.Message);
         }
-        // 実行停止を窓で知らせる。窓を出せなければ、次の例外でまた知らせられるよう fault を戻す。
+        // 実行停止をウィンドウで知らせる。ウィンドウを出せなければ、次の例外でまた知らせられるよう fault を戻す。
         async Task Tell(string text) {
             try {
                 await Ask.Message(this, text, L.T("実行停止", "Execution stopped"));
@@ -1569,8 +1569,8 @@ internal sealed partial class MainWindow : Window
         settings.Save(Path.Combine(root, "state", "settings.json"));
     }
     // Windows ending the session may not wait for a question: what can be saved is saved, without one.
-    // セッションの終わりは質問を待たないことがあるので、保存できるものを黙って保存する。
-    /// <summary>Windows のセッションの終わりに、保存できるものを黙って保存する（失敗しても何も言わない）。</summary>
+    // Windows はセッションを終えるとき、質問の答えを待たないことがあるので、保存できるものを質問せずに保存する。
+    /// <summary>Windows のセッションの終わりに、保存できるものを質問せずに保存する（失敗しても知らせない）。</summary>
     void SaveAtEnd() {
         if (core is null || testing)
             return;
@@ -1617,7 +1617,7 @@ internal sealed partial class MainWindow : Window
     readonly HashSet<string> padPressed = [], padWanted = [];
     /// <summary>コントローラーの設定ファイルのパス（state/controller.json）。</summary>
     string PadConfigPath => Path.Combine(root, "state", "controller.json");
-    /// <summary>「コントローラー」の窓を開き、適用したら設定をファイルに書いて使い始める。</summary>
+    /// <summary>「コントローラー」のウィンドウを開き、適用したら設定をファイルに書いて使い始める。</summary>
     /// <remarks>起動時に controller.json を読めなかったときは、上書きせずにメッセージを見せる。</remarks>
     void ShowPad() {
         var w = ShowWindow("controller", () => new PadWindow(padConfig));
@@ -1720,7 +1720,7 @@ internal sealed partial class MainWindow : Window
     readonly HashSet<PcKey> downKeys = [];
     /// <summary>最後に押した PC のキー（そのキーで入る文字を、キーを離すまで押したままにする）。</summary>
     PcKey lastDown;
-    /// <summary>今の KeyDown が、押したままのキーの自動リピートか。</summary>
+    /// <summary>今の KeyDown が押したままのキーの自動リピートか。</summary>
     bool charRepeats;
     /// <summary>PC のキーを押したとき：Ctrl+V・C・D のショートカット、文字を打たないキー、Ctrl+英字を本体へ送る。</summary>
     /// <remarks>
@@ -1806,7 +1806,7 @@ internal sealed partial class MainWindow : Window
         $"未対応のPC文字: {text}（画面のSHIFTとポケコンのキーで入力してください）",
         $"Unsupported PC character: {text} (use the on-screen SHIFT and pocket computer keys)"));
     /// <summary>クリップボードの文字列をキー入力として貼り付け、結果をステータスバーで知らせる。</summary>
-    /// <returns>貼り付けを待ち行列に入れたら終わるタスク（例外は外へ出さない）。</returns>
+    /// <returns>貼り付けを待ち行列に入れると完了するタスク（例外は外へ出さない）。</returns>
     async Task PasteClipboard() {
         try {
             string? text = Clipboard is null ? null : await Clipboard.TryGetTextAsync();
@@ -1835,7 +1835,7 @@ internal sealed partial class MainWindow : Window
         WindowView.Body => WindowView.Screen,
         _ => WindowView.Normal
     });
-    /// <summary>ウィンドウの表示を変える。絵の大きさと、画面上の LCD の位置は変えず、ウィンドウがそれを囲む。</summary>
+    /// <summary>ウィンドウの表示を変える。絵の大きさと、画面上の LCD の位置は変えず、ウィンドウをそれに合わせる。</summary>
     /// <remarks>
     /// 通常の表示から出るときは、その大きさ・位置・最大化を覚えておき、戻るときに戻す。本体だけの表示では、
     /// ケースの角を透かす。
@@ -1886,7 +1886,7 @@ internal sealed partial class MainWindow : Window
     /// <remarks>新しく呼ばれたら、前の呼び出しは途中でやめる。通常の表示に戻っても、やめる。終わったら表示を設定に残す。</remarks>
     /// <param name="zoom">倍率。</param>
     /// <param name="anchor">LCD の左上を置く画面の位置（null なら位置は変えない）</param>
-    /// <returns>合わせ終えたら（またはやめたら）終わるタスク。</returns>
+    /// <returns>合わせ終えると（またはやめると）完了するタスク。</returns>
     async Task Settle(double zoom, PixelPoint? anchor) {
         int mine = ++settleNumber;
         foreach (int wait in (int[])[0, 60, 120, 200, 300]) {
@@ -1992,7 +1992,7 @@ internal sealed partial class MainWindow : Window
 
     // --- Trying it out -----------------------------------------------------------------
     // One command a line: wait 秒, key NAME, type text, enter, view normal|body|screen,
-    // real, afterimage off|smooth|real, open 窓, shot file, where, top, info, load file.
+    // real, afterimage off|smooth|real, open ウィンドウ, shot file, where, top, info, load file.
     // Used to look at the program on a machine with no hands at it.
     /// <summary>試験用：スクリプトを1行ずつ実行して終わる（スクリプトがなければ3秒後の絵を保存する）。</summary>
     /// <remarks>
@@ -2001,7 +2001,7 @@ internal sealed partial class MainWindow : Window
     /// </remarks>
     /// <param name="shot"><c>--shot</c> のファイル（スクリプトがないときに保存する先）。</param>
     /// <param name="script"><c>--script</c> のファイル（null なら <paramref name="shot"/> を撮るだけ）。</param>
-    /// <returns>終わってウィンドウを閉じたら終わるタスク。</returns>
+    /// <returns>実行が終わってウィンドウを閉じると完了するタスク。</returns>
     async Task RunScript(string? shot, string? script) {
         string[] lines = script is null ? ["wait 3", $"shot {shot}"] : File.ReadAllLines(script);
         try {
@@ -2111,7 +2111,7 @@ internal sealed partial class MainWindow : Window
         }
         Close();
     }
-    /// <summary>スクリプトの open：名前の窓を開く（update は試験用の新しい版を見せる）。</summary>
+    /// <summary>スクリプトの open：名前 name のウィンドウを開く（update は試験用の新しいバージョンを見せる）。</summary>
     /// <param name="name">settings、display、disk、printer、text、pad、debug、code、sio、update のどれか（ほかは何もしない）。</param>
     void ScriptOpen(string name) {
         switch (name) {
@@ -2149,9 +2149,9 @@ internal sealed partial class MainWindow : Window
                 break;
         }
     }
-    /// <summary>スクリプトの shot：「shot ファイル [窓] [xN]」で、メインか開いた窓の絵を PNG に保存する。</summary>
-    /// <param name="rest">shot の後ろ（ファイル、窓の名前、倍率 xN）。</param>
-    /// <exception cref="KeyNotFoundException">名前の窓が開いていない。</exception>
+    /// <summary>スクリプトの shot：「shot ファイル [ウィンドウ] [xN]」で、メインウィンドウか開いたウィンドウの絵を PNG に保存する。</summary>
+    /// <param name="rest">shot の後ろ（ファイル、ウィンドウの名前、倍率 xN）。</param>
+    /// <exception cref="KeyNotFoundException">その名前のウィンドウが開いていない。</exception>
     void ScriptShot(string rest) {
         var parts = rest.Split(' ').ToList();
         double times = 1;

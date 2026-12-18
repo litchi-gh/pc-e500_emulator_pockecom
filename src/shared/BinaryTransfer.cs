@@ -16,7 +16,8 @@ internal static class BinaryTransfer
     /// <param name="length">データの長さ</param>
     /// <returns>ヘッダーがあったか</returns>
     /// <remarks>
-    /// 先頭が FF 00 06 01 10 で、ヘッダーの長さが 1 以上でファイルの残りと一致し、先頭アドレスが FFFFFh 以下のときだけ true。
+    /// 先頭が FF 00 06 01 10 で、ヘッダーに書かれたデータの長さが 1 以上でファイルの残りと一致し、
+    /// 先頭アドレスが FFFFFh 以下のときだけ true。
     /// false のときは <paramref name="start"/> と <paramref name="length"/> は意味を持たない。
     /// </remarks>
     internal static bool TryReadHeader(byte[] file, out int start, out int length) {
@@ -33,7 +34,7 @@ internal static class BinaryTransfer
     // writes it (checked on the CE-140F of the emulator); FF FF FF when none was given.
     /// <summary>SAVEM ヘッダーに書かれた実行アドレス（SAVE M の4つ目の引数）。なければ null。</summary>
     /// <param name="file">ヘッダー付きのファイルの中身</param>
-    /// <returns>実行アドレス（00000h〜FFFFFh）。ヘッダーがない、FFFFFFh（指定なし）、FFFFFh を超えるなら null。</returns>
+    /// <returns>実行アドレス（00000h〜FFFFFh）。ヘッダーがないとき、書かれた値が FFFFFFh（指定なし）か FFFFFh を超えるときは null。</returns>
     internal static int? ExecAddress(byte[] file) {
         if (!TryReadHeader(file, out _, out _))
             return null;
@@ -44,7 +45,7 @@ internal static class BinaryTransfer
     /// <summary>ファイルをメモリに書く（RAM の範囲だけ）。</summary>
     /// <param name="core">書き込み先のコア</param>
     /// <param name="file">ファイルの中身</param>
-    /// <param name="address">書き込み先（useHeader なら無視してヘッダーの値）</param>
+    /// <param name="address">書き込み先（useHeader なら無視し、ヘッダーの値を使う）</param>
     /// <param name="useHeader">SAVEM ヘッダーのアドレスを使うか</param>
     /// <returns>書き込んだ先頭アドレスとバイト数</returns>
     /// <exception cref="InvalidDataException"><paramref name="useHeader"/> なのにヘッダーがない、または書く中身が空。</exception>

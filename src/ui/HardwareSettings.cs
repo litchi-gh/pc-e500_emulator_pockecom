@@ -52,9 +52,9 @@ internal sealed partial record PrintTarget(string Kind, string Id, string Name)
 /// <param name="ViewZoom">本体だけ・画面だけの表示の拡大率（0 なら通常の表示から決める）</param>
 /// <param name="ViewLeft">本体だけ・画面だけの表示のウィンドウの左端（画面の座標）</param>
 /// <param name="ViewTop">同じく上端</param>
-/// <param name="CheckUpdates">起動時に新しい版を確認するか（1日に1回まで）</param>
-/// <param name="UpdateCheckedAt">最後に新しい版を確認した時刻（UTC）</param>
-/// <param name="SkippedUpdate">「この版は通知しない」にした版のタグ</param>
+/// <param name="CheckUpdates">起動時に新しいバージョンを確認するか（1日に1回まで）</param>
+/// <param name="UpdateCheckedAt">最後に新しいバージョンを確認した時刻（UTC）</param>
+/// <param name="SkippedUpdate">「このバージョンは通知しない」にしたバージョンのタグ</param>
 /// <param name="PrintTo">CE-126P の印字を送るプリンタ（null なら送らない）</param>
 /// <param name="RomFile">「ROMを開く」で最後に開いた ROM（空なら rom フォルダから選ぶ）</param>
 /// <param name="AutoPowerOff">本体の自動電源 OFF（放っておくと約10分で切れる）を働かせるか</param>
@@ -103,7 +103,7 @@ internal sealed record HardwareSettings(
     /// <param name="kb">設定の容量（KB）。</param>
     /// <returns>合っていれば <paramref name="kb"/>、合わなければ <paramref name="standardKB"/>。</returns>
     internal static int CoerceInternal(int standardKB, int kb) => RamSizes.CoerceInternal(standardKB, kb);
-    /// <summary>外観を開いた ROM に合わせる設定値。</summary>
+    /// <summary>開いた ROM に外観を合わせる設定値。</summary>
     internal const string Auto = "Auto";
     /// <summary>選べる外観（型番）。</summary>
     internal static readonly string[] Appearances = PocketLayout.Looks.Select(l => l.Model).ToArray();
@@ -114,7 +114,7 @@ internal sealed record HardwareSettings(
     /// <returns>読んで直した設定。ファイルがなければ <see cref="Defaults"/>。</returns>
     /// <exception cref="InvalidDataException">ファイルの中身が null（"null" だけ）のとき。</exception>
     /// <exception cref="JsonException">JSON として読めないとき。</exception>
-    /// <remarks>読めないファイルを既定で置き換えるときは <see cref="LoadOrReset"/> を使う。開けないときの <see cref="IOException"/> もそのまま出る。</remarks>
+    /// <remarks>読めないファイルを既定の設定で置き換えるときは <see cref="LoadOrReset"/> を使う。開けないときの <see cref="IOException"/> もそのまま出る。</remarks>
     // With no file yet (the first start) the language is Windows' own, as with a stored one this build does not know.
     // 初めての起動（ファイルなし）では、表示言語を Windows の言語にする。
     internal static HardwareSettings Load(string path) {
@@ -165,7 +165,8 @@ internal sealed record HardwareSettings(
             };
         // A value this build does not take (one a newer build wrote, or one edited by
         // hand) goes back to its default alone; the rest of the file is kept.
-        // この版で受け付けない値（新しい版や手で書いたもの）は、その項目だけ既定値にする（ほかの項目は残す）。
+        // このバージョンで受け付けない値（新しいバージョンが書いたものや、手で書いたもの）は、
+        // その項目だけ既定値にする（ほかの項目は残す）。
         if (!Sizes.Contains(settings.InternalKB))
             settings = settings with {
                 InternalKB = 32
@@ -197,7 +198,7 @@ internal sealed record HardwareSettings(
     /// <returns>読んだ設定。壊れていれば <see cref="Defaults"/>。</returns>
     /// <remarks>
     /// 起動時に呼ぶ。中身が壊れているとき（<see cref="JsonException"/>、<see cref="InvalidDataException"/>、<see cref="NotSupportedException"/>）だけ既定にする。
-    /// 開けないだけのとき（<see cref="IOException"/> など）は、良い設定を既定で上書きしないよう例外がそのまま出る。
+    /// 開けないだけのとき（<see cref="IOException"/> など）は、良い設定を既定の設定で上書きしないよう、例外がそのまま出る。
     /// </remarks>
     internal static HardwareSettings LoadOrReset(string path, out string? problem, out string? kept) {
         problem = kept = null;

@@ -75,7 +75,7 @@ internal sealed class PaperView : Panel
     /// 見える紙の高さ（紙のドット。1 以上）。
     /// </summary>
     int VisibleDots => Math.Max(1, ((int)Bounds.Height - Gap * 2) / Zoom);
-    /// <summary>テスト用：見えている先頭の行、最新の行を見ているか、見えている高さ（ドット）と描いた高さ（ドット）。</summary>
+    /// <summary>テスト用：見えている先頭の行。</summary>
     internal int FirstLine => (int)scroll.Value;
     /// <summary>
     /// 最新の行が見える位置までスクロールしているか（このときは新しい行に追従する）。
@@ -96,13 +96,13 @@ internal sealed class PaperView : Panel
     internal void ScrollTo(int line) => scroll.Value = Math.Clamp(line, 0, last);
     /// <summary>紙か大きさが変わったときに、スクロールの範囲と位置を直す（最新の行を見ていたら追従する）。</summary>
     /// <remarks>
-    /// 前に見てから紙の上で捨てられた行があれば、その分だけ見ている位置を上へずらし、同じ行を見せ続ける。
+    /// 前に見てから紙の上端で捨てられた行があれば、その分だけ見ている位置を上へずらし、同じ行を見せ続ける。
     /// 印字ウィンドウが紙の変化を見つけたときと、この表示の大きさが変わったときに呼ぶ。
     /// </remarks>
     internal void PaperChanged() {
         bool follow = scroll.Value >= last;
         // Lines dropped off the top since the last look move what is shown up by as many.
-        // 前に見てから上で捨てられた行の数だけ、見ている位置を上へずらす。
+        // 前に見てから紙の上端で捨てられた行の数だけ、見ている位置を上へずらす。
         int droppedSince = (int)Math.Min(int.MaxValue, paper.Dropped - dropped);
         dropped = paper.Dropped;
         last = Math.Max(0, (paper.Height - VisibleDots + PrinterPaper.LineHeight - 1) / PrinterPaper.LineHeight);
@@ -200,10 +200,10 @@ internal sealed class PrinterWindow : AppWindow
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     /// <summary>印刷先の選択（先頭は「なし」）。</summary>
     readonly ComboBox targets = new() { Width = 270 };
-    /// <summary>描いた紙の版と、描いたときの文字フォント。</summary>
+    /// <summary>描いたときの紙の番号（<see cref="PrinterPaper.Version"/>。紙が変わるたびに増える。まだ描いていなければ -1）。</summary>
     int shownVersion = -1;
     /// <summary>
-    /// 描いたときの文字フォント（同じ配列かで、ROM が替わったかを見る）。
+    /// 描いたときの文字フォント（同じ配列かどうかで、ROM が替わったかを判断する）。
     /// </summary>
     byte[]? shownFont;
     /// <summary>
@@ -228,7 +228,7 @@ internal sealed class PrinterWindow : AppWindow
     /// 「接続」（CE-126P を本体につなぐか。下の帯の左）。
     /// </summary>
     readonly CheckBox attach;
-    /// <summary>テスト用：紙の表示、「接続」、下の帯の言葉、紙の上の説明。</summary>
+    /// <summary>テスト用：紙の表示。</summary>
     internal PaperView TestView => view;
     /// <summary>
     /// テスト用：「接続」のチェックボックス。
@@ -364,7 +364,7 @@ internal sealed class PrinterWindow : AppWindow
     }
     /// <summary>印刷先の一覧を作り直す（found と、今の印刷先。今の選択は残す）。</summary>
     /// <remarks>
-    /// 先頭は「なし」。今の印刷先が見つからなくても一覧の最後に残す。選び直しは知らせない。
+    /// 先頭は「なし」。今の印刷先が見つからなくても一覧の最後に残す。作り直す間の選択の変化は知らせない。
     /// </remarks>
     /// <param name="found">見つかった印刷先。</param>
     void FillTargets(List<PrintTarget> found) {
@@ -388,7 +388,7 @@ internal sealed class PrinterWindow : AppWindow
     /// 「紙を印刷」：紙の全体を今の印刷先へ送る（<see cref="IPrintOut.Sheet"/>）。
     /// </summary>
     /// <remarks>
-    /// 紙に何もないとき、印刷先を選んでいないときは送らずに知らせる。送り出しの結果は、あとで状態として下の帯に出る。
+    /// 紙に何もないとき、印刷先を選んでいないときは送らずに知らせる。送り出しの結果はあとで状態として下の帯に出る。
     /// </remarks>
     void PrintPaper() {
         if (paper.Count == 0) {

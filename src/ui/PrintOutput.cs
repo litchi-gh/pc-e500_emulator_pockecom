@@ -261,8 +261,8 @@ internal static class PagePrint
 // printer gets the lines gathered since its last job as one job at the same
 // pause, so a program's output is one printout, not a sheet per line. Lines
 // printed while the target cannot be reached are dropped, as on the device.
-// 印字の送り出し：専用のスレッドで送る（エミュレータを止めない）。USB は3秒止まったら紙を送って機器を放す。
-// ふつうのプリンタは、3秒止まったら、それまでの行をまとめて1つの印刷にする。送れない間の行は捨てる。
+// 印字の送り出し：専用のスレッドで送る（エミュレータを止めない）。USB は、印字が3秒止まったら紙を送って機器を放す。
+// ふつうのプリンタは、印字が3秒止まったら、それまでの行をまとめて1つの印刷にする。送れない間の行は捨てる。
 /// <summary>CE-126P の印字を、選んだプリンタへ送る。</summary>
 [SupportedOSPlatform("windows")]
 internal sealed class PrintOutput : IPrintOut
@@ -289,7 +289,7 @@ internal sealed class PrintOutput : IPrintOut
     readonly BlockingCollection<Work> queue = new();
     /// <summary>送り出しのスレッド（<see cref="Run"/>）。</summary>
     readonly Thread worker;
-    /// <summary>窓が選んだ送り先（どのスレッドからも読む）。</summary>
+    /// <summary>ウィンドウで選んだ送り先（どのスレッドからも読む）。</summary>
     volatile PrintTarget? target;
     /// <summary>今の送り先（null なら送らない）。</summary>
     public PrintTarget? Target => target;
@@ -362,7 +362,7 @@ internal sealed class PrintOutput : IPrintOut
         if (lines.Count > 0)
             Add(new SheetWork([.. lines], font));
     }
-    /// <summary>たまった分をすぐに出し、終わるまで待つ（テストと終了のため）。</summary>
+    /// <summary>たまった分をすぐに出し、終わるまで待つ（テストと、プログラムの終了時に使う）。</summary>
     /// <param name="timeout">待つ長さの上限（ミリ秒）。</param>
     /// <returns>出し終えたら <c>true</c>。時間切れか、閉じたあとなら <c>false</c>。</returns>
     public bool Flush(int timeout) {
@@ -380,7 +380,10 @@ internal sealed class PrintOutput : IPrintOut
             return true;
         } catch (InvalidOperationException) { return false; }
     }
-    /// <summary>送り出しのスレッドの本体：仕事を順にこなし、止まって <see cref="IdleMs"/> たつか印刷が大きくなったら出し切る。</summary>
+    /// <summary>
+    /// 送り出しのスレッドの本体：仕事を順にこなし、印字が止まって <see cref="IdleMs"/> たつか、
+    /// たまった行が行数か時間の上限に達したら出し切る。
+    /// </summary>
     void Run() {
         try {
             while (!queue.IsCompleted) {
@@ -421,7 +424,7 @@ internal sealed class PrintOutput : IPrintOut
                 break;
         }
     }
-    /// <summary>行を送り先へ（USB はすぐ印字、ふつうのプリンタは印刷にためる）。</summary>
+    /// <summary>行を送り先へ送る（USB はすぐ印字し、ふつうのプリンタは1つの印刷にするためにためる）。</summary>
     /// <remarks>USB に書けなければ状態に理由を入れ、プリンタを手放す（その行は捨てる）。</remarks>
     /// <param name="lines">送る行。</param>
     /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
@@ -477,7 +480,7 @@ internal sealed class PrintOutput : IPrintOut
             return stream;
         }
     }
-    /// <summary>USB の送り先が、別の差し込み口（別のパス）で見つかったとき（設定に残すため。送り出しのスレッドから呼ぶ）。</summary>
+    /// <summary>USB の送り先が別の差し込み口（別のパス）で見つかったとき（設定に残すため。送り出しのスレッドから呼ぶ）。</summary>
     public event Action<PrintTarget>? Moved;
     /// <summary>開いている USB プリンタにバイトを書く（<see cref="WriteTimeout"/> まで待つ）。</summary>
     /// <param name="bytes">書くバイト。</param>
@@ -493,7 +496,7 @@ internal sealed class PrintOutput : IPrintOut
                 "The printer is not taking data (out of paper, cover open...)."));
         }
     }
-    /// <summary>止まったときの後始末：USB は紙を送って機器を放し、ふつうのプリンタはためた行を印刷する。</summary>
+    /// <summary>印字が止まったときの後始末：USB は紙を送って機器を放し、ふつうのプリンタはためた行を印刷する。</summary>
     void Settle() {
         FeedAndRelease();
         PrintJob();
@@ -525,7 +528,7 @@ internal sealed class PrintOutput : IPrintOut
             Status = L.T($"印刷しました（{lines.Length}行）: ", $"Printed ({lines.Length} lines): ") + printer.Label;
         } catch (Exception ex) { Fail(ex); }
     }
-    /// <summary>失敗にし、状態を「印刷できません」と理由にする。</summary>
+    /// <summary>失敗したことを記録し、状態を「印刷できません」に理由を続けた文にする。</summary>
     /// <param name="ex">起きた例外。</param>
     void Fail(Exception ex) {
         Failed = true;
@@ -547,7 +550,7 @@ internal sealed class PrintOutput : IPrintOut
         string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
     /// <summary>CreateFileW の値：書き込み、読み・書きの共有を許す。</summary>
     const uint GENERIC_WRITE = 0x40000000, FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2;
-    /// <summary>CreateFileW の値：あるものだけ開く、非同期（書き込みをあきらめられるように）。</summary>
+    /// <summary>CreateFileW の値：実在するものだけ開く、非同期（書き込みをあきらめられるように）。</summary>
     const uint OPEN_EXISTING = 3, FILE_FLAG_OVERLAPPED = 0x40000000;
     /// <summary>USB プリンタの機器を書き込み用に開く。</summary>
     /// <param name="path">機器のパス。</param>

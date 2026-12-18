@@ -6,7 +6,7 @@ namespace PokeCom;
 // The system's file window as Avalonia opens it cannot carry a control of its own, but
 // Windows' own dialog can (IFileDialogCustomize): "Load program" adds its "run after
 // loading" check box there, next to the Open button, as Windows' own dialogs do.
-// Avalonia が開くファイルの窓には自分のコントロールを足せないが、Windows のダイアログ（IFileDialogCustomize）には足せる。
+// Avalonia が開くファイルのウィンドウには自分のコントロールを足せないが、Windows のダイアログ（IFileDialogCustomize）には足せる。
 /// <summary>チェックボックス付きの「ファイルを開く」ウィンドウ（Windows だけ）。</summary>
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal static class FileDialogs
@@ -54,9 +54,9 @@ internal static class FileDialogs
     }
     // Everything but showing the window, for the tests: the calls go through the
     // interfaces in their vtable order, and the check box reads back as it was set.
-    /// <summary>テスト用：ウィンドウを出す前までを行い、チェックボックスの状態を読み返す。</summary>
+    /// <summary>テスト用：ウィンドウを出す直前までの処理を行い、チェックボックスの状態を読み返す。</summary>
     /// <remarks>スモークテストが呼ぶ。COM の呼び出しの並び（vtable の順）が合っているかを確かめる。</remarks>
-    /// <param name="folder">はじめに開くフォルダ（あるフォルダ）。</param>
+    /// <param name="folder">はじめに開くフォルダ（実在するもの）。</param>
     /// <param name="check">チェックボックスに入れる状態。</param>
     /// <returns>チェックボックスから読み返した状態（<paramref name="check"/> と同じなら正しい）。</returns>
     /// <exception cref="IOException">フォルダのシェルアイテムが作れないとき、または別のフォルダを指したとき。</exception>
@@ -90,9 +90,9 @@ internal static class FileDialogs
     const uint CheckId = 1;
     /// <summary>IFileDialog::SetOptions の FOS_ の値（Windows の定義）。</summary>
     const uint FOS_NOCHANGEDIR = 0x8, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800;
-    /// <summary>IFileDialog::SetOptions の FOS_FILEMUSTEXIST（あるファイルだけ選べる）。</summary>
+    /// <summary>IFileDialog::SetOptions の FOS_FILEMUSTEXIST（実在するファイルだけ選べる）。</summary>
     const uint FOS_FILEMUSTEXIST = 0x1000;
-    /// <summary>開くときのオプション：ファイルシステムのものだけ、あるパスとファイルだけ、カレントディレクトリを変えない。</summary>
+    /// <summary>開くときのオプション：ファイルシステムのものだけ、実在するパスとファイルだけ、カレントディレクトリを変えない。</summary>
     const uint OpenOptions = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR;
     /// <summary>IShellItem::GetDisplayName でファイルシステムのパスを求める値（Windows の定義）。</summary>
     const uint SIGDN_FILESYSPATH = 0x80058000;
@@ -175,8 +175,8 @@ internal static class FileDialogs
         /// <summary>ファイル名の欄を返す（vtable の順を保つためにある。使わない）。</summary>
         /// <param name="name">ファイル名（CoTaskMemFree で解放する文字列）。</param>
         void GetFileName(out IntPtr name);
-        /// <summary>ダイアログの題を設定する（vtable の順を保つためにある。使わない）。</summary>
-        /// <param name="title">題。</param>
+        /// <summary>ダイアログのタイトルを設定する（vtable の順を保つためにある。使わない）。</summary>
+        /// <param name="title">タイトル。</param>
         void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
         /// <summary>「開く」ボタンの文字を設定する（vtable の順を保つためにある。使わない）。</summary>
         /// <param name="text">ボタンの文字。</param>
@@ -188,7 +188,7 @@ internal static class FileDialogs
         /// <param name="item">選ばれたファイル。</param>
         void GetResult(out IShellItem item);
     }
-    /// <summary>ファイルダイアログにコントロールを足す口（IFileDialogCustomize）。vtable の順に GetCheckButtonState までを持つ。</summary>
+    /// <summary>ファイルダイアログにコントロールを足すインターフェイス（IFileDialogCustomize）。vtable の順に GetCheckButtonState までを持つ。</summary>
     [ComImport, Guid("e6fdd21a-163f-4975-9c8c-a69f1ba37034"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IFileDialogCustomize
     {

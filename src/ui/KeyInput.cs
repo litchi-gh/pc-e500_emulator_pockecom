@@ -134,7 +134,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     }
     /// <summary>前のキーの時間が過ぎていれば、待ち行列の次の操作を本体へ送る。</summary>
     /// <returns>送ったか</returns>
-    /// <remarks>送ったら、そのキーの保つサイクル数を <see cref="Wait"/> にし、画面のキーの見た目も変える。</remarks>
+    /// <remarks>送ったら、そのキーの状態を保つサイクル数を <see cref="Wait"/> にし、画面のキーの見た目も変える。</remarks>
     internal bool Next() {
         if (getCore() is not { } core || Wait != 0 || !Queue.TryDequeue(out var key))
             return false;
@@ -206,7 +206,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     /// <summary>前の <see cref="Run"/> で、言われたサイクル数を超えて進んだ分（次の実行から引く）。</summary>
     long overrun;
     /// <summary>待ち行列を進めながら、CPU を cycles サイクル実行する（前の実行で行き過ぎた分を引く）。</summary>
-    /// <remarks>UI のスレッドからコマごとに呼ぶ。キーの保つ時間の切れ目で区切って実行し、そのたびに次のキーを送る。本体がなければ何もしない。</remarks>
+    /// <remarks>UI のスレッドからコマごとに呼ぶ。キーの状態を保つ時間の切れ目で区切って実行し、そのたびに次のキーを送る。本体がなければ何もしない。</remarks>
     /// <param name="cycles">実行するサイクル数。</param>
     internal void Run(int cycles) {
         if (getCore() is not { } core)

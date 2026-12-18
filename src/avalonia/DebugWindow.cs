@@ -27,8 +27,8 @@ internal sealed class HexPane : Control
     const int MemorySize = 0x100000, LastAddress = 0xfffff;
     // A line is the address (HexStart characters with its spaces), then groups of Group bytes. A group
     // takes GroupChars: "XX " for each byte, " : " and the checksum, and "  - " before the next group.
-    // 1行は番地（空白とで HexStart 文字）、続けて Group バイトずつの組。組は GroupChars 文字：
-    // 1バイトに "XX "、" : " とチェックサム、次の組との間の "  - "。
+    // 1行は番地（空白を含めて HexStart 文字）、続けて Group バイトずつの組。1組は GroupChars 文字で、
+    // 1バイトごとの "XX "、" : " とチェックサム、次の組との間の "  - " からなる。
     /// <summary>
     /// 1行の並び：16進の始まる文字の位置、1組の文字数、1組のバイト数。
     /// </summary>
@@ -51,7 +51,7 @@ internal sealed class HexPane : Control
     readonly double charWidth, lineHeight;
     /// <summary>
     /// 1行のバイト数（16 か 8）、表示の先頭の番地、カーソルの番地（-1 ならなし）、
-    /// 書き換える桁（0 が上、1 が下）、打った上の桁（待っていなければ -1）。
+    /// 書き換える桁（0 が上、1 が下）、打った上の桁（下の桁を待っていなければ -1）。
     /// </summary>
     int columns = 16, address, cursor = -1, nibble, pending = -1;
     /// <summary>
@@ -80,7 +80,7 @@ internal sealed class HexPane : Control
     /// カーソルの番地（カーソルがなければ -1）。
     /// </summary>
     internal int Caret => cursor;
-    /// <summary>テスト用：打った上の桁（待っていなければ -1）、スクロールバーの位置とその最大、1行の高さ。</summary>
+    /// <summary>テスト用：打った上の桁（下の桁を待っていなければ -1）。</summary>
     internal int Pending => pending;
     /// <summary>
     /// テスト用：スクロールバーの位置（行）。
@@ -223,7 +223,8 @@ internal sealed class HexPane : Control
     }
     /// <summary>表示している範囲のメモリを読み直す（変わったときだけ描き直す）。</summary>
     /// <remarks>
-    /// 表示を動かしたときと、<see cref="DebugWindow.Render"/>（自動更新なら 250 ミリ秒ごと）が呼ぶ。中身と種類を比べ、コアが同じで変わりがなければ描き直さない。
+    /// 表示を動かしたときに呼ぶ。<see cref="DebugWindow.Render"/>（自動更新なら 250 ミリ秒ごと）も呼ぶ。
+    /// 中身と種類を比べ、コアが同じで変わりがなければ描き直さない。
     /// ROM がなければ中身を空にする。
     /// </remarks>
     internal void Reload() {
@@ -391,7 +392,7 @@ internal sealed class HexPane : Control
     /// <summary>
     /// クリックでフォーカスを取り、左クリックした16進の桁にカーソルを置く（上の桁なら上から、下の桁なら下から書き換える）。
     /// </summary>
-    /// <param name="e">ボタンを押したこと。</param>
+    /// <param name="e">マウスのボタンを押したイベント。</param>
     protected override void OnPointerPressed(PointerPressedEventArgs e) {
         base.OnPointerPressed(e);
         Focus();
@@ -468,7 +469,7 @@ internal sealed class HexPane : Control
         g.DrawLine(underline, new Point(underX, y + lineHeight - 1), new Point(underX + charWidth, y + lineHeight - 1));
     }
     // The whole line in one text, coloured by runs: a call per byte would be some 1300 a page.
-    // 1行を1つの文字にして、色は区間ごとに付ける（1バイトずつ描くと1ページで1300回ほどになる）。
+    // 1行を1つの文字列にして、色は区間ごとに付ける（1バイトずつ描くと、描く回数が1ページで1300回ほどになる）。
     /// <summary>表示の row 行目の文字と、その色の区間（番地、8バイトずつの16進とチェックサム）。</summary>
     /// <remarks>
     /// バイトの色は RAM なら文字の色、ROM なら青、未定義なら灰色。チェックサムは8バイトの和の下位8ビット。
@@ -604,7 +605,7 @@ internal sealed class RegisterView : Control
         var count = Form(cycles, Ui.SubText);
         g.DrawText(count, new Point(box.Right + 10, (22 - count.Height) / 2));
         // The registers in tiles, four a row.
-        // レジスタは1行に4つのタイルで。
+        // レジスタは1行に4つずつタイルで描く。
         double gap = 6, top = 32, w = (Bounds.Width - gap * 3) / 4, h = 44;
         var tile = Paint.Solid(Ui.Dark ? Color.FromRgb(50, 50, 50) : Color.FromRgb(243, 245, 248));
         for (int n = 0; n < cells.Length; n++) {
@@ -839,7 +840,7 @@ internal sealed class DebugWindow : AppWindow
     }
     /// <summary>16進のアドレスを読む（&amp;H・0x・$ の付いた形も受け付ける）。</summary>
     /// <remarks>
-    /// 前後の空白は除く。頭の &amp; だけの形も受け付ける。範囲は確かめない。BIN のウィンドウも使う。
+    /// 前後の空白は除く。先頭に &amp; だけが付いた形も受け付ける。範囲は確かめない。BIN のウィンドウも使う。
     /// </remarks>
     /// <param name="text">読む文字。</param>
     /// <param name="value">読めた値（読めなければ 0）。</param>
@@ -936,12 +937,12 @@ internal sealed class BinWindow : AppWindow
 {
     /// <summary>成功したときの先頭アドレス。</summary>
     /// <value>書込みならデータを書いた先頭の番地（SAVE M のヘッダーを使えばその番地）、書出しなら読んだ先頭の番地。成功していなければ null。</value>
-    /// <summary>
-    /// 今のコアを返す（ROM がなければ null）。
-    /// </summary>
     internal int? Done {
         get; private set;
     }
+    /// <summary>
+    /// 今のコアを返す（ROM がなければ null）。
+    /// </summary>
     readonly Func<Core?> read;
     /// <summary>
     /// 書出し（メモリ → ファイル）なら <c>true</c>、書込み（ファイル → メモリ）なら <c>false</c>。
@@ -1047,7 +1048,7 @@ internal sealed class BinWindow : AppWindow
     }
     /// <summary>選んだファイルの大きさと、SAVE M のヘッダーがあればその番地を調べて表示する。</summary>
     /// <remarks>
-    /// 読めたら中身を <see cref="loaded"/> に入れる（ないファイル、1MB とヘッダーの分を超えるファイルは null のまま）。
+    /// 読めたら中身を <see cref="loaded"/> に入れる（ファイルがないときと、大きさが 1MB とヘッダーの分を超えるときは null のまま）。
     /// ヘッダーがあればヘッダーを使う選択を入れてアドレスの欄をヘッダーの番地にし、なければヘッダーの選択を外して選べなくする。
     /// </remarks>
     /// <exception cref="IOException">ファイルを読めないとき（<see cref="File.ReadAllBytes"/> の例外）。</exception>
@@ -1085,7 +1086,7 @@ internal sealed class BinWindow : AppWindow
     /// 書込みは <see cref="BinaryTransfer.Load"/> で書く（書けるのは内蔵 RAM と RAM カードだけ）。
     /// 成功したら <see cref="Done"/> に先頭の番地を入れる。BinaryTransfer とファイルの書き込みの例外は、そのまま出る。
     /// </remarks>
-    /// <returns>終わったか（手で入れたファイルの番地が変わって、表示だけしたときは false）</returns>
+    /// <returns>終わったか（手で入力したファイルを調べて番地かヘッダーの選択が変わり、表示だけしたときは false）</returns>
     /// <exception cref="InvalidOperationException">ROM が読み込まれていないとき、または書き出すファイルを指定していないとき。</exception>
     /// <exception cref="FormatException">アドレスか長さが16進で読めないとき。</exception>
     /// <exception cref="FileNotFoundException">書込みで、読み込むファイルが見つからないか読めない大きさのとき。</exception>

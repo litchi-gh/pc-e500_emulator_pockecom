@@ -103,7 +103,7 @@ internal sealed class AlsaSound : ISound
     /// <param name="frames">書くフレーム数（モノラルなのでサンプル数）。</param>
     /// <returns>書いたフレーム数。負ならエラー番号。</returns>
     [DllImport(Lib)] static extern nint snd_pcm_writei(IntPtr pcm, short[] buffer, nuint frames);
-    /// <summary>ALSA の snd_pcm_recover：足りなくなった・中断したデバイスを立て直す。</summary>
+    /// <summary>ALSA の snd_pcm_recover：サンプルが足りなくなったデバイスや、中断したデバイスを立て直す。</summary>
     /// <param name="pcm">PCM のハンドル。</param>
     /// <param name="error">snd_pcm_writei が返したエラー番号。</param>
     /// <param name="silent">1 ならメッセージを出さない。</param>
@@ -201,7 +201,7 @@ internal sealed class AlsaSound : ISound
     }
     /// <summary>サンプルを待ち行列に入れ、書き込みのスレッドを起こす。</summary>
     /// <remarks>
-    /// 消音中は待ち行列を空にして捨てる。<see cref="MaxQueued"/> を超えた分は古いものから捨てる。
+    /// 消音中は待ち行列を空にし、渡されたサンプルも捨てる。<see cref="MaxQueued"/> を超えた分は古いものから捨てる。
     /// デバイスを開けなかったときは何もしない。どのスレッドから呼んでもよい。
     /// </remarks>
     /// <param name="samples">サンプル（48kHz）。</param>
@@ -247,7 +247,7 @@ internal sealed class AlsaSound : ISound
     /// 書き込みのスレッドの本体：待ち行列から <see cref="Chunk"/> ずつ取り出し、直流分を除いて音量をかけ、デバイスに書く。
     /// </summary>
     /// <remarks>
-    /// 初めと、足りなくなったあとは、<see cref="Primer"/> だけたまるまで書かない。snd_pcm_writei がデバイスの空きを
+    /// 初めと、サンプルが足りなくなったあとは、<see cref="Primer"/> だけたまるまで書かない。snd_pcm_writei がデバイスの空きを
     /// 待つので、書く速さはデバイスが決める。立て直せないエラーのときは <see cref="Error"/> に理由を入れ、200 ミリ秒待つ。
     /// <see cref="Dispose"/> が running を false にすると終わる。
     /// </remarks>

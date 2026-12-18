@@ -54,7 +54,7 @@ internal static partial class GamePad
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Pname;
         /// <summary>X・Y・Z 軸の範囲、ボタンの数、読み取りの周期の範囲。</summary>
         public int Xmin, Xmax, Ymin, Ymax, Zmin, Zmax, NumButtons, PeriodMin, PeriodMax;
-        /// <summary>R・U・V 軸の範囲、ある機能のビット（JOYCAPS_ の値）、軸とボタンの数。</summary>
+        /// <summary>R・U・V 軸の範囲、備えている機能のビット（JOYCAPS_ の値）、軸とボタンの数。</summary>
         public int Rmin, Rmax, Umin, Umax, Vmin, Vmax, Caps, MaxAxes, NumAxes, MaxButtons;
         /// <summary>レジストリのキー名。</summary>
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string RegKey;

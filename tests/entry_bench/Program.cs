@@ -20,11 +20,11 @@ using PokeCom;
 static class Bench
 {
     /// <summary>
-    /// cases.json の 1 件：調べる BIN と、その正解の入口。
+    /// cases.json の 1 件：調べる BIN と、CALL する番地の正解。
     /// </summary>
     /// <param name="File">BIN のファイル名（データのフォルダからの相対パス）。</param>
     /// <param name="Group">組の名前（kenji・tmizuno・vector・woods・user・own・synth など）。ないときは空文字列。</param>
-    /// <param name="Entries">正解の入口の番地（16 進の文字列）。どれか 1 つに当たれば正解。</param>
+    /// <param name="Entries">CALL する番地の正解（16 進の文字列）。どれか 1 つに当たれば正解。</param>
     /// <param name="Source">正解の出どころ（cases.json の source。ここでは読むだけで使わない）。</param>
     /// <param name="Kind">BIN の種類（CSV の kind 列にそのまま書く）。</param>
     /// <param name="Skip">対象外にする理由。null でなければ推定しない。</param>
@@ -42,14 +42,14 @@ static class Bench
     /// 1 件の推定の結果。
     /// </summary>
     /// <param name="Case">調べた件。</param>
-    /// <param name="Top">推定した入口の候補（確からしい順、最大 3 つ）。</param>
+    /// <param name="Top">推定した番地の候補（確からしい順、最大 3 つ）。</param>
     /// <param name="Rank">候補のうち最初に正解だったものの位置（0 が 1 番目）。3 つ以内にないときは <c>-1</c>。</param>
     /// <param name="Confidence">推定の確かさ（<see cref="EntryFinder.Confidence"/> の名前：Low・Mid・High）。</param>
     /// <param name="Ms">推定にかかった時間（ミリ秒）。</param>
     sealed record Result(Case Case, int[] Top, int Rank, string Confidence, long Ms);
 
     /// <summary>
-    /// cases.json の BIN すべての入口を推定し、組ごとの当たりの割合、外れ、基準との違いを表示する。
+    /// cases.json の BIN すべてで CALL する番地を推定し、組ごとの当たりの割合、外れ、基準との違いを表示する。
     /// </summary>
     /// <remarks>
     /// 結果はデータのフォルダの last.csv に毎回書く。BIN は並列に調べる。
@@ -187,10 +187,10 @@ static class Bench
     }
 
     /// <summary>
-    /// 1 件の BIN を読み、<see cref="EntryFinder.Find"/> で入口を推定して、正解と比べる。
+    /// 1 件の BIN を読み、<see cref="EntryFinder.Find"/> で CALL する番地を推定して、正解と比べる。
     /// </summary>
     /// <remarks>
-    /// 置く番地は、SAVE M のヘッダー、長さの後ろに余りのあるヘッダー（<see cref="TryReadPaddedHeader"/>）、
+    /// 置く番地は、SAVE M のヘッダー、書かれた長さの後ろに余りがあるヘッダー（<see cref="TryReadPaddedHeader"/>）、
     /// cases.json の origin の順に探す。<see cref="Main"/> から並列に呼ばれる。
     /// </remarks>
     /// <param name="data">データのフォルダ（cases.json のある場所）。</param>
@@ -206,7 +206,7 @@ static class Bench
             origin = start;
         }
         // A SAVE M header with bytes after the length it gives (POORWAR's BASCOM.BIN): the length it gives.
-        // ヘッダーの長さの後ろに余りがあるファイルは、ヘッダーの長さだけ使う。
+        // ヘッダーに書かれた長さの後ろに余りがあるファイルは、書かれた長さの分だけ使う。
         else if (TryReadPaddedHeader(file, out int length, out int paddedOrigin)) {
             body = file[BinaryTransfer.HeaderLength..(BinaryTransfer.HeaderLength + length)];
             origin = paddedOrigin;
@@ -230,7 +230,7 @@ static class Bench
 
     /// <summary>
     /// SAVE M のヘッダーで、書かれた長さより後ろにバイトが余っているものを読む。
-    /// length はヘッダーの長さ、origin は開始アドレス。
+    /// length はヘッダーに書かれた長さ、origin は開始アドレス。
     /// </summary>
     /// <param name="file">ファイルの中身（ヘッダーを含む）。</param>
     /// <param name="length">ヘッダーに書かれたデータの長さ（バイト）。読めないときは <c>0</c>。</param>

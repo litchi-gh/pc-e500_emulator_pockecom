@@ -19,7 +19,7 @@ internal static class PadLayout
     {
         Round, Arm, Stick, Trigger, Bumper, Hub
     }
-    /// <summary>絵の部分1つ：形、場所、受け持つ操作（最初のものを押したときに知らせる）、文字、右側か、位置の名前（位置合わせ用）、下に添える名前。</summary>
+    /// <summary>絵の部分1つ：形、場所、受け持つ操作（クリックすると最初のものを知らせる）、文字、右側か、位置の名前（位置合わせ用）、下に添える名前。</summary>
     /// <param name="Shape">部分の形。</param>
     /// <param name="Area">場所（<see cref="W"/>×<see cref="H"/> の座標）。</param>
     /// <param name="Controls">

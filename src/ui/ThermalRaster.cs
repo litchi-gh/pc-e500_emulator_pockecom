@@ -16,7 +16,7 @@ internal static partial class ThermalRaster
     /// 字の拡大率 <c>Scale</c>、1文字の幅 <c>Cell</c>（ドット）、紙を切る前に送る量 <c>FeedDots</c>（ドット）。
     /// </summary>
     internal const int Dots = 384, Bytes = Dots / 8, LineDots = 32, Scale = 3, Cell = 16, FeedDots = 96;
-    /// <summary>1行を、LineDots 行 × Bytes バイトの絵にする（ビット7が左、1が黒）。</summary>
+    /// <summary>1行を LineDots 行 × Bytes バイトの絵にする（ビット7が左、1が黒）。</summary>
     /// <param name="line">PC-E500 の文字コード（24桁を超えた分は使わない）</param>
     /// <param name="font">ROM の文字フォント（20h から、1文字6バイト、1バイトが縦1列でビット0が上）</param>
     /// <returns><see cref="LineDots"/>×<see cref="Bytes"/> バイトの絵。フォントの範囲の外の文字は空白になる。</returns>
@@ -43,7 +43,7 @@ internal static partial class ThermalRaster
     /// <summary>絵の行を GS v 0 の命令にする。</summary>
     /// <param name="rows">絵（height 行 × Bytes バイト）</param>
     /// <param name="height">行の数</param>
-    /// <returns>8 バイトの見出し（1Dh 76h 30h 00h、横のバイト数、高さ）に絵を続けたバイト列。</returns>
+    /// <returns>8 バイトのヘッダー（1Dh 76h 30h 00h、横のバイト数、高さ）に絵を続けたバイト列。</returns>
     internal static byte[] Command(byte[] rows, int height) {
         var command = new byte[8 + rows.Length];
         byte[] head = [0x1d, (byte)'v', (byte)'0', 0, Bytes, 0, (byte)(height & 255), (byte)(height >> 8)];

@@ -2,9 +2,9 @@
 // The hooks the Windows program gave its --smoke-test and --manual-shots (src/desktop/Program.cs, MainForm's Test...
 // members), for this window: SmokeTest.cs and ManualShots.cs (this folder) use them. In those runs the machine is run
 // from here, not by the timer, and nothing saves settings or state.
-// Windows 版が --smoke-test・--manual-shots に用意していたもの（src/desktop/Program.cs の MainForm の Test...）を、
+// Windows 版が --smoke-test・--manual-shots に用意していたメンバー（src/desktop/Program.cs の MainForm の Test...）を、
 // このウィンドウ用にした。
-// このフォルダの SmokeTest.cs・ManualShots.cs が使う。そのときの本体はタイマーではなくここから動かし、設定や状態は保存しない。
+// このフォルダの SmokeTest.cs・ManualShots.cs が使う。その試験のあいだは、本体をタイマーではなくここから動かし、設定や状態は保存しない。
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -16,14 +16,14 @@ internal sealed partial class MainWindow
 {
     // A test run shows no question: hidden and waited on by build.ps1 and test.ps1, one would hold the build up
     // for ever. The CE-140F's file is written over, a reservation is asked of AskMachineCode or taken as it is.
-    // 試験では質問を出さない（隠れたまま待ち続けないように）。CE-140F のファイルは上書きし、
-    // 確保は AskMachineCode に聞くか、そのまま読み込む。
+    // 試験では質問を出さない（質問が隠れたまま答えを待ち続けないように）。CE-140F のファイルは上書きし、
+    // 機械語エリアの確保は AskMachineCode に聞くか、確保せずにそのまま読み込む。
     /// <summary>
     /// 試験で、機械語エリアについての質問に答える処理（null なら、取り消せる質問は「いいえ」、ほかは「はい」）。
     /// </summary>
     internal Func<string, ProgramLoader.Answer>? AskMachineCode;
-    /// <summary>試験の起動で、<see cref="ProgramLoader"/> の質問に窓を出さずに答える。</summary>
-    /// <param name="title">質問の題（<see cref="ProgramLoader.MachineCodeTitle"/> なら機械語エリアについての質問）。</param>
+    /// <summary>試験の起動で、<see cref="ProgramLoader"/> の質問にウィンドウを出さずに答える。</summary>
+    /// <param name="title">質問のタイトル（<see cref="ProgramLoader.MachineCodeTitle"/> なら機械語エリアについての質問）。</param>
     /// <param name="question">質問の文。</param>
     /// <param name="cancel">「キャンセル」も選べる質問か。</param>
     /// <returns>
@@ -41,8 +41,8 @@ internal sealed partial class MainWindow
     internal Core TestCore => core ?? throw new InvalidOperationException("ROM not loaded");
     // A command's error, or a stop, is shown in a message and the run goes on: a test run keeps the first,
     // and the test fails on it at the end (TestFailure).
-    // コマンドのエラーや実行停止はメッセージで見せて先へ進む。試験の起動では最初の1つを残し、最後にそれで失敗にする。
-    /// <summary>試験の起動で、メッセージで見せたエラーや実行停止の最初のもの（なければ null）。</summary>
+    // コマンドのエラーや実行停止はメッセージで見せて先へ進む。試験の起動では最初の1つを残し、それがあれば最後に試験を失敗にする。
+    /// <summary>試験の起動で、最初にメッセージで見せたエラーか実行停止（なければ null）。</summary>
     internal string? TestFailure {
         get; private set;
     }
@@ -54,11 +54,11 @@ internal sealed partial class MainWindow
     }
     // A job's task is watched: an error outside its own catch (the output folder, the result file) still ends
     // the run as failed.
-    // 試験の Task を見張る。試験自身の catch の外の例外（出力先、結果のファイル）でも、失敗として終わらせる。
+    // 試験の Task を監視する。試験自身の catch の外で起きた例外（出力先のフォルダや結果のファイルのもの）でも、失敗として終わらせる。
     /// <summary>試験を走らせ、外へ出た例外は終了コード 1 にしてウィンドウを閉じる。</summary>
     /// <remarks>終わったら（成功でも）ウィンドウを閉じる。例外は標準エラーに書く。</remarks>
     /// <param name="run">試験（SmokeTest.Run か ManualShots.Run）。</param>
-    /// <returns>試験が終わり、ウィンドウを閉じたら終わるタスク。</returns>
+    /// <returns>試験が終わり、ウィンドウを閉じると完了するタスク。</returns>
     async Task RunJob(Func<Task> run) {
         try {
             await run();
@@ -95,7 +95,7 @@ internal sealed partial class MainWindow
     internal int TestBacklogCycles => input.Backlog;
     /// <summary>試験用：コントローラーの割り当てで押したままにしているキーの数。</summary>
     internal int TestPadHeld => input.Holding.Keys.Count(h => h.Binding is not null);
-    /// <summary>試験用：ツールバー（新しい版のお知らせを含む）。</summary>
+    /// <summary>試験用：ツールバー（新しいバージョンのお知らせを含む）。</summary>
     internal WrapPanel TestToolbarPanel => bar;
     /// <summary>試験用：ツールバーの見えているボタンの文字。</summary>
     internal List<string> TestToolbar => [
@@ -149,20 +149,20 @@ internal sealed partial class MainWindow
     internal void TestPad(params string[] controls) => PressPad(controls);
     /// <summary>試験用：保存してある表示に戻す（起動のときと同じ）。</summary>
     /// <param name="s">使う設定（今の設定と差し替える）。</param>
-    /// <returns>戻し終えたら終わるタスク。</returns>
+    /// <returns>戻し終えると完了するタスク。</returns>
     internal Task TestRestoreView(HardwareSettings s) {
         settings = s;
         return RestoreView();
     }
-    /// <summary>試験用：その窓が開いているか。</summary>
-    /// <param name="key">窓の名前（"settings"、"display" など）。</param>
+    /// <summary>試験用：その名前のウィンドウが開いているか。</summary>
+    /// <param name="key">ウィンドウの名前（"settings"、"display" など）。</param>
     /// <returns>開いていれば <c>true</c>。</returns>
     internal bool TestHasWindow(string key) => windows.ContainsKey(key);
     /// <summary>試験用：ウィンドウを開いて返す（開いていれば、そのもの）。</summary>
     /// <param name="key">
-    /// 窓の名前：debug、display、settings、disk、printer、text、sio、controller、machine-code。
+    /// ウィンドウの名前：debug、display、settings、disk、printer、text、sio、controller、machine-code。
     /// </param>
-    /// <returns>開いた窓。</returns>
+    /// <returns>開いたウィンドウ。</returns>
     /// <exception cref="ArgumentException"><paramref name="key"/> が上のどれでもない。</exception>
     /// <exception cref="InvalidOperationException">machine-code で、ROM を開いていないか機械語エリアを読めない。</exception>
     internal Window TestWindow(string key) {
@@ -199,10 +199,10 @@ internal sealed partial class MainWindow
     }
     // The new version as an automatic check finds it (CheckForUpdate without the network): a skipped one is
     // passed over.
-    // 自動の確認で見つけた新しい版として知らせる（CheckForUpdate のネットにつながない部分）。
-    // 通知しないことにした版は知らせない。
-    /// <summary>試験用：新しい版をツールバーとメニューに知らせる。</summary>
-    /// <param name="release">知らせる版（通知しないことにした版なら何もしない）。</param>
+    // 自動の確認で見つけた新しいバージョンとして知らせる（CheckForUpdate のネットにつながない部分）。
+    // 通知しないことにしたバージョンは知らせない。
+    /// <summary>試験用：新しいバージョンをツールバーとメニューで知らせる。</summary>
+    /// <param name="release">知らせるバージョン（通知しないことにしたバージョンなら何もしない）。</param>
     internal void TestShowUpdate(Release release) {
         if (release.Tag == settings.SkippedUpdate)
             return;
@@ -328,7 +328,7 @@ internal sealed partial class MainWindow
         surface.RaiseEvent(new PointerPressedEventArgs(
             surface, testPointer, this, TestRootPoint(at), 0, pressed, KeyModifiers.None, clicks));
     }
-    /// <summary>試験用：左ボタンを押したまま、画面の点 to へ動かす。</summary>
+    /// <summary>試験用：左ボタンを押したまま、マウスを画面の点 to へ動かす。</summary>
     /// <param name="to">動かす先（画面のピクセル）。</param>
     internal void TestPointerMove(PixelPoint to) {
         var held = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other);

@@ -28,7 +28,7 @@ ROMS = sorted(
 
 
 def version(rom):
-    """ROM の末尾にある版（ROM Ver.）。読めなければ None。
+    """ROM の末尾にあるバージョン（ROM Ver.）。読めなければ None。
 
     SAVEM のヘッダー（16 バイト）付きの 256KB のダンプは、ヘッダーを外して読む。
 
@@ -36,7 +36,7 @@ def version(rom):
         rom (Path): ROM のファイル。
 
     Returns:
-        str | None: 末尾から 16・15 バイト目を「主.副」にした版（'7.2' など）。どちらかが 99 を超えれば None。
+        str | None: 末尾から 16・15 バイト目を「主.副」の形にしたバージョン（'7.2' など）。どちらかが 99 を超えれば None。
     """
     data = rom.read_bytes()
     if len(data) == 256 * 1024 + 16:
@@ -69,8 +69,8 @@ class RomTests(unittest.TestCase):
         # gets past the start. Such an image is incomplete, not unsupported:
         # S3B dumped from the same machine and merged in front of it
         # (tools/merge_savem_rom.py) makes the 384KB image.
-        # Ver.8 は E650/U6000（E500S も）の世代で、256KB の本体（S3A）は 128KB の拡張（S3B）を呼ぶため、
-        # 本体だけでは起動を終えない。足りない ROM なので、同じ機械の S3B を結合した 384KB にする。
+        # Ver.8 は E650/U6000（E500S も）の世代で、256KB の本体 ROM（S3A）が 128KB の拡張 ROM（S3B）を呼ぶため、
+        # 本体 ROM だけでは起動を終えない。ROM が足りないので、同じ機械の S3B を結合した 384KB にする。
         size = rom.stat().st_size
         ver = version(rom)
         if size != 384 * 1024 and ver and int(ver.split('.')[0]) >= 8:
@@ -86,7 +86,7 @@ class RomTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as disk:
             # The E650/U6000's 384KB ROM comes with 64KB inside as standard; the
             # E500S's (model code 3, the last byte but 14) with 32KB, as the E500's.
-            # E650・U6000 の 384KB の ROM は標準で 64KB、E500S（機種コード 3）は E500 と同じ 32KB。
+            # 384KB の ROM の機種のうち、E650・U6000 は内蔵 RAM が標準で 64KB、E500S（機種コード 3）は E500 と同じ 32KB。
             data = rom.read_bytes()
             has_64kb = len(data) == 384 * 1024 and data[-15] != 3
             e = Emulator(rom=rom, ram=64 if has_64kb else 32, disk=disk)

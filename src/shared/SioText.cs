@@ -59,7 +59,7 @@ internal static class SioText
         };
         return (Bauds[form >> 4 & 7], (form & 2) != 0 ? 7 : 8, parity, (form & 1) != 0 ? 2 : 1);
     }
-    /// <summary>本体の設定（速さ、形、行末、EOF、XON、シフト、開いているか）を読みやすく。</summary>
+    /// <summary>本体の設定（速さ、形、行末、EOF、XON、シフト、開いているか）を読みやすい文字列にする。</summary>
     /// <param name="core">本体。</param>
     /// <returns>例：<c>9600,N,8,1  行末 CR、EOF 1Ah（閉じています）</c>（今の言語。速さが「なし」なら ?）。</returns>
     internal static string Settings(Core core) {
@@ -81,7 +81,7 @@ internal static class SioText
     }
     // The machine's 5Ch is ¥ and 7Ch is ¦ (as the CE-126P paper shows them, PrinterPaper.ToChar); a PC's
     // backslash and bar are taken for them. The other codes are those the LCD reader knows (LcdTextDecoder).
-    // 本体の 5Ch は ¥、7Ch は ¦（CE-126P の紙と同じ）。PC の \ と | もそれにする。ほかは液晶の読み取りと同じ文字。
+    // 本体の 5Ch は ¥、7Ch は ¦（CE-126P の紙と同じ）。PC の \ は 5Ch、| は 7Ch にする。ほかは液晶の読み取りと同じ文字。
     /// <summary>文字から本体の文字コードを引く表（20h〜FFh のうち文字のあるもの。同じ文字は小さいコード）。</summary>
     static readonly Dictionary<char, byte> Codes = Enumerable.Range(0x20, 0xe0)
         .Select(i => (Code: (byte)i, Char: Unicode((byte)i)))
@@ -154,7 +154,7 @@ internal static class SioText
         return [.. ToMachine(body, lineEnd, Shifted(core)), .. lineEnd, EndOfFileCode(core)];
     }
     /// <summary>
-    /// 本体が送ったバイトをテキストにする（CR LF・CR・LF は改行、SO〜SI の間は 80h 以上、表せないバイトは「?」）。
+    /// 本体が送ったバイトをテキストにする（CR LF・CR・LF は改行、SO〜SI の間のバイトは 80h 以上のコード、表せないバイトは「?」）。
     /// </summary>
     /// <param name="data">受けたバイト</param>
     /// <param name="endOfFile">最後に付く EOF のコード（文字にしない）</param>
