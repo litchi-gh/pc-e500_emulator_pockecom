@@ -79,7 +79,7 @@ internal sealed class SioWindow : AppWindow
             Ui.CardOf(L.T("PC → 本体（LOAD \"COM:\"、INPUT #）","PC → machine (LOAD \"COM:\", INPUT #)"),Ui.Stack(asText,outgoing,Ui.Row(
                 Ui.Button(L.T("ファイルを送る...","Send a file..."),()=>_=TryAsync(SendFile)),
                 Ui.Button(L.T("下の文字を送る","Send the text below"),()=>_=TryAsync(()=>{Send(System.Text.Encoding.UTF8.GetBytes(outgoing.Text??""),asText.IsChecked==true);return Task.CompletedTask;})),
-                Ui.Button(L.T("送るのをやめる","Stop sending"),()=>{read()?.SioClear();Refresh();}),pending))),
+                Ui.Button(L.T("送るのをやめる","Stop sending"),()=>{read()?.SioClear();this.com()?.DropUntaken();Refresh();}),pending))),
             Ui.CardOf(L.T("本体 → PC（SAVE \"COM:\"、PRINT #）","Machine → PC (SAVE \"COM:\", PRINT #)"),Ui.Stack(incoming,Ui.Row(
                 Ui.Button(L.T("保存...","Save..."),()=>_=TryAsync(SaveReceived)),
                 Ui.Button(L.T("消す","Clear"),()=>{received().Clear();shown=-1;Refresh();}),count)))}};
