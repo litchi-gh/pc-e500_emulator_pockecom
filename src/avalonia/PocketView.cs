@@ -400,8 +400,6 @@ internal sealed class PocketView : Panel
     WriteableBitmap? picture;
     /// <summary>ドットの濃さから、LCD の絵のピクセルを作るもの。</summary>
     readonly RealLcd real = new();
-    /// <summary>240×32 の int の配列。今はどこからも読み書きしていない。</summary>
-    readonly int[] packed = new int[240 * 32];
     // The pixels are worked out at the screen's own resolution and drawn one to
     // one: scaled by the system, the gaps between the dots would come out uneven.
     /// <summary>LCD の 240×32 ドットを、画面の実際のピクセルで作って等倍で描く。</summary>

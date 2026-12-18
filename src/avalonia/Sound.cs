@@ -157,14 +157,23 @@ internal sealed class AlsaSound : ISound
     }
     /// <summary>音量（0〜1。初めは 0.5）。書き込みのスレッドがサンプルにかける。</summary>
     public float Volume { get; set; } = 0.5f;
+    // Written by the writer thread, read by the UI thread.
+    // 書き込みのスレッドが書き、UI のスレッドが読む。
+    /// <summary><see cref="Error"/> の中身。</summary>
+    volatile string? error;
+    /// <summary><see cref="Delivered"/> の中身。</summary>
+    long delivered;
+    /// <summary><see cref="Underruns"/> の中身。</summary>
+    int underruns;
     /// <summary>開けなかったときや再生に失敗したときの理由（なければ null）。書き込みのスレッドが書き換える。</summary>
     public string? Error {
-        get; private set;
+        get => error;
+        private set => error = value;
     }
-    /// <summary>デバイスに渡したサンプル数と、足りなくなった回数（テスト用）。</summary>
-    internal long Delivered;
-    /// <summary>デバイスのサンプルが足りなくなり、立て直した回数（テスト用）。</summary>
-    internal int Underruns;
+    /// <summary>デバイスに渡したサンプル数（テスト用）。どのスレッドから読んでもよい。</summary>
+    internal long Delivered => Interlocked.Read(ref delivered);
+    /// <summary>デバイスのサンプルが足りなくなり、立て直した回数（テスト用）。どのスレッドから読んでもよい。</summary>
+    internal int Underruns => Volatile.Read(ref underruns);
     /// <summary>
     /// ALSA の既定の出力を 16 ビット・モノラル・48kHz で開き、書き込みのスレッドを始める。
     /// </summary>
@@ -278,7 +287,7 @@ internal sealed class AlsaSound : ISound
             nint wrote = snd_pcm_writei(pcm, chunk, Chunk);
             if (wrote < 0) {
                 // Run dry (or suspended): started again, with a cushion.
-                Underruns++;
+                Interlocked.Increment(ref underruns);
                 primed = false;
                 int result = snd_pcm_recover(pcm, (int)wrote, 1);
                 Error = result < 0
@@ -288,7 +297,7 @@ internal sealed class AlsaSound : ISound
                     Thread.Sleep(200);
             } else {
                 Error = null;
-                Delivered += wrote;
+                Interlocked.Add(ref delivered, wrote);
             }
         }
     }
