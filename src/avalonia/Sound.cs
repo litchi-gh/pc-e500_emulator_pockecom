@@ -22,7 +22,9 @@ internal interface ISound : IDisposable
     void Submit(short[] samples, int count);
     /// <summary>預けたサンプルを捨てる（一時停止や ROM の切り替えのとき）。</summary>
     void Flush();
-    /// <summary>本体を進める速さの倍率（たまり具合を目標に戻す。消音中や出力がないときは 1）。UI スレッドから呼ぶ。</summary>
+    /// <summary>
+    /// 本体を進める速さの倍率（たまり具合を目標に戻す。消音中や出力がないときは 1）。UI スレッドから呼ぶ。
+    /// </summary>
     double Pace();
     /// <summary>今のシステムの音声の出力を開く。</summary>
     internal static ISound Open() => OperatingSystem.IsWindows() ? new WaveSound() : new AlsaSound();
@@ -50,18 +52,26 @@ internal sealed class WaveSound : ISound
 // PipeWire. A thread of its own writes: snd_pcm_writei blocks until the device
 // has room, which paces it. The buffer is 60 ms; what waits behind it is capped,
 // the oldest going, so a late frame never becomes lasting delay.
-/// <summary>Linux の音声（ALSA の既定の出力。Ubuntu では PipeWire につながる）。書き込みは専用のスレッドで行う。</summary>
+/// <summary>
+/// Linux の音声（ALSA の既定の出力。Ubuntu では PipeWire につながる）。書き込みは専用のスレッドで行う。
+/// </summary>
 internal sealed class AlsaSound : ISound
 {
     const string Lib = "libasound.so.2";
-    [DllImport(Lib)] static extern int snd_pcm_open(out IntPtr pcm, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int stream, int mode);
-    [DllImport(Lib)] static extern int snd_pcm_set_params(IntPtr pcm, int format, int access, uint channels, uint rate, int resample, uint latency);
+    [DllImport(Lib)]
+    static extern int snd_pcm_open(out IntPtr pcm, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int stream, int mode);
+    [DllImport(Lib)]
+    static extern int snd_pcm_set_params(
+        IntPtr pcm, int format, int access, uint channels, uint rate, int resample, uint latency);
     [DllImport(Lib)] static extern nint snd_pcm_writei(IntPtr pcm, short[] buffer, nuint frames);
     [DllImport(Lib)] static extern int snd_pcm_recover(IntPtr pcm, int error, int silent);
     [DllImport(Lib)] static extern int snd_pcm_drop(IntPtr pcm);
     [DllImport(Lib)] static extern int snd_pcm_prepare(IntPtr pcm);
     [DllImport(Lib)] static extern int snd_pcm_close(IntPtr pcm);
     [DllImport(Lib)] static extern IntPtr snd_strerror(int error);
+    // The values snd_pcm_set_params takes for 16-bit little-endian samples, interleaved.
+    // snd_pcm_set_params に渡す値（16 ビット・リトルエンディアン、インターリーブ）。
+    const int FormatS16Le = 2, AccessInterleaved = 3;
     const int Rate = 48000, Chunk = 256, Latency = 60000, MaxQueued = Chunk * 16, Primer = Chunk * 8;
     readonly object gate = new();
     readonly Queue<short> queued = new();
@@ -69,7 +79,10 @@ internal sealed class AlsaSound : ISound
     readonly Thread? worker;
     readonly IntPtr pcm;
     volatile bool running = true, resetWanted;
-    double previous, filtered;
+    /// <summary>直流を除くフィルターの、1つ前の入力と出力。</summary>
+    double lastInput, lastOutput;
+    // The device holds its 60 ms; the pace keeps the primer waiting behind it.
+    readonly AudioPace pace = new();
     public bool Muted {
         get; set;
     }
@@ -85,7 +98,7 @@ internal sealed class AlsaSound : ISound
             int result = snd_pcm_open(out pcm, "default", 0, 0);
             // S16_LE, interleaved, one channel.
             if (result >= 0)
-                result = snd_pcm_set_params(pcm, 2, 3, 1, Rate, 1, Latency);
+                result = snd_pcm_set_params(pcm, FormatS16Le, AccessInterleaved, 1, Rate, 1, Latency);
             if (result < 0)
                 throw new InvalidOperationException(Marshal.PtrToStringUTF8(snd_strerror(result)));
         } catch (Exception ex) {
@@ -120,13 +133,11 @@ internal sealed class AlsaSound : ISound
         resetWanted = true;
         work.Set();
     }
-    // The device holds its 60 ms; the pace keeps the primer waiting behind it.
-    readonly AudioPace pace = new();
     public double Pace() {
-        int n;
+        int waiting;
         lock (gate)
-            n = queued.Count;
-        return pcm == IntPtr.Zero || Muted ? 1 : pace.Rate(n, Primer);
+            waiting = queued.Count;
+        return pcm == IntPtr.Zero || Muted ? 1 : pace.Rate(waiting, Primer);
     }
     void Pump() {
         bool primed = false;
@@ -136,7 +147,7 @@ internal sealed class AlsaSound : ISound
                 resetWanted = false;
                 snd_pcm_drop(pcm);
                 snd_pcm_prepare(pcm);
-                previous = filtered = 0;
+                lastInput = lastOutput = 0;
                 primed = false;
             }
             bool take;
@@ -153,11 +164,13 @@ internal sealed class AlsaSound : ISound
                 work.WaitOne(4);
                 continue;
             }
+            // A first-order high-pass filter takes off the level the samples sit at, then the volume.
+            // 1 次のハイパスフィルターで直流分を除いてから、音量をかける。
             for (int i = 0; i < Chunk; i++) {
-                double s = chunk[i];
-                filtered = 0.995 * (filtered + s - previous);
-                previous = s;
-                chunk[i] = (short)Math.Clamp(filtered * Volume, -32767, 32767);
+                double sample = chunk[i];
+                lastOutput = 0.995 * (lastOutput + sample - lastInput);
+                lastInput = sample;
+                chunk[i] = (short)Math.Clamp(lastOutput * Volume, -32767, 32767);
             }
             nint wrote = snd_pcm_writei(pcm, chunk, Chunk);
             if (wrote < 0) {
@@ -165,7 +178,9 @@ internal sealed class AlsaSound : ISound
                 Underruns++;
                 primed = false;
                 int result = snd_pcm_recover(pcm, (int)wrote, 1);
-                Error = result < 0 ? L.T("音声再生に失敗: ", "Audio playback failed: ") + Marshal.PtrToStringUTF8(snd_strerror(result)) : null;
+                Error = result < 0
+                    ? L.T("音声再生に失敗: ", "Audio playback failed: ") + Marshal.PtrToStringUTF8(snd_strerror(result))
+                    : null;
                 if (result < 0)
                     Thread.Sleep(200);
             } else {

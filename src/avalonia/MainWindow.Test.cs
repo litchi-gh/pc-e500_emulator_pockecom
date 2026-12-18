@@ -2,7 +2,8 @@
 // The hooks the Windows program gave its --smoke-test and --manual-shots (src/desktop/Program.cs, MainForm's Test...
 // members), for this window: SmokeTest.cs and ManualShots.cs (this folder) use them. In those runs the machine is run
 // from here, not by the timer, and nothing saves settings or state.
-// Windows 版が --smoke-test・--manual-shots に用意していたもの（src/desktop/Program.cs の MainForm の Test...）を、このウィンドウ用にした。
+// Windows 版が --smoke-test・--manual-shots に用意していたもの（src/desktop/Program.cs の MainForm の Test...）を、
+// このウィンドウ用にした。
 // このフォルダの SmokeTest.cs・ManualShots.cs が使う。そのときの本体はタイマーではなくここから動かし、設定や状態は保存しない。
 using Avalonia;
 using Avalonia.Controls;
@@ -15,14 +16,17 @@ internal sealed partial class MainWindow
 {
     // A test run shows no question: hidden and waited on by build.ps1 and test.ps1, one would hold the build up
     // for ever. The CE-140F's file is written over, a reservation is asked of AskMachineCode or taken as it is.
-    // 試験では質問を出さない（隠れたまま待ち続けないように）。CE-140F のファイルは上書きし、確保は AskMachineCode に聞くか、そのまま読み込む。
-    /// <summary>試験で、機械語エリアについての質問に答える処理（null なら、取り消せる質問は「いいえ」、ほかは「はい」）。</summary>
+    // 試験では質問を出さない（隠れたまま待ち続けないように）。CE-140F のファイルは上書きし、
+    // 確保は AskMachineCode に聞くか、そのまま読み込む。
+    /// <summary>
+    /// 試験で、機械語エリアについての質問に答える処理（null なら、取り消せる質問は「いいえ」、ほかは「はい」）。
+    /// </summary>
     internal Func<string, ProgramLoader.Answer>? AskMachineCode;
     ProgramLoader.Answer TestAnswer(string title, string question, bool cancel) {
-        bool code = title == ProgramLoader.MachineCodeTitle;
-        if (code && AskMachineCode is not null)
+        bool aboutMachineCode = title == ProgramLoader.MachineCodeTitle;
+        if (aboutMachineCode && AskMachineCode is not null)
             return AskMachineCode(question);
-        return code && cancel ? ProgramLoader.Answer.No : ProgramLoader.Answer.Yes;
+        return aboutMachineCode && cancel ? ProgramLoader.Answer.No : ProgramLoader.Answer.Yes;
     }
     internal Core TestCore => core ?? throw new InvalidOperationException("ROM not loaded");
     // A command's error, or a stop, is shown in a message and the run goes on: a test run keeps the first,
@@ -36,13 +40,17 @@ internal sealed partial class MainWindow
         if (driven)
             TestFailure ??= ex.ToString();
     }
-    // A job's task is watched: an error outside its own catch (the output folder, the result file) still ends the run as failed.
+    // A job's task is watched: an error outside its own catch (the output folder, the result file) still ends
+    // the run as failed.
     // 試験の Task を見張る。試験自身の catch の外の例外（出力先、結果のファイル）でも、失敗として終わらせる。
     /// <summary>試験を走らせ、外へ出た例外は終了コード 1 にしてウィンドウを閉じる。</summary>
     async Task RunJob(Func<Task> run) {
         try {
             await run();
-        } catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+        } catch (Exception ex) {
+            Console.Error.WriteLine(ex);
+            Environment.ExitCode = 1;
+        }
         if (IsVisible)
             Close();
     }
@@ -63,7 +71,10 @@ internal sealed partial class MainWindow
     /// <summary>試験用：ツールバー（新しい版のお知らせを含む）。</summary>
     internal WrapPanel TestToolbarPanel => bar;
     /// <summary>試験用：ツールバーの見えているボタンの文字。</summary>
-    internal List<string> TestToolbar => [.. bar.Children.Where(c => c.IsVisible).OfType<Button>().Select(b => b.Content is StackPanel row ? row.Children.OfType<TextBlock>().FirstOrDefault()?.Text ?? "" : "")];
+    internal List<string> TestToolbar => [
+        .. bar.Children.Where(c => c.IsVisible).OfType<Button>().Select(b => b.Content is StackPanel row
+            ? row.Children.OfType<TextBlock>().FirstOrDefault()?.Text ?? ""
+            : "")];
     /// <summary>試験用：右クリックのメニューを持つもの（本体の絵、ツールバー、ステータスバー）。</summary>
     internal Control[] TestMenuOwners => [surface, bar, status];
     internal void TestRefresh() => Draw();
@@ -124,17 +135,15 @@ internal sealed partial class MainWindow
         menu.Open(surface);
         return menu;
     }
-    // The new version as an automatic check finds it (CheckForUpdate without the network): a skipped one is passed over.
-    // 自動の確認で見つけた新しい版として知らせる（CheckForUpdate のネットにつながない部分）。通知しないことにした版は知らせない。
+    // The new version as an automatic check finds it (CheckForUpdate without the network): a skipped one is
+    // passed over.
+    // 自動の確認で見つけた新しい版として知らせる（CheckForUpdate のネットにつながない部分）。
+    // 通知しないことにした版は知らせない。
     /// <summary>試験用：新しい版をツールバーとメニューに知らせる。</summary>
     internal void TestShowUpdate(Release release) {
         if (release.Tag == settings.SkippedUpdate)
             return;
-        available = release;
-        if (updateNotice?.Content is StackPanel row && row.Children[1] is TextBlock label) {
-            label.Text = L.T($"新しいバージョン {release.Tag}", $"New version {release.Tag}");
-            updateNotice.IsVisible = true;
-        }
+        ShowUpdateNotice(release);
     }
     /// <summary>試験用：お知らせの「このバージョンは通知しない」（OpenUpdate の Skip のあとと同じ）。</summary>
     internal void TestSkipUpdate() {
@@ -149,9 +158,11 @@ internal sealed partial class MainWindow
             updateNotice.IsVisible = false;
     }
     /// <summary>試験用：ツールバーのお知らせが見えているか、その文字、右クリックのメニューにあるか。</summary>
-    internal (bool Visible, string Text, bool InMenu) TestUpdateNotice => (updateNotice?.IsVisible == true,
+    internal (bool Visible, string Text, bool InMenu) TestUpdateNotice => (
+        updateNotice?.IsVisible == true,
         updateNotice?.Content is StackPanel row && row.Children[1] is TextBlock label ? label.Text ?? "" : "",
-        available is { } a && TestMenu().Items.OfType<MenuItem>().Any(i => i.Header as string == L.T($"新しいバージョン {a.Tag}", $"New version {a.Tag}")));
+        available is { } a && TestMenu().Items.OfType<MenuItem>()
+            .Any(i => i.Header as string == L.T($"新しいバージョン {a.Tag}", $"New version {a.Tag}")));
     /// <summary>試験用：機械語エリアを size バイトにして、打ち終わるまで動かす。</summary>
     internal string TestReserveMachineCode(int size) {
         string said = loader.Reserve(size);
@@ -178,8 +189,8 @@ internal sealed partial class MainWindow
         return total;
     }
 
-    // A keystroke the way the window gets it: KeyDown, TextInput, then KeyUp. Every tap is let go before the next, so one
-    // letter key serves for every character.
+    // A keystroke the way the window gets it: KeyDown, TextInput, then KeyUp. Every tap is let go before the next,
+    // so one letter key serves for every character.
     // ウィンドウが受け取るのと同じ1打鍵：KeyDown、TextInput、KeyUp。毎回離すので、文字はどれも1つのキーで打てる。
     internal const PcKey TestKey = PcKey.A;
     static KeyEventArgs KeyArgs(PcKey key) => new() { RoutedEvent = InputElement.KeyDownEvent, Key = key };
@@ -190,7 +201,8 @@ internal sealed partial class MainWindow
         OnPcKeyDown(this, KeyArgs(key));
         OnPcText(this, new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Text = ch.ToString() });
     }
-    internal void TestRelease(PcKey key) => OnPcKeyUp(this, new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = key });
+    internal void TestRelease(PcKey key) =>
+        OnPcKeyUp(this, new KeyEventArgs { RoutedEvent = InputElement.KeyUpEvent, Key = key });
     /// <summary>試験用：入力の待ち行列が空になるまで動かし、少し進めて描く。</summary>
     internal void TestSettle() {
         while (!input.Idle)
@@ -219,14 +231,23 @@ internal sealed partial class MainWindow
     readonly Pointer testPointer = new(Pointer.GetNextFreeId(), PointerType.Mouse, true);
     Point TestRootPoint(Point onSurface) => surface.TranslatePoint(onSurface, this) ?? onSurface;
     /// <summary>試験用：本体の絵の点（コントロールの座標）で左ボタンを押す。</summary>
-    internal void TestPointerDown(Point at, int clicks = 1) => surface.RaiseEvent(new PointerPressedEventArgs(surface, testPointer, this, TestRootPoint(at), 0,
-        new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None, clicks));
+    internal void TestPointerDown(Point at, int clicks = 1) {
+        var pressed = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+        surface.RaiseEvent(new PointerPressedEventArgs(
+            surface, testPointer, this, TestRootPoint(at), 0, pressed, KeyModifiers.None, clicks));
+    }
     /// <summary>試験用：左ボタンを押したまま、画面の点 to へ動かす。</summary>
-    internal void TestPointerMove(PixelPoint to) => surface.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, surface, testPointer, this, this.PointToClient(to), 0,
-        new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+    internal void TestPointerMove(PixelPoint to) {
+        var held = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other);
+        surface.RaiseEvent(new PointerEventArgs(
+            InputElement.PointerMovedEvent, surface, testPointer, this, this.PointToClient(to), 0, held, KeyModifiers.None));
+    }
     /// <summary>試験用：左ボタンを離す（画面の点 at で）。</summary>
-    internal void TestPointerUp(PixelPoint at) => surface.RaiseEvent(new PointerReleasedEventArgs(surface, testPointer, this, this.PointToClient(at), 0,
-        new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+    internal void TestPointerUp(PixelPoint at) {
+        var released = new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased);
+        surface.RaiseEvent(new PointerReleasedEventArgs(
+            surface, testPointer, this, this.PointToClient(at), 0, released, KeyModifiers.None, MouseButton.Left));
+    }
     /// <summary>試験用：本体の絵の点で、左ボタンを押して離す（clicks はダブルクリックなら 2）。</summary>
     internal void TestClickAt(Point at, int clicks = 1) {
         TestPointerDown(at, clicks);

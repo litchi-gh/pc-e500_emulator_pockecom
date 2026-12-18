@@ -204,8 +204,15 @@ internal static class CaseArt
     internal const double PjWidth = 107.5;
 
     /// <summary>なぞった印 art（幅 width）を、left〜right・top〜bottom に合わせて描く。</summary>
-    internal static void Draw(DrawingContext g, Geometry art, double width, double left, double right, double top, double bottom, Avalonia.Media.Color colour) {
-        using (g.PushTransform(Avalonia.Matrix.CreateScale((right - left) / width, (bottom - top) / 100) * Avalonia.Matrix.CreateTranslation(left, top)))
+    internal static void Draw(DrawingContext g, Geometry art, double width, double left, double right, double top,
+        double bottom, Avalonia.Media.Color colour) {
+        // The art is traced 100 high (see the top of the file).
+        // なぞった印は高さ 100（ファイルの初めを参照）。
+        var stretch = Avalonia.Matrix.CreateScale((right - left) / width, (bottom - top) / TracedHeight);
+        using (g.PushTransform(stretch * Avalonia.Matrix.CreateTranslation(left, top)))
             g.DrawGeometry(Paint.Solid(colour), null, art);
     }
+
+    /// <summary>なぞった印の高さ（幅はそれぞれの ...Width）。</summary>
+    const double TracedHeight = 100;
 }

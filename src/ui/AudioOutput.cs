@@ -11,14 +11,23 @@ internal sealed class AudioOutput : IDisposable
     [StructLayout(LayoutKind.Sequential, Pack = 2)]
     struct Format
     {
-        public ushort tag, channels; public uint rate, bytes; public ushort align, bits, extra;
+        public ushort tag, channels;
+        public uint rate, bytes;
+        public ushort align, bits, extra;
     }
     [StructLayout(LayoutKind.Sequential)]
     struct Header
     {
-        public IntPtr data; public uint length, recorded; public UIntPtr user; public uint flags, loops; public IntPtr next; public UIntPtr reserved;
+        public IntPtr data;
+        public uint length, recorded;
+        public UIntPtr user;
+        public uint flags, loops;
+        public IntPtr next;
+        public UIntPtr reserved;
     }
-    [DllImport("winmm.dll")] static extern uint waveOutOpen(out IntPtr handle, uint device, ref Format format, IntPtr callback, IntPtr instance, uint flags);
+    [DllImport("winmm.dll")]
+    static extern uint waveOutOpen(
+        out IntPtr handle, uint device, ref Format format, IntPtr callback, IntPtr instance, uint flags);
     [DllImport("winmm.dll")] static extern uint waveOutPrepareHeader(IntPtr handle, IntPtr header, uint size);
     [DllImport("winmm.dll")] static extern uint waveOutWrite(IntPtr handle, IntPtr header, uint size);
     [DllImport("winmm.dll")] static extern uint waveOutUnprepareHeader(IntPtr handle, IntPtr header, uint size);
@@ -26,6 +35,8 @@ internal sealed class AudioOutput : IDisposable
     [DllImport("winmm.dll")] static extern uint waveOutClose(IntPtr handle);
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint period);
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint period);
+    /// <summary>ヘッダーの flags：デバイスがバッファを再生し終えた（WHDR_DONE）。</summary>
+    const uint WHDR_DONE = 1;
 
     // waveOutWrite is not the quick hand-off its name suggests. winmm sits on the
     // Windows audio engine, and a write that has to start or restart a stream blocks
@@ -102,7 +113,9 @@ internal sealed class AudioOutput : IDisposable
         uint result = waveOutOpen(out device, uint.MaxValue, ref format, IntPtr.Zero, IntPtr.Zero, 0);
         if (result != 0) {
             device = IntPtr.Zero;
-            Error = L.T($"音声出力を開けません (MMRESULT {result})", $"Could not open the audio output (MMRESULT {result})");
+            Error = L.T(
+                $"音声出力を開けません (MMRESULT {result})",
+                $"Could not open the audio output (MMRESULT {result})");
         }
         worker = new Thread(Pump) { IsBackground = true, Name = "PokeCom audio" };
         worker.Start();
@@ -203,7 +216,8 @@ internal sealed class AudioOutput : IDisposable
         }
         Marshal.Copy(pcm, 0, data, pcm.Length);
         Marshal.StructureToPtr(new Header { data = data, length = (uint)pcm.Length * 2 }, header, false);
-        uint size = (uint)Marshal.SizeOf<Header>(), result = waveOutPrepareHeader(device, header, size);
+        uint size = (uint)Marshal.SizeOf<Header>();
+        uint result = waveOutPrepareHeader(device, header, size);
         if (result == 0) {
             result = waveOutWrite(device, header, size);
             if (result != 0)
@@ -230,12 +244,12 @@ internal sealed class AudioOutput : IDisposable
     /// <summary>再生が終わったバッファを解放する。</summary>
     void Reap() {
         for (int i = pending.Count - 1; i >= 0; i--) {
-            var p = pending[i];
-            if ((Marshal.PtrToStructure<Header>(p.Header).flags & 1) == 0)
+            var buffer = pending[i];
+            if ((Marshal.PtrToStructure<Header>(buffer.Header).flags & WHDR_DONE) == 0)
                 continue;
-            waveOutUnprepareHeader(device, p.Header, (uint)Marshal.SizeOf<Header>());
-            Marshal.FreeHGlobal(p.Data);
-            Marshal.FreeHGlobal(p.Header);
+            waveOutUnprepareHeader(device, buffer.Header, (uint)Marshal.SizeOf<Header>());
+            Marshal.FreeHGlobal(buffer.Data);
+            Marshal.FreeHGlobal(buffer.Header);
             pending.RemoveAt(i);
         }
         outstanding = pending.Count;

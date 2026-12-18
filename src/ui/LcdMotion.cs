@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+using System.Runtime.CompilerServices;
 namespace PokeCom;
 
 /// <summary>LCD の残像（ドットの濃さ）と、動くドットの補完。</summary>
@@ -21,6 +22,8 @@ internal sealed class LcdMotion
     readonly float[] level = new float[240 * 32];
     readonly byte[] shade = new byte[240 * 32];
     double levelAt = -1;
+    /// <summary>このコマで、半分より長く点いていたドット（動きを見つけるのに使う）。</summary>
+    readonly byte[] seen = new byte[240 * 32];
     /// <summary>ドットの濃さ（描く値。0〜255）。</summary>
     internal byte[] Shade => shade;
     /// <summary>残像を使うか。</summary>
@@ -58,7 +61,8 @@ internal sealed class LcdMotion
     /// <summary>実機に近い残像の液晶の値（点く速さ a・q、消える速さ b・s、クロストーク X）。</summary>
     internal readonly record struct Glass(double A, double Q, double B, double S, double X);
     /// <summary>PC-E500 系統（PC-E500・E550・1480U・1490U・1490UII）と、PC-E650 系統（PC-E650・E500S・U6000）の液晶。</summary>
-    internal static readonly Glass E500Glass = new(12.10, 0.774, 13.08, 1.192, 0.106), E650Glass = new(32.49, 1.253, 6.00, 0.251, 0.287);
+    internal static readonly Glass E500Glass = new(12.10, 0.774, 13.08, 1.192, 0.106);
+    internal static readonly Glass E650Glass = new(32.49, 1.253, 6.00, 0.251, 0.287);
     const int CurveSteps = 1024;
     readonly float[] dark = new float[240 * 32];
     readonly float[] columnShare = new float[240];
@@ -66,75 +70,81 @@ internal sealed class LcdMotion
     static readonly byte[] RealShade = MakeRealShade();
     /// <summary>見える濃さ（光の量。CurveSteps 段）から、描く濃さ（0〜255、ガラスとインクの色を混ぜる割合）への表。</summary>
     static byte[] MakeRealShade() {
-        static double Linear(int c) {
-            double v = c / 255.0;
-            return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+        // sRGB to linear light and back.
+        // sRGB と光の量（リニア）の行き来。
+        static double Linear(int channel) {
+            double value = channel / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
         }
-        static double Encode(double v) => v <= 0.0031308 ? v * 12.92 : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055;
-        static double Light(System.Drawing.Color c) => 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
-        double glass = Light(LcdGlass.Glass), ink = Light(LcdGlass.Ink), e0 = Encode(glass), e1 = Encode(ink);
+        static double Encode(double linear) =>
+            linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.Pow(linear, 1 / 2.4) - 0.055;
+        static double Light(System.Drawing.Color colour) =>
+            0.2126 * Linear(colour.R) + 0.7152 * Linear(colour.G) + 0.0722 * Linear(colour.B);
+        double glass = Light(LcdGlass.Glass), ink = Light(LcdGlass.Ink);
+        double glassEncoded = Encode(glass), inkEncoded = Encode(ink);
         var table = new byte[CurveSteps];
         for (int i = 0; i < CurveSteps; i++) {
-            double d = i / (double)(CurveSteps - 1), mix = (e0 - Encode(glass - d * (glass - ink))) / (e0 - e1);
+            double darkness = i / (double)(CurveSteps - 1);
+            double mix = (glassEncoded - Encode(glass - darkness * (glass - ink))) / (glassEncoded - inkEncoded);
             table[i] = (byte)Math.Clamp(Math.Round(mix * 255), 0, 255);
         }
         return table;
     }
-    /// <summary>点けたまま t 秒たったときの濃さ。</summary>
-    static float Rise(float d, double t, in Glass g) {
-        if (d >= 1 || t <= 0)
-            return d;
-        double x = 1 - d, v;
-        if (Math.Abs(g.Q - 1) < 1e-6)
-            v = x * Math.Exp(-g.A * t);
-        else if (g.Q < 1) {
-            double w = Math.Pow(x, 1 - g.Q) - (1 - g.Q) * g.A * t;
-            v = w > 0 ? Math.Pow(w, 1 / (1 - g.Q)) : 0;
+    /// <summary>点けたまま seconds 秒たったときの濃さ。</summary>
+    static float Rise(float darkness, double seconds, in Glass glass) {
+        if (darkness >= 1 || seconds <= 0)
+            return darkness;
+        double light = 1 - darkness, after;
+        if (Math.Abs(glass.Q - 1) < 1e-6)
+            after = light * Math.Exp(-glass.A * seconds);
+        else if (glass.Q < 1) {
+            double root = Math.Pow(light, 1 - glass.Q) - (1 - glass.Q) * glass.A * seconds;
+            after = root > 0 ? Math.Pow(root, 1 / (1 - glass.Q)) : 0;
         } else
-            v = Math.Pow(Math.Pow(x, 1 - g.Q) + (g.Q - 1) * g.A * t, 1 / (1 - g.Q));
-        return (float)(1 - v);
+            after = Math.Pow(Math.Pow(light, 1 - glass.Q) + (glass.Q - 1) * glass.A * seconds, 1 / (1 - glass.Q));
+        return (float)(1 - after);
     }
-    /// <summary>消したまま t 秒たったときの濃さ。</summary>
-    static float Fall(float d, double t, in Glass g) {
-        if (d <= 0 || t <= 0)
-            return d;
-        if (Math.Abs(g.S - 1) < 1e-6)
-            return (float)(d * Math.Exp(-g.B * t));
-        if (g.S < 1) {
-            double w = Math.Pow(d, 1 - g.S) - (1 - g.S) * g.B * t;
-            return w > 0 ? (float)Math.Pow(w, 1 / (1 - g.S)) : 0;
+    /// <summary>消したまま seconds 秒たったときの濃さ。</summary>
+    static float Fall(float darkness, double seconds, in Glass glass) {
+        if (darkness <= 0 || seconds <= 0)
+            return darkness;
+        if (Math.Abs(glass.S - 1) < 1e-6)
+            return (float)(darkness * Math.Exp(-glass.B * seconds));
+        if (glass.S < 1) {
+            double root = Math.Pow(darkness, 1 - glass.S) - (1 - glass.S) * glass.B * seconds;
+            return root > 0 ? (float)Math.Pow(root, 1 / (1 - glass.S)) : 0;
         }
-        return (float)Math.Pow(Math.Pow(d, 1 - g.S) + (g.S - 1) * g.B * t, 1 / (1 - g.S));
+        return (float)Math.Pow(Math.Pow(darkness, 1 - glass.S) + (glass.S - 1) * glass.B * seconds, 1 / (1 - glass.S));
     }
     /// <summary>実機に近い残像：濃さを、行が選ばれたときの点・消の割合に向けて now までの時間だけ進める。</summary>
     bool SettleReal(double now, byte[] scan, bool e650) {
-        var g = e650 ? E650Glass : E500Glass;
+        var glass = e650 ? E650Glass : E500Glass;
         bool restart = levelAt < 0 || now < levelAt || darkFor650 != e650;
         double dt = restart ? 0 : Math.Min(now - levelAt, 1);
         levelAt = now;
         darkFor650 = e650;
         bool settling = false;
         for (int i = 0; i < dark.Length; i++) {
-            float d = dark[i];
-            int s = scan[i];
+            float darkness = dark[i];
+            int driven = scan[i];
             if (restart) {
-                dark[i] = s / 255f;
+                dark[i] = driven / 255f;
                 continue;
             }
-            if (s == 0 && d == 0 || s == 255 && d == 1)
+            if (driven == 0 && darkness == 0 || driven == 255 && darkness == 1)
                 continue;
             // On for its share of the time, off for the rest, the off time split around the on time.
             // 点けていた割合の時間だけ点け、残りは消す（消す時間はその前後に半分ずつ）。
-            double on = dt * s / 255, off = (dt - on) / 2;
-            d = Fall(Rise(Fall(d, off, g), on, g), off, g);
+            double on = dt * driven / 255, off = (dt - on) / 2;
+            darkness = Fall(Rise(Fall(darkness, off, glass), on, glass), off, glass);
             // Within half a step of the last shade, it is there.
-            if (s == 0 && d < 0.5f / 255)
-                d = 0;
-            else if (s == 255 && d > 1 - 0.5f / 255)
-                d = 1;
+            if (driven == 0 && darkness < 0.5f / 255)
+                darkness = 0;
+            else if (driven == 255 && darkness > 1 - 0.5f / 255)
+                darkness = 1;
             else
                 settling = true;
-            dark[i] = d;
+            dark[i] = darkness;
         }
         for (int x = 0; x < 240; x++) {
             float sum = 0;
@@ -144,12 +154,12 @@ internal sealed class LcdMotion
         }
         for (int i = 0; i < dark.Length; i++) {
             int x = i % 240;
-            float d = dark[i], look = d + (float)g.X * (1 - d) * columnShare[239 - x];
+            float darkness = dark[i];
+            float look = darkness + (float)glass.X * (1 - darkness) * columnShare[239 - x];
             shade[i] = RealShade[(int)(Math.Clamp(look, 0, 1) * (CurveSteps - 1) + 0.5f)];
         }
         return settling;
     }
-    readonly byte[] seen = new byte[240 * 32];
     /// <summary>ドットの濃さを、LCD のドットに向けて now までの時間だけ進める（残像を使わなければ、そのまま写す）。</summary>
     /// <param name="duty">前に読んでから点いていた時間の割合（0〜255）。目指す濃さ。点滅で出す灰色もこれで出る</param>
     /// <param name="scan">前に読んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255。実機に近い残像で使う）</param>
@@ -178,13 +188,14 @@ internal sealed class LcdMotion
         }
         double dt = now - levelAt;
         levelAt = now;
-        float rise = (float)(1 - Math.Exp(-dt / RiseSeconds)), fall = (float)(1 - Math.Exp(-dt / FallSeconds));
+        float rise = (float)(1 - Math.Exp(-dt / RiseSeconds));
+        float fall = (float)(1 - Math.Exp(-dt / FallSeconds));
         bool settling = Slide(now, pixels);
         for (int i = 0; i < pixels.Length; i++) {
-            float target = duty[i] / 255f, l = level[i];
+            float target = duty[i] / 255f, dotLevel = level[i];
             // A dot that moved, and the one it left, change at once: the slide carries the change.
             // A block caught half redrawn at the start of a step keeps its last picture until the rest comes.
-            if (holding[i / 240 / 8 * BlockCols + i % 240 / 8]) {
+            if (holding[BlockOf(i)]) {
                 float was = motionBase[i];
                 level[i] = was;
                 shade[i] = (byte)(was * 255);
@@ -196,16 +207,16 @@ internal sealed class LcdMotion
                 shade[i] = duty[i];
                 continue;
             }
-            if (l == target)
+            if (dotLevel == target)
                 continue;
-            l += (target - l) * (target > l ? rise : fall);
+            dotLevel += (target - dotLevel) * (target > dotLevel ? rise : fall);
             // Within a step of the last shade, it is there.
-            if (MathF.Abs(target - l) < 0.5f / 255)
-                l = target;
+            if (MathF.Abs(target - dotLevel) < 0.5f / 255)
+                dotLevel = target;
             else
                 settling = true;
-            level[i] = l;
-            shade[i] = (byte)(l * 255 + 0.5f);
+            level[i] = dotLevel;
+            shade[i] = (byte)(dotLevel * 255 + 0.5f);
         }
         return settling;
     }
@@ -228,13 +239,13 @@ internal sealed class LcdMotion
     // 動かしたもの（流れる帯。1つおきのドットはどちら向きにも合う）と、消えたドットのとなりに点いたドット
     // （止まった文字の間を流れる星）。長く止まっていたあとの変化や、そうでない変化（文字、1行分のスクロール）は
     // 今までどおり。途中まで描かれ、残りが次のコマに描かれたものは1歩と数える。
-    const int BlockCols = 30, BlockRows = 4, Dots = 240 * 32;
+    const int BlockCols = 30, BlockRows = 4, Blocks = BlockCols * BlockRows, Dots = 240 * 32;
     /// <summary>この時間より近い変化は同じ1歩（描き直しの途中）、この時間より長く止まったあとは動きと見ない。</summary>
     const double JoinSeconds = 0.05, MaxStepSeconds = 0.6;
     static readonly (sbyte X, sbyte Y)[] Moves = [(-1, 0), (1, 0), (0, -1), (0, 1)];
     readonly byte[] motionPrev = new byte[Dots], motionBase = new byte[Dots];
-    readonly double[] blockStart = new double[BlockCols * BlockRows], blockStep = new double[BlockCols * BlockRows];
-    readonly sbyte[] lastSx = new sbyte[BlockCols * BlockRows], lastSy = new sbyte[BlockCols * BlockRows];
+    readonly double[] blockStart = new double[Blocks], blockStep = new double[Blocks];
+    readonly sbyte[] lastSx = new sbyte[Blocks], lastSy = new sbyte[Blocks];
     /// <summary>ドットが点いた（動いて来た）時刻、消えた時刻、消えたドットが動きの元に使われたときの消えた時刻。</summary>
     readonly double[] dotOn = new double[Dots], dotOff = new double[Dots], usedOff = new double[Dots];
     /// <summary>点いているドットが、どちらから動いて来たか（滑り終わっても残す。次の1歩の向きの手がかり）。</summary>
@@ -249,9 +260,11 @@ internal sealed class LcdMotion
     /// <summary>ドットの1歩の見込みの時間と、滑らせる長さ（ドット。1＋持ち越し）。</summary>
     readonly double[] dotPace = new double[Dots];
     readonly float[] slideDist = new float[Dots], remain = new float[Dots];
-    readonly double[] blockPace = new double[BlockCols * BlockRows];
+    /// <summary>新しい1歩の前に、まだ滑っていたドットの残り（ドット）と向き。</summary>
+    readonly sbyte[] remainX = new sbyte[Dots], remainY = new sbyte[Dots];
+    readonly double[] blockPace = new double[Blocks];
     /// <summary>このコマで変わった・動いた・ドットの組が見つかった区画（Slide の中で使う）。</summary>
-    readonly bool[] blockChanged = new bool[BlockCols * BlockRows], blockMoved = new bool[BlockCols * BlockRows], blockPaired = new bool[BlockCols * BlockRows];
+    readonly bool[] blockChanged = new bool[Blocks], blockMoved = new bool[Blocks], blockPaired = new bool[Blocks];
     /// <summary>このコマで、濃さを残像なしで今のドットにするか。</summary>
     readonly bool[] snap = new bool[Dots];
     // A game redraws a moved thing over a frame or two; caught half done, the block is no move yet
@@ -262,7 +275,7 @@ internal sealed class LcdMotion
     // 描かれると前の位置から滑り直していた。リズムよく変わる区画が動きと認められないうちは、動きになるか JoinSeconds が
     // 過ぎるまで前の絵のままにする。
     /// <summary>区画を前の絵のままにしているか。</summary>
-    readonly bool[] holding = new bool[BlockCols * BlockRows];
+    readonly bool[] holding = new bool[Blocks];
     /// <summary>滑っているドットと、描く位置のずれ（ドット）。</summary>
     readonly List<(int Index, float X, float Y)> slides = [];
     /// <summary>ずれが前の呼び出しから変わったか（なら描き直す）。</summary>
@@ -271,6 +284,22 @@ internal sealed class LcdMotion
     internal List<(int Index, float X, float Y)> Slides => slides;
     /// <summary>ずれが前の呼び出しから変わったか（なら描き直す）。</summary>
     internal bool OffsetsChanged => offsetsChanged;
+    /// <summary>ドット i（行×240＋列）のある区画。</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static int BlockOf(int i) => i / 240 / 8 * BlockCols + i % 240 / 8;
+    /// <summary>区画 b の左上のドットの列と行。</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static (int X0, int Y0) BlockCorner(int b) => (b % BlockCols * 8, b / BlockCols * 8);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static bool OnScreen(int x, int y) => x >= 0 && x < 240 && y >= 0 && y < 32;
+    /// <summary>区画 b の左・右・上・下のとなり（この順。画面の外は範囲外の番号か -1）。</summary>
+    static void Neighbours(int b, Span<int> into) {
+        int col = b % BlockCols;
+        into[0] = col > 0 ? b - 1 : -1;
+        into[1] = col < BlockCols - 1 ? b + 1 : -1;
+        into[2] = b - BlockCols;
+        into[3] = b + BlockCols;
+    }
     /// <summary>今の絵から、動きなしで始め直す。</summary>
     void ResetMotion(byte[] pixels) {
         for (int i = 0; i < pixels.Length; i++)
@@ -304,33 +333,49 @@ internal sealed class LcdMotion
         dotOn[i] = start;
         snap[i] = true;
     }
-    /// <summary>新しい1歩の前に、まだ滑っていたドットの残り（ドット）と向き。</summary>
-    readonly sbyte[] remainX = new sbyte[Dots], remainY = new sbyte[Dots];
     /// <summary>前の見込みと今の1歩から、次の1歩の時間を見込む（大きく違えば今の1歩）。</summary>
-    static double Pace(double guess, double gap) => guess > 0 && gap > guess * 0.6 && gap < guess * 1.6 ? (guess + gap) / 2 : gap;
+    static double Pace(double guess, double gap) =>
+        guess > 0 && gap > guess * 0.6 && gap < guess * 1.6 ? (guess + gap) / 2 : gap;
     /// <summary>新しい1歩を見つけ、滑らせているドットのずれを now まで進める。</summary>
     /// <returns>まだ滑っているドットがあるか</returns>
     bool Slide(double now, byte[] pixels) {
         Array.Clear(snap);
-        bool[] changed = blockChanged, moved = blockMoved, paired = blockPaired;
-        Array.Clear(changed);
-        Array.Clear(moved);
-        Array.Clear(paired);
+        Array.Clear(blockChanged);
+        Array.Clear(blockMoved);
+        Array.Clear(blockPaired);
+        if (FindChangedBlocks(now, pixels)) {
+            TakeRemains(now);
+            MarkDotChanges(now, pixels);
+            FindBlockMoves(now, pixels);
+            FollowNeighbourMoves(now, pixels);
+            PairSingleDots(now, pixels);
+            HoldHalfDrawnBlocks(now);
+            for (int i = 0; i < pixels.Length; i++)
+                motionPrev[i] = pixels[i] != 0 ? (byte)1 : (byte)0;
+        }
+        for (int b = 0; b < holding.Length; b++)
+            if (holding[b] && (blockMoved[b] || blockPaired[b] || now - blockStart[b] >= JoinSeconds))
+                holding[b] = false;
+        return UpdateSlides(now, pixels);
+    }
+    /// <summary>変わった区画（と、前の絵のまま待っている区画）に印を付け、新しい1歩の始まりを記す。</summary>
+    /// <returns>印を付けた区画があるか</returns>
+    bool FindChangedBlocks(double now, byte[] pixels) {
         bool any = false;
-        for (int b = 0; b < changed.Length; b++) {
-            int x0 = b % BlockCols * 8, y0 = b / BlockCols * 8;
-            for (int y = y0; y < y0 + 8 && !changed[b]; y++)
+        for (int b = 0; b < Blocks; b++) {
+            var (x0, y0) = BlockCorner(b);
+            for (int y = y0; y < y0 + 8 && !blockChanged[b]; y++)
                 for (int x = x0; x < x0 + 8; x++)
                     if ((pixels[y * 240 + x] != 0 ? 1 : 0) != motionPrev[y * 240 + x]) {
-                        changed[b] = true;
+                        blockChanged[b] = true;
                         break;
                     }
             // A block held for the rest of its step is looked at again, changed or not:
             // a neighbour may have become a move it goes along with.
             // 前の絵のまま待っている区画は、変わっていなくても見直す（となりが動きになり、一緒に動けることがある）。
-            if (!changed[b]) {
+            if (!blockChanged[b]) {
                 if (holding[b] && now - blockStart[b] < JoinSeconds) {
-                    changed[b] = true;
+                    blockChanged[b] = true;
                     any = true;
                 }
                 continue;
@@ -346,188 +391,213 @@ internal sealed class LcdMotion
                     Array.Copy(motionPrev, y * 240 + x0, motionBase, y * 240 + x0, 8);
             }
         }
-        if (any) {
-            // What each sliding dot still had to go, before this step ends the slides.
-            // Taken when a block's step starts; the frames that finish a half-drawn step keep it.
-            // 区画の1歩が始まるコマで取る（描きかけの1歩を描き終えるコマでは、取ったものを使う）。
-            for (int i = 0; i < pixels.Length; i++) {
-                if (blockStart[i / 240 / 8 * BlockCols + i % 240 / 8] != now)
+        return any;
+    }
+    // What each sliding dot still had to go, before this step ends the slides.
+    // Taken when a block's step starts; the frames that finish a half-drawn step keep it.
+    // 区画の1歩が始まるコマで取る（描きかけの1歩を描き終えるコマでは、取ったものを使う）。
+    void TakeRemains(double now) {
+        for (int i = 0; i < Dots; i++) {
+            if (blockStart[BlockOf(i)] != now)
+                continue;
+            remain[i] = 0;
+            remainX[i] = cameX[i];
+            remainY[i] = cameY[i];
+            if (slideStep[i] > 0)
+                remain[i] = slideDist[i] * (float)Math.Clamp(1 - (now - slideStart[i]) / slideStep[i], 0, 1);
+        }
+    }
+    /// <summary>点いた・消えたドットの時刻を記し、そのドットの滑りを止める。</summary>
+    void MarkDotChanges(double now, byte[] pixels) {
+        for (int i = 0; i < pixels.Length; i++) {
+            int lit = pixels[i] != 0 ? 1 : 0;
+            if (lit == motionPrev[i])
+                continue;
+            if (lit != 0) {
+                dotOn[i] = now;
+                cameX[i] = 0;
+                cameY[i] = 0;
+            } else
+                dotOff[i] = now;
+            slideStep[i] = 0;
+        }
+    }
+    // The picture before this step at a dot: the step's start for a block in one, else the last frame.
+    int Old(double now, int x, int y) {
+        if (!OnScreen(x, y))
+            return 0;
+        int b = y / 8 * BlockCols + x / 8;
+        return now - blockStart[b] < JoinSeconds ? motionBase[y * 240 + x] : motionPrev[y * 240 + x];
+    }
+    /// <summary>1歩のあいだに変わった区画のうち、前の絵を1ドット動かしたものを滑らせる。</summary>
+    void FindBlockMoves(double now, byte[] pixels) {
+        Span<int> errors = stackalloc int[4];
+        for (int b = 0; b < Blocks; b++) {
+            if (!blockChanged[b] || blockStep[b] <= 0)
+                continue;
+            var (x0, y0) = BlockCorner(b);
+            int differ = 0;
+            errors.Clear();
+            for (int y = y0; y < y0 + 8; y++)
+                for (int x = x0; x < x0 + 8; x++) {
+                    int lit = pixels[y * 240 + x] != 0 ? 1 : 0;
+                    if (lit != motionBase[y * 240 + x])
+                        differ++;
+                    for (int m = 0; m < 4; m++)
+                        if (lit != Old(now, x - Moves[m].X, y - Moves[m].Y))
+                            errors[m]++;
+                }
+            // Most of the change must be the move. A row of every other dot fits a move
+            // either way: the block's last direction wins a tie.
+            int best = -1;
+            for (int m = 0; m < 4; m++)
+                if (best < 0 || errors[m] < errors[best]
+                    || errors[m] == errors[best] && Moves[m] == (lastSx[b], lastSy[b]))
+                    best = m;
+            if (differ < 2 || errors[best] * 4 > differ)
+                continue;
+            MoveBlock(now, pixels, b, Moves[best].X, Moves[best].Y, blockStart[b], blockPace[b]);
+        }
+    }
+    // A block the moving thing has only just reached was still before, so it has no
+    // step of its own yet: it moves with a neighbour that moved this way, if that
+    // move is what changed in it (else the thing's front would stand while the rest slid).
+    // 動くものが入ったばかりの区画は、それまで止まっていたので自分の1歩がない。となりの区画が動いた向きで
+    // 変化が説明できれば、となりと一緒に滑らせる（そうしないと、先頭だけが止まって残りが滑る）。
+    void FollowNeighbourMoves(double now, byte[] pixels) {
+        Span<int> neighbours = stackalloc int[4];
+        for (int b = 0; b < Blocks; b++) {
+            if (!blockChanged[b] || blockMoved[b])
+                continue;
+            var (x0, y0) = BlockCorner(b);
+            Neighbours(b, neighbours);
+            foreach (int nb in neighbours) {
+                if (nb < 0 || nb >= Blocks || !blockMoved[nb] || nb == b)
                     continue;
-                remain[i] = 0;
-                remainX[i] = cameX[i];
-                remainY[i] = cameY[i];
-                if (slideStep[i] > 0)
-                    remain[i] = slideDist[i] * (float)Math.Clamp(1 - (now - slideStart[i]) / slideStep[i], 0, 1);
-            }
-            for (int i = 0; i < pixels.Length; i++) {
-                int v = pixels[i] != 0 ? 1 : 0;
-                if (v == motionPrev[i])
-                    continue;
-                if (v != 0) {
-                    dotOn[i] = now;
-                    cameX[i] = 0;
-                    cameY[i] = 0;
-                } else
-                    dotOff[i] = now;
-                slideStep[i] = 0;
-            }
-            // The picture before this step at a dot: the step's start for a block in one, else the last frame.
-            int Old(int x, int y) {
-                if (x < 0 || x >= 240 || y < 0 || y >= 32)
-                    return 0;
-                int b = y / 8 * BlockCols + x / 8;
-                return now - blockStart[b] < JoinSeconds ? motionBase[y * 240 + x] : motionPrev[y * 240 + x];
-            }
-            Span<int> errors = stackalloc int[4];
-            for (int b = 0; b < changed.Length; b++) {
-                if (!changed[b] || blockStep[b] <= 0)
-                    continue;
-                int x0 = b % BlockCols * 8, y0 = b / BlockCols * 8, differ = 0;
-                errors.Clear();
+                sbyte sx = lastSx[nb], sy = lastSy[nb];
+                int differ = 0, wrong = 0;
                 for (int y = y0; y < y0 + 8; y++)
                     for (int x = x0; x < x0 + 8; x++) {
-                        int v = pixels[y * 240 + x] != 0 ? 1 : 0;
-                        if (v != motionBase[y * 240 + x])
+                        int lit = pixels[y * 240 + x] != 0 ? 1 : 0;
+                        if (lit != motionBase[y * 240 + x])
                             differ++;
-                        for (int m = 0; m < 4; m++)
-                            if (v != Old(x - Moves[m].X, y - Moves[m].Y))
-                                errors[m]++;
+                        if (lit != Old(now, x - sx, y - sy))
+                            wrong++;
                     }
-                // Most of the change must be the move. A row of every other dot fits a move either way: the block's last direction wins a tie.
-                int best = -1;
-                for (int m = 0; m < 4; m++)
-                    if (best < 0 || errors[m] < errors[best] || errors[m] == errors[best] && Moves[m] == (lastSx[b], lastSy[b]))
-                        best = m;
-                if (differ < 2 || errors[best] * 4 > differ)
+                if (differ < 1 || wrong * 4 > differ)
                     continue;
-                MoveBlock(b, Moves[best].X, Moves[best].Y, blockStart[b], blockPace[b]);
+                MoveBlock(now, pixels, b, sx, sy, blockStart[nb], blockPace[nb]);
+                break;
             }
-            // A block the moving thing has only just reached was still before, so it has no
-            // step of its own yet: it moves with a neighbour that moved this way, if that
-            // move is what changed in it (else the thing's front would stand while the rest slid).
-            // 動くものが入ったばかりの区画は、それまで止まっていたので自分の1歩がない。となりの区画が動いた向きで
-            // 変化が説明できれば、となりと一緒に滑らせる（そうしないと、先頭だけが止まって残りが滑る）。
-            for (int b = 0; b < changed.Length; b++) {
-                if (!changed[b] || moved[b])
+        }
+    }
+    /// <summary>区画 b の1歩を、向き (sx, sy) の動きとして滑らせる。</summary>
+    void MoveBlock(double now, byte[] pixels, int b, sbyte sx, sbyte sy, double start, double pace) {
+        var (x0, y0) = BlockCorner(b);
+        lastSx[b] = sx;
+        lastSy[b] = sy;
+        blockMoved[b] = true;
+        for (int y = y0; y < y0 + 8; y++)
+            for (int x = x0; x < x0 + 8; x++) {
+                int i = y * 240 + x;
+                snap[i] = true;
+                // A dot that came along with the move slides; so does one that is new in
+                // this step (the band's newest dot, entering at its end), so it does not
+                // stand at its place beside its neighbour still on the way. A dot that
+                // stays (lit before and now, with nothing behind it) does not move.
+                // 動きと一緒に来たドットは滑らせる。この1歩で新しく点いたドット（帯の端に入ってくる新しいドット）も
+                // 同じく滑らせる（途中のとなりのドットの横に、先に着いて並ばないように）。前から点いていて、
+                // 後ろに何もないドット（止まったもの）は動かさない。
+                if (pixels[i] == 0 || Old(now, x - sx, y - sy) == 0 && motionBase[i] != 0)
                     continue;
-                int x0 = b % BlockCols * 8, y0 = b / BlockCols * 8, col = b % BlockCols;
-                foreach (int nb in (int[])[col > 0 ? b - 1 : -1, col < BlockCols - 1 ? b + 1 : -1, b - BlockCols, b + BlockCols]) {
-                    if (nb < 0 || nb >= changed.Length || !moved[nb] || nb == b)
-                        continue;
-                    sbyte sx = lastSx[nb], sy = lastSy[nb];
-                    int differ = 0, wrong = 0;
-                    for (int y = y0; y < y0 + 8; y++)
-                        for (int x = x0; x < x0 + 8; x++) {
-                            int v = pixels[y * 240 + x] != 0 ? 1 : 0;
-                            if (v != motionBase[y * 240 + x])
-                                differ++;
-                            if (v != Old(x - sx, y - sy))
-                                wrong++;
-                        }
-                    if (differ < 1 || wrong * 4 > differ)
-                        continue;
-                    MoveBlock(b, sx, sy, blockStart[nb], blockPace[nb]);
+                int qx = x - sx, qy = y - sy;
+                int behind = OnScreen(qx, qy) ? qy * 240 + qx : -1;
+                StartSlide(i, sx, sy, start, pace, behind);
+                if (OnScreen(qx, qy) && pixels[qy * 240 + qx] == 0)
+                    usedOff[qy * 240 + qx] = dotOff[qy * 240 + qx];
+            }
+    }
+    // Single dots: one that came on lately beside one that went off lately, not yet taken.
+    void PairSingleDots(double now, byte[] pixels) {
+        for (int i = 0; i < pixels.Length; i++) {
+            if (pixels[i] == 0 || now - dotOn[i] >= JoinSeconds || slideStep[i] > 0)
+                continue;
+            if (cameX[i] != 0 || cameY[i] != 0)
+                continue;
+            int x = i % 240, y = i / 240;
+            if (blockMoved[y / 8 * BlockCols + x / 8])
+                continue;
+            int found = -1, count = 0;
+            double start = 0, step = 0;
+            bool agrees = false;
+            for (int m = 0; m < 4; m++) {
+                int qx = x - Moves[m].X, qy = y - Moves[m].Y;
+                if (!OnScreen(qx, qy))
+                    continue;
+                int q = qy * 240 + qx;
+                if (pixels[q] != 0 || now - dotOff[q] >= JoinSeconds || usedOff[q] == dotOff[q])
+                    continue;
+                // The step is from when the dot it left got there.
+                double stepStart = Math.Min(dotOn[i], dotOff[q]), gap = stepStart - dotOn[q];
+                if (gap < JoinSeconds || gap > MaxStepSeconds)
+                    continue;
+                count++;
+                // Two ways to have come: the way that dot came before.
+                bool same = Moves[m] == (cameX[q], cameY[q]);
+                if (found < 0 || same) {
+                    found = m;
+                    start = stepStart;
+                    step = Pace(dotPace[q], gap);
+                    agrees = same;
+                }
+            }
+            if (found < 0 || count > 1 && !agrees)
+                continue;
+            int from = (y - Moves[found].Y) * 240 + x - Moves[found].X;
+            StartSlide(i, Moves[found].X, Moves[found].Y, start, step, from);
+            usedOff[from] = dotOff[from];
+            snap[from] = true;
+            blockPaired[y / 8 * BlockCols + x / 8] = true;
+        }
+    }
+    /// <summary>1歩の途中で、まだ動きと認められない区画を前の絵のままにする。</summary>
+    void HoldHalfDrawnBlocks(double now) {
+        for (int b = 0; b < Blocks; b++) {
+            bool stillStepping = blockStep[b] > 0 && now - blockStart[b] < JoinSeconds;
+            if (blockChanged[b] && !blockMoved[b] && !blockPaired[b] && stillStepping)
+                holding[b] = true;
+        }
+        // A block still before, beside one held or moving (a moving thing's front reaching
+        // it in a half-drawn frame), waits with it rather than showing its part at once.
+        // 止まっていた区画も、となりが待っているか動いているなら一緒に待つ（描きかけのコマで、動くものの先頭が入ってきたとき）。
+        Span<int> neighbours = stackalloc int[4];
+        for (int b = 0; b < Blocks; b++) {
+            if (!blockChanged[b] || blockMoved[b] || blockPaired[b] || holding[b])
+                continue;
+            if (now - blockStart[b] >= JoinSeconds)
+                continue;
+            Neighbours(b, neighbours);
+            foreach (int nb in neighbours)
+                if (nb >= 0 && nb < holding.Length && (holding[nb] || blockMoved[nb])) {
+                    holding[b] = true;
                     break;
                 }
-            }
-            /// <summary>区画 b の1歩を、向き (sx, sy) の動きとして滑らせる。</summary>
-            void MoveBlock(int b, sbyte sx, sbyte sy, double start, double pace) {
-                int x0 = b % BlockCols * 8, y0 = b / BlockCols * 8;
-                lastSx[b] = sx;
-                lastSy[b] = sy;
-                moved[b] = true;
-                for (int y = y0; y < y0 + 8; y++)
-                    for (int x = x0; x < x0 + 8; x++) {
-                        int i = y * 240 + x;
-                        snap[i] = true;
-                        // A dot that came along with the move slides; so does one that is new in
-                        // this step (the band's newest dot, entering at its end), so it does not
-                        // stand at its place beside its neighbour still on the way. A dot that
-                        // stays (lit before and now, with nothing behind it) does not move.
-                        // 動きと一緒に来たドットは滑らせる。この1歩で新しく点いたドット（帯の端に入ってくる新しいドット）も
-                        // 同じく滑らせる（途中のとなりのドットの横に、先に着いて並ばないように）。前から点いていて、
-                        // 後ろに何もないドット（止まったもの）は動かさない。
-                        if (pixels[i] == 0 || Old(x - sx, y - sy) == 0 && motionBase[i] != 0)
-                            continue;
-                        int behind = x - sx >= 0 && x - sx < 240 && y - sy >= 0 && y - sy < 32 ? (y - sy) * 240 + x - sx : -1;
-                        StartSlide(i, sx, sy, start, pace, behind);
-                        int qx = x - sx, qy = y - sy;
-                        if (qx >= 0 && qx < 240 && qy >= 0 && qy < 32 && pixels[qy * 240 + qx] == 0)
-                            usedOff[qy * 240 + qx] = dotOff[qy * 240 + qx];
-                    }
-            }
-            // Single dots: one that came on lately beside one that went off lately, not yet taken.
-            for (int i = 0; i < pixels.Length; i++) {
-                if (pixels[i] == 0 || now - dotOn[i] >= JoinSeconds || slideStep[i] > 0 || cameX[i] != 0 || cameY[i] != 0)
-                    continue;
-                int x = i % 240, y = i / 240;
-                if (moved[y / 8 * BlockCols + x / 8])
-                    continue;
-                int found = -1, count = 0;
-                double start = 0, step = 0;
-                bool agrees = false;
-                for (int m = 0; m < 4; m++) {
-                    int qx = x - Moves[m].X, qy = y - Moves[m].Y;
-                    if (qx < 0 || qx >= 240 || qy < 0 || qy >= 32)
-                        continue;
-                    int q = qy * 240 + qx;
-                    if (pixels[q] != 0 || now - dotOff[q] >= JoinSeconds || usedOff[q] == dotOff[q])
-                        continue;
-                    // The step is from when the dot it left got there.
-                    double s = Math.Min(dotOn[i], dotOff[q]), gap = s - dotOn[q];
-                    if (gap < JoinSeconds || gap > MaxStepSeconds)
-                        continue;
-                    count++;
-                    // Two ways to have come: the way that dot came before.
-                    bool same = Moves[m] == (cameX[q], cameY[q]);
-                    if (found < 0 || same) {
-                        found = m;
-                        start = s;
-                        step = Pace(dotPace[q], gap);
-                        agrees = same;
-                    }
-                }
-                if (found < 0 || count > 1 && !agrees)
-                    continue;
-                int from = (y - Moves[found].Y) * 240 + x - Moves[found].X;
-                StartSlide(i, Moves[found].X, Moves[found].Y, start, step, from);
-                usedOff[from] = dotOff[from];
-                snap[from] = true;
-                paired[y / 8 * BlockCols + x / 8] = true;
-            }
-            for (int b = 0; b < changed.Length; b++)
-                if (changed[b] && !moved[b] && !paired[b] && blockStep[b] > 0 && now - blockStart[b] < JoinSeconds)
-                    holding[b] = true;
-            // A block still before, beside one held or moving (a moving thing's front reaching
-            // it in a half-drawn frame), waits with it rather than showing its part at once.
-            // 止まっていた区画も、となりが待っているか動いているなら一緒に待つ（描きかけのコマで、動くものの先頭が入ってきたとき）。
-            for (int b = 0; b < changed.Length; b++) {
-                if (!changed[b] || moved[b] || paired[b] || holding[b] || now - blockStart[b] >= JoinSeconds)
-                    continue;
-                int col = b % BlockCols;
-                foreach (int nb in (int[])[col > 0 ? b - 1 : -1, col < BlockCols - 1 ? b + 1 : -1, b - BlockCols, b + BlockCols])
-                    if (nb >= 0 && nb < holding.Length && (holding[nb] || moved[nb])) {
-                        holding[b] = true;
-                        break;
-                    }
-            }
-            for (int i = 0; i < pixels.Length; i++)
-                motionPrev[i] = pixels[i] != 0 ? (byte)1 : (byte)0;
         }
-        for (int b = 0; b < holding.Length; b++)
-            if (holding[b] && (moved[b] || paired[b] || now - blockStart[b] >= JoinSeconds))
-                holding[b] = false;
+    }
+    /// <summary>滑っているドットのずれを now まで進め、着いたものを外す。</summary>
+    /// <returns>まだ滑っているドットがあるか</returns>
+    bool UpdateSlides(double now, byte[] pixels) {
         bool was = slides.Count > 0;
         slides.Clear();
         for (int i = 0; i < pixels.Length; i++) {
             if (slideStep[i] <= 0)
                 continue;
-            double f = (now - slideStart[i]) / slideStep[i];
-            if (pixels[i] == 0 || f >= 1) {
+            double progress = (now - slideStart[i]) / slideStep[i];
+            if (pixels[i] == 0 || progress >= 1) {
                 slideStep[i] = 0;
                 continue;
             }
-            float left = (float)(1 - Math.Max(0, f));
+            float left = (float)(1 - Math.Max(0, progress));
             slides.Add((i, -cameX[i] * left * slideDist[i], -cameY[i] * left * slideDist[i]));
             snap[i] = true;
         }

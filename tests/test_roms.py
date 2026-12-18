@@ -17,10 +17,13 @@ import unittest
 from rom_harness import Emulator, ROOT
 from test_hardware import has_three
 
+# The image sizes taken: a 256KB main ROM, the same with its 16-byte SAVEM header, and a 384KB set.
+# 試すイメージの大きさ：256KB の本体 ROM、16 バイトの SAVEM ヘッダー付きのもの、384KB の組。
+ROM_SIZES = (256 * 1024, 256 * 1024 + 16, 384 * 1024)
 ROMS = sorted(
-    p
-    for p in (ROOT / 'app' / 'rom').iterdir()
-    if p.suffix.lower() in ('.rom', '.bin') and p.stat().st_size in (256 * 1024, 256 * 1024 + 16, 384 * 1024)
+    path
+    for path in (ROOT / 'app' / 'rom').iterdir()
+    if path.suffix.lower() in ('.rom', '.bin') and path.stat().st_size in ROM_SIZES
 )
 
 
@@ -64,7 +67,8 @@ class RomTests(unittest.TestCase):
             # E500S's (model code 3, the last byte but 14) with 32KB, as the E500's.
             # E650・U6000 の 384KB の ROM は標準で 64KB、E500S（機種コード 3）は E500 と同じ 32KB。
             data = rom.read_bytes()
-            e = Emulator(rom=rom, ram=64 if len(data) == 384 * 1024 and data[-15] != 3 else 32, disk=disk)
+            has_64kb = len(data) == 384 * 1024 and data[-15] != 3
+            e = Emulator(rom=rom, ram=64 if has_64kb else 32, disk=disk)
             try:
                 e.run(10240000)
                 shot('1-start')

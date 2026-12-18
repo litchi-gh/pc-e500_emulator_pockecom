@@ -50,10 +50,13 @@ public:
     /// 状態のビット。1：接続中、2：書き込み禁止、4：通信中（自分のコードを受け付けてから。
     /// 音などのコードが転送に割り込んでいる間も含む）、8：エラー、16：今は状態保存できない。
     int status() const {
+        if (!mounted)
+            return 0;
+        // A code going by counts as the phase it cut into.
+        // 通り過ぎているコードの間は、割り込まれた段階で数える。
         Phase at = phase == Device || phase == Selected ? code.resume : phase;
-        return mounted ? (1 | (readOnly ? 2 : 0) | (at >= SelectedAck ? 4 : 0) | (error ? 8 : 0) |
-                          (!canSnapshot() ? 16 : 0))
-                       : 0;
+        bool busy = at >= SelectedAck;
+        return 1 | (readOnly ? 2 : 0) | (busy ? 4 : 0) | (error ? 8 : 0) | (!canSnapshot() ? 16 : 0);
     }
     /// トレース（コマンドとエラーの記録）を文字列で取り出す。記録は消さない。
     /// @return 書き込んだバイト数（終端の 0 を除く）
@@ -155,4 +158,31 @@ private:
     void flush(File &file);
     /// 開いているファイルの書きかけをすべて書き出す（失敗はトレースに残す）。
     void flushAll();
+    /// フォルダ内の、ディスクの 8.3 形式の名前になるファイルの名前（大文字、フォルダの順）。
+    std::vector<std::string> diskNames() const;
+    /// パケットのファイル番号（#2〜#7）で開いているファイル。開いていなければ例外。
+    File &openFile(const std::vector<uint8_t> &data);
+    /// トレースにコマンドの番号とパケットの先頭を書く。
+    void noteCommand(int cmd, const std::vector<uint8_t> &data);
+    /// command の各コマンド。data はチェックサムを除いたパケットで、戻り値は ROM へ返す応答（エラーは例外）。
+    std::vector<uint8_t> commandOpen(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandClose(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandFiles(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandNextFile(bool forward);
+    std::vector<uint8_t> commandInit();
+    std::vector<uint8_t> commandKill(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandNameCopy(const std::vector<uint8_t> &data, bool rename);
+    std::vector<uint8_t> commandSet(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandLoad(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandLoadBody();
+    std::vector<uint8_t> commandLoadText();
+    std::vector<uint8_t> commandSave(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandSaveSize(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandSaveData(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandSaveText(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandPrint(const std::vector<uint8_t> &data);
+    std::vector<uint8_t> commandPrintData(std::vector<uint8_t> data);
+    std::vector<uint8_t> commandInput(const std::vector<uint8_t> &data, bool wholeRest);
+    /// 応答を返し終えた：続きのパケットを待つコマンドなら受信へ、そうでなければ待機へ戻る。
+    void finishTransmit(uint64_t now);
 };

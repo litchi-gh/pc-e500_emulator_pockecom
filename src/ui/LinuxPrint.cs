@@ -45,12 +45,19 @@ internal sealed class LinePrinter : IPrintOut
                 }
         } catch (Exception) { }
         try {
-            using var p = Process.Start(new ProcessStartInfo("lpstat", "-e") { RedirectStandardOutput = true, RedirectStandardError = true });
-            if (p is not null) {
-                string text = p.StandardOutput.ReadToEnd();
-                if (p.WaitForExit(5000))
-                    foreach (string name in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            var lpstatStart = new ProcessStartInfo("lpstat", "-e") {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var lpstat = Process.Start(lpstatStart);
+            if (lpstat is not null) {
+                string text = lpstat.StandardOutput.ReadToEnd();
+                if (lpstat.WaitForExit(5000)) {
+                    var split = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
+                    var names = text.Split('\n', split);
+                    foreach (string name in names)
                         found.Add(new(PrintTarget.Windows, name, name));
+                }
             }
         } catch (Exception) { }
         return found;
@@ -66,7 +73,11 @@ internal sealed class LinePrinter : IPrintOut
     /// <summary>送り先を変える（前の送り先にたまった分は先に出す）。</summary>
     public void Select(PrintTarget? next) {
         target = next;
-        Post(() => { Settle(); current = next; Status = next is null ? L.T("送り先なし", "No printer") : L.T("待機中: ", "Ready: ") + next.Label; });
+        Post(() => {
+            Settle();
+            current = next;
+            Status = next is null ? L.T("送り先なし", "No printer") : L.T("待機中: ", "Ready: ") + next.Label;
+        });
     }
     /// <summary>印字された1行を送る（送り先がなければ何もしない）。</summary>
     public void Line(byte[] line, byte[] font) {
@@ -77,14 +88,21 @@ internal sealed class LinePrinter : IPrintOut
     public void Sheet(IReadOnlyList<byte[]> lines, byte[] font) {
         byte[][] copy = [.. lines];
         if (copy.Length > 0)
-            Post(() => { Settle(); Send(copy, font); Settle(); });
+            Post(() => {
+                Settle();
+                Send(copy, font);
+                Settle();
+            });
     }
     /// <summary>たまった分をすぐに出し、終わるまで待つ（終了のため）。</summary>
     public bool Flush(int timeout) {
         if (target is null)
             return true;
         using var done = new ManualResetEventSlim();
-        return Post(() => { Settle(); done.Set(); }) && done.Wait(timeout);
+        return Post(() => {
+            Settle();
+            done.Set();
+        }) && done.Wait(timeout);
     }
     void Run() {
         try {
@@ -93,7 +111,8 @@ internal sealed class LinePrinter : IPrintOut
                     work();
                 else if ((unfed || job.Count > 0) && (DateTime.UtcNow - last).TotalMilliseconds >= IdleMs)
                     Settle();
-                if (job.Count >= JobLines || (job.Count > 0 && (DateTime.UtcNow - jobStarted).TotalSeconds >= JobSeconds))
+                bool jobFull = job.Count >= JobLines;
+                if (jobFull || (job.Count > 0 && (DateTime.UtcNow - jobStarted).TotalSeconds >= JobSeconds))
                     Settle();
             }
         } catch (InvalidOperationException) { }
@@ -116,13 +135,17 @@ internal sealed class LinePrinter : IPrintOut
                 device.Write(ThermalRaster.Reset);
             }
             foreach (var line in lines) {
-                device.Write(font.Length > 0 ? ThermalRaster.Line(line, font) : [.. line.Select(b => b is >= 0x20 and < 0x7f ? b : (byte)' '), (byte)'\n']);
+                device.Write(font.Length > 0 ? ThermalRaster.Line(line, font) : ThermalRaster.PlainText(line));
                 device.Flush();
                 sent++;
             }
             unfed = true;
             Status = L.T($"印字しました（{sent}行）: ", $"Printed ({sent} lines): ") + current.Label;
-        } catch (Exception ex) { Fail(ex); unfed = false; Drop(); }
+        } catch (Exception ex) {
+            Fail(ex);
+            unfed = false;
+            Drop();
+        }
     }
     void Drop() {
         try {
@@ -130,13 +153,25 @@ internal sealed class LinePrinter : IPrintOut
         } catch (Exception) { }
         device = null;
     }
+    /// <summary>USB のプリンタは紙を送って手放し、CUPS のプリンタにはたまった行を1つの仕事として出す。</summary>
     void Settle() {
+        FeedAndRelease();
+        PrintJob();
+    }
+    void FeedAndRelease() {
         try {
             if (device is not null && unfed) {
                 device.Write(ThermalRaster.Feed(ThermalRaster.FeedDots));
                 device.Flush();
             }
-        } catch (Exception ex) { Fail(ex); } finally { unfed = false; Drop(); }
+        } catch (Exception ex) {
+            Fail(ex);
+        } finally {
+            unfed = false;
+            Drop();
+        }
+    }
+    void PrintJob() {
         if (job.Count == 0 || current is not { Kind: PrintTarget.Windows } printer)
             return;
         var lines = job.ToArray();
@@ -144,22 +179,29 @@ internal sealed class LinePrinter : IPrintOut
         string file = Path.Combine(Path.GetTempPath(), "pc-e500-" + Guid.NewGuid().ToString("N") + ".pbm");
         try {
             // The thermal printer's picture of the lines, at its own 203 dpi: a character is 2 mm wide.
-            using (var f = File.Create(file)) {
-                f.Write(Encoding.ASCII.GetBytes($"P4\n{ThermalRaster.Dots} {lines.Length * ThermalRaster.LineDots}\n"));
+            using (var pbm = File.Create(file)) {
+                int height = lines.Length * ThermalRaster.LineDots;
+                pbm.Write(Encoding.ASCII.GetBytes($"P4\n{ThermalRaster.Dots} {height}\n"));
                 foreach (var line in lines)
-                    f.Write(ThermalRaster.Rows(line, jobFont));
+                    pbm.Write(ThermalRaster.Rows(line, jobFont));
             }
             var start = new ProcessStartInfo("lp") { RedirectStandardError = true, RedirectStandardOutput = true };
-            foreach (string a in (string[])["-d", printer.Id, "-t", "CE-126P", "-o", "ppi=203", file])
-                start.ArgumentList.Add(a);
-            using var p = Process.Start(start)!;
-            string error = p.StandardError.ReadToEnd();
-            p.WaitForExit(30000);
-            if (p.ExitCode != 0)
+            foreach (string arg in (string[])["-d", printer.Id, "-t", "CE-126P", "-o", "ppi=203", file])
+                start.ArgumentList.Add(arg);
+            using var lp = Process.Start(start)!;
+            string error = lp.StandardError.ReadToEnd();
+            lp.WaitForExit(30000);
+            if (lp.ExitCode != 0)
                 throw new IOException(error.Trim());
             sent += lines.Length;
             Status = L.T($"印刷しました（{lines.Length}行）: ", $"Printed ({lines.Length} lines): ") + printer.Label;
-        } catch (Exception ex) { Fail(ex); } finally { try { File.Delete(file); } catch (Exception) { } }
+        } catch (Exception ex) {
+            Fail(ex);
+        } finally {
+            try {
+                File.Delete(file);
+            } catch (Exception) { }
+        }
     }
     void Fail(Exception ex) => Status = L.T("印刷できません: ", "Could not print: ") + ex.Message;
     public void Dispose() {

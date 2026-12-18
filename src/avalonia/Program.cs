@@ -9,14 +9,23 @@ namespace PokeCom;
 /// <summary>Avalonia 版（Windows・Ubuntu 向け）の入口。</summary>
 internal static class Program
 {
-    /// <summary>起動の引数（ROM、--shot ファイル、--script ファイル、--smoke-test ROM 出力先、--manual-shots ROM 出力先 [ja|en] [Light|Dark]、--open-folder [rom]）。</summary>
+    /// <summary>
+    /// 起動の引数（ROM、--shot ファイル、--script ファイル、--smoke-test ROM 出力先、
+    /// --manual-shots ROM 出力先 [ja|en] [Light|Dark]、--open-folder [rom]）。
+    /// </summary>
     internal static string[] Args = [];
     // As the WinForms program did: the tests and --shot draw in the light theme, the manual's pictures in the
     // one given (light when left out). --script keeps the one saved.
     // WinForms 版と同じく、試験と --shot はライト、マニュアルの画像は指定したテーマ（省けばライト）で描く。--script は保存したテーマのまま。
     /// <summary>試験の起動のテーマ（"Light" か "Dark"。試験でなければ null）。</summary>
-    internal static string? TestTheme() => Args.Length > 2 && Args[0] == "--manual-shots" ? (Args.Length > 4 && Args[4].Equals("Dark", StringComparison.OrdinalIgnoreCase) ? "Dark" : "Light")
-        : Args.Length > 2 && Args[0] == "--smoke-test" || Given("--shot") ? "Light" : null;
+    internal static string? TestTheme() {
+        bool hasJob = Args.Length > 2;
+        if (hasJob && Args[0] == "--manual-shots")
+            return Args.Length > 4 && Args[4].Equals("Dark", StringComparison.OrdinalIgnoreCase) ? "Dark" : "Light";
+        if (hasJob && Args[0] == "--smoke-test" || Given("--shot"))
+            return "Light";
+        return null;
+    }
     // As MainWindow reads them: --shot and --script count only with the file after them.
     // MainWindow と同じ読み方：--shot と --script は、後ろにファイルがあるときだけ数える。
     /// <summary>name の後ろに値が続くか。</summary>
@@ -25,7 +34,8 @@ internal static class Program
         return i >= 0 && i + 1 < Args.Length;
     }
     /// <summary>試験の起動か（--shot・--script・--smoke-test・--manual-shots。設定と自動保存を書かない）。</summary>
-    internal static bool Testing => Given("--shot") || Given("--script") || Args.Length > 2 && Args[0] is "--smoke-test" or "--manual-shots";
+    internal static bool Testing =>
+        Given("--shot") || Given("--script") || Args.Length > 2 && Args[0] is "--smoke-test" or "--manual-shots";
     /// <summary>データのフォルダを使う権利（もう動いているものがあれば null。テストの起動では取らない）。</summary>
     internal static IDisposable? Hold;
     /// <summary>ほかのものが同じデータのフォルダで動いている。</summary>
@@ -42,7 +52,16 @@ internal static class Program
                 try {
                     AppFolders.Open(args.Length > 1 ? args[1] : "");
                     return 0;
-                } catch (Exception ex) { L.Set(L.Default); Failure = L.T("データのフォルダを開けませんでした。\n", "The data folder could not be opened.\n") + ex.Message; Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+                } catch (Exception ex) {
+                    // The window that tells it is shown by App, below.
+                    // 知らせる窓は、このあと App が出す。
+                    L.Set(L.Default);
+                    Failure = L.T(
+                        "データのフォルダを開けませんでした。\n",
+                        "The data folder could not be opened.\n") + ex.Message;
+                    Console.Error.WriteLine(ex);
+                    Environment.ExitCode = 1;
+                }
             } else if (!Testing) {
                 Hold = AppFolders.Hold(AppFolders.Data(AppFolders.Program()));
                 Busy = Hold is null;
@@ -83,7 +102,8 @@ internal sealed class App : Application
                     return;
                 telling = true;
                 try {
-                    await Ask.Message(owner, L.T("思いがけないエラーが起きました。\n", "An unexpected error occurred.\n") + e.Exception.Message);
+                    string text = L.T("思いがけないエラーが起きました。\n", "An unexpected error occurred.\n");
+                    await Ask.Message(owner, text + e.Exception.Message);
                 } catch (Exception) { } finally { telling = false; }
             };
             Avalonia.Controls.Window? main = null;
@@ -92,19 +112,37 @@ internal sealed class App : Application
                 // 起動できないときはわけを見せる（ウィンドウのプログラムには、書き出すコンソールがない）。
                 try {
                     main = new MainWindow(Program.Args);
-                } catch (Exception ex) { L.Set(L.Default); notice = L.T("起動できませんでした。\n", "The emulator could not start.\n") + ex.Message; Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+                } catch (Exception ex) {
+                    L.Set(L.Default);
+                    notice = L.T("起動できませんでした。\n", "The emulator could not start.\n") + ex.Message;
+                    Console.Error.WriteLine(ex);
+                    Environment.ExitCode = 1;
+                }
             // The lifetime sets Environment.ExitCode to its own code (0) on the way out: a test's failure is passed on.
             // ライフタイムは終わるときに Environment.ExitCode を自分のコード（0）にする。試験の失敗はここで引き継ぐ。
-            desktop.Exit += (_, e) => { if (e.ApplicationExitCode == 0) e.ApplicationExitCode = Environment.ExitCode; };
+            desktop.Exit += (_, e) => {
+                if (e.ApplicationExitCode == 0)
+                    e.ApplicationExitCode = Environment.ExitCode;
+            };
             // A test run that could not start ends at once, as failed: nobody is there to close the notice.
             // 起動できなかった試験はすぐ失敗で終える（知らせを閉じる人がいない）。
             if (main is null && Program.Testing)
                 Dispatcher.UIThread.Post(() => desktop.Shutdown(1));
-            desktop.MainWindow = main ?? new Avalonia.Controls.Window {
-                Title = "PC-E500", SizeToContent = Avalonia.Controls.SizeToContent.WidthAndHeight, CanResize = false,
-                Content = new Avalonia.Controls.TextBlock { Text = notice, Margin = new Thickness(24), MaxWidth = 460, TextWrapping = Avalonia.Media.TextWrapping.Wrap }
-            };
+            desktop.MainWindow = main ?? NoticeWindow(notice);
         }
         base.OnFrameworkInitializationCompleted();
     }
+
+    /// <summary>メインウィンドウの代わりに、起動できないわけだけを見せる窓。</summary>
+    static Avalonia.Controls.Window NoticeWindow(string? notice) => new() {
+        Title = "PC-E500",
+        SizeToContent = Avalonia.Controls.SizeToContent.WidthAndHeight,
+        CanResize = false,
+        Content = new Avalonia.Controls.TextBlock {
+            Text = notice,
+            Margin = new Thickness(24),
+            MaxWidth = 460,
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap
+        }
+    };
 }

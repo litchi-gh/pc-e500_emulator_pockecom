@@ -31,7 +31,7 @@ public:
     /// プリンタが出している ACK 信号（11ピンの ACK は各機器のワイヤード OR）。
     bool ack = false;
     // External cassette remote output. CPU reset/snapshots do not rewind it;
-    // only a complete10h/00h device code or disconnection changes the motor.
+    // only a complete 10h/00h device code or disconnection changes the motor.
     bool remoteMotor = false;
     /// CPU の命令ごとに呼ばれ、バスの信号の変化を処理する。
     /// @param now  CPU のサイクル数（タイムアウトの判定に使う）
@@ -50,7 +50,10 @@ public:
     // Bit 0: connected. Bit 1: busy on the bus - taking the bits of a code (any
     // device's) or a line's bytes; not while XOUT waits for a first bit.
     /// 状態のビット。bit 0：接続中。bit 1：デバイスコードのビットか行のバイトを受け取り中。
-    int status() const { return connected ? (1 | (phase == Data || (phase == Device && !code.waiting()) ? 2 : 0)) : 0; }
+    int status() const {
+        bool receiving = phase == Data || (phase == Device && !code.waiting());
+        return connected ? (1 | (receiving ? 2 : 0)) : 0;
+    }
     // Where the printer is on the bus, carried in a snapshot so that one taken
     // mid-code or mid-line resumes the ROM's driver against a printer that
     // remembers where it was.

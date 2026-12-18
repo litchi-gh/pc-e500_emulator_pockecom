@@ -21,7 +21,10 @@ internal static partial class Keyboard
         ["OFF","ON/BRK","","","","","",""]
     ];
     /// <summary>キーの名前からキーコード（行×8＋ビット）を引く表。</summary>
-    internal static readonly Dictionary<string, int> Codes = Matrix.SelectMany((r, i) => r.Select((s, j) => (s, n: i * 8 + j))).Where(x => x.s != "").ToDictionary(x => x.s, x => x.n);
+    internal static readonly Dictionary<string, int> Codes = Matrix
+        .SelectMany((keys, row) => keys.Select((name, bit) => (name, code: row * 8 + bit)))
+        .Where(key => key.name != "")
+        .ToDictionary(key => key.name, key => key.code);
     // SHIFT conversion table in supplied ROM 7.3, referenced by RAM address BFC33.
     /// <summary>SHIFT を押して入力する文字と、その元のキーの対応。</summary>
     internal static readonly Dictionary<char, string> Shifted = new() {

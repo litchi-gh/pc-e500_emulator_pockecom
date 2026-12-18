@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: MIT
-// Copied from pc-e500_tools (DisAssembler/src/E500Disassembler.Core/Decoder.cs), Copyright (c) 2026 litchi-gh, MIT License.
+// Copied from pc-e500_tools (DisAssembler/src/E500Disassembler.Core/Decoder.cs),
+// Copyright (c) 2026 litchi-gh, MIT License.
 // Used here to read machine code (Sc62015Decoder) and to tell whether bytes are what an assembler writes.
 using E500Assembler;
 
 namespace E500Disassembler;
 
-internal sealed record DecodedLine(int Address, byte[] Bytes, string Mnemonic, string[] Operands, string Note = "", int? BranchTarget = null)
+internal sealed record DecodedLine(
+    int Address,
+    byte[] Bytes,
+    string Mnemonic,
+    string[] Operands,
+    string Note = "",
+    int? BranchTarget = null)
 {
     public bool IsData => Mnemonic == "DB";
 }
@@ -84,7 +91,8 @@ internal sealed class Decoder(byte[] data, int origin)
         return ($"[{external}{displacement}]", memory);
     }
     private DecodedLine Line(string m, params string[] args) => new(origin + start, data[start..cursor], m, args);
-    private DecodedLine Branch(string m, int value, int width, int target) => Line(m, Hex(value, width)) with { BranchTarget = target };
+    private DecodedLine Branch(string m, int value, int width, int target) =>
+        Line(m, Hex(value, width)) with { BranchTarget = target };
     private DecodedLine PairRegisters(string m, bool wide = false) {
         // ED/FD use the wide register selector: 0/2=BA, 1/3=I.
         // ROM 8.5 uses FD 01, FD 10 and FD 05, among other aliases.
@@ -147,7 +155,8 @@ internal sealed class Decoder(byte[] data, int origin)
                     int delta = Byte();
                     bool negative = (op & 1) != 0;
                     string m = op < 0x18 ? "JR" : new[] { "JRZ", "JRNZ", "JRC", "JRNC" }[(op - 0x18) / 2];
-                    int target = (instructionAddress & 0xf0000) | ((instructionAddress + 2 + (negative ? -delta : delta)) & 0xffff);
+                    int signedDelta = negative ? -delta : delta;
+                    int target = (instructionAddress & 0xf0000) | ((instructionAddress + 2 + signedDelta) & 0xffff);
                     return Line(m, (negative ? "-" : "+") + Hex(delta)) with {
                         BranchTarget = target
                     };
@@ -258,7 +267,9 @@ internal sealed class Decoder(byte[] data, int origin)
             case 0xcc:
             case 0xcd:
             case 0xdc:
-                return Line(op == 0xcc ? "MV" : op == 0xcd ? "MVW" : "MVP", Memory(), Immediate(op == 0xcc ? 1 : op == 0xcd ? 2 : 3));
+                string move = op == 0xcc ? "MV" : op == 0xcd ? "MVW" : "MVP";
+                int width = op == 0xcc ? 1 : op == 0xcd ? 2 : 3;
+                return Line(move, Memory(), Immediate(width));
             case 0xce:
                 return Line("TCL");
             case 0xcf:
@@ -324,12 +335,15 @@ internal sealed class Decoder(byte[] data, int origin)
         try {
             // As Assembler.EncodeInstruction in pc-e500_tools does.
             int address = line.Address;
-            long Eval(string text) => new Expression(text, s => throw new AssemblyException($"Unknown symbol: {s}"), address).Evaluate();
+            long Eval(string text) =>
+                new Expression(text, s => throw new AssemblyException($"Unknown symbol: {s}"), address).Evaluate();
             byte[] bytes = new InstructionEncoder(Eval, address, true).Encode(line.Mnemonic, line.Operands);
             if ((address & 0xffff) + bytes.Length > 0x10000)
                 return false;
             return bytes.AsSpan().SequenceEqual(line.Bytes);
-        } catch (AssemblyException) { return false; }
+        } catch (AssemblyException) {
+            return false;
+        }
     }
     // One instruction at offset as the CPU runs it, or null when it cannot be one
     // (a reserved opcode, cut off by the end, a PRE before another PRE). why says
@@ -353,6 +367,12 @@ internal sealed class Decoder(byte[] data, int origin)
             if (!Matches(line))
                 why = "noncanonical";
             return line;
-        } catch (EndOfInput) { why = "end"; return null; } catch (InvalidEncoding) { why = "reserved"; return null; }
+        } catch (EndOfInput) {
+            why = "end";
+            return null;
+        } catch (InvalidEncoding) {
+            why = "reserved";
+            return null;
+        }
     }
 }

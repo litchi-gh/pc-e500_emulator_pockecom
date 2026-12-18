@@ -15,7 +15,14 @@ internal enum PadKind
 /// <param name="Buttons">ボタンの数（DirectInput 系）</param>
 /// <param name="Pov">十字キー（POV）があるか</param>
 /// <param name="Axes">軸（X・Y・Z・R・U・V の順の範囲。ない軸は null）</param>
-internal sealed record PadDevice(string Id, string Name, PadKind Kind, int Index, int Buttons = 0, bool Pov = false, (int Min, int Max)?[]? Axes = null);
+internal sealed record PadDevice(
+    string Id,
+    string Name,
+    PadKind Kind,
+    int Index,
+    int Buttons = 0,
+    bool Pov = false,
+    (int Min, int Max)?[]? Axes = null);
 
 /// <summary>コントローラーの操作の名前と、状態の読み方の共通の部分（探す・読むのは、システムごとの部分が行う）。</summary>
 internal static partial class GamePad
@@ -78,11 +85,16 @@ internal static partial class GamePad
     /// <summary>スティックを倒したとみなす量（片側の半分）と、トリガーを引いたとみなす量。</summary>
     const int StickThreshold = 16384, TriggerThreshold = 100;
     /// <summary>設定のコントローラー（"" なら一覧の最初）を一覧から選ぶ。</summary>
-    internal static PadDevice? Pick(List<PadDevice> found, string id) => id.Length == 0 ? found.FirstOrDefault() : found.FirstOrDefault(d => d.Id == id);
-    // The system's own part: XInput and winmm on Windows (WindowsPad.cs), the kernel's joysticks on Linux (LinuxPad.cs).
+    internal static PadDevice? Pick(List<PadDevice> found, string id) =>
+        id.Length == 0 ? found.FirstOrDefault() : found.FirstOrDefault(d => d.Id == id);
+    // The system's own part: XInput and winmm on Windows (WindowsPad.cs), the kernel's
+    // joysticks on Linux (LinuxPad.cs).
     // システムごとの部分：Windows は XInput と winmm（WindowsPad.cs）、Linux はカーネルのジョイスティック（LinuxPad.cs）。
     /// <summary>今つながっているコントローラーの一覧（このシステムで読めるもの）。</summary>
-    internal static List<PadDevice> Scan() => OperatingSystem.IsWindows() ? ScanWindows() : OperatingSystem.IsLinux() ? ScanLinux() : [];
+    internal static List<PadDevice> Scan() =>
+        OperatingSystem.IsWindows() ? ScanWindows()
+        : OperatingSystem.IsLinux() ? ScanLinux()
+        : [];
     /// <summary>押されている操作を読む。</summary>
     /// <param name="device">コントローラー</param>
     /// <param name="pressed">押されている操作を入れる（先に空にする）</param>
@@ -96,6 +108,41 @@ internal static partial class GamePad
         pressed.Clear();
         axes?.Clear();
         return false;
+    }
+
+    /// <summary>番号で読むパッドの軸1つ（-1〜1）を、スティックの量と、半分より倒した向きの操作にする。</summary>
+    /// <param name="index">軸の番号（X・Y・Z・R・U・V の順）</param>
+    /// <param name="value">倒し具合（-1〜1）</param>
+    static void NumberedAxis(int index, double value, HashSet<string> pressed, PadAxes? axes) {
+        // X and Y are the left stick; Z and R the right one on most pads.
+        if (axes is not null)
+            switch (index) {
+                case 0:
+                    axes.LX = (float)value;
+                    break;
+                case 1:
+                    axes.LY = (float)value;
+                    break;
+                case 2:
+                    axes.RX = (float)value;
+                    break;
+                case 3:
+                    axes.RY = (float)value;
+                    break;
+            }
+        string minus = index switch {
+            0 => "LStickLeft",
+            1 => "LStickUp",
+            _ => $"Axis{AxisNames[index]}-"
+        }, plus = index switch {
+            0 => "LStickRight",
+            1 => "LStickDown",
+            _ => $"Axis{AxisNames[index]}+"
+        };
+        if (value <= -0.5)
+            pressed.Add(minus);
+        else if (value >= 0.5)
+            pressed.Add(plus);
     }
 
     static void Stick(short x, short y, string name, HashSet<string> pressed) {
@@ -123,5 +170,8 @@ internal sealed class PadAxes
         to.LT = LT;
         to.RT = RT;
     }
-    internal bool Same(PadAxes o) => Math.Abs(LX - o.LX) + Math.Abs(LY - o.LY) + Math.Abs(RX - o.RX) + Math.Abs(RY - o.RY) + Math.Abs(LT - o.LT) + Math.Abs(RT - o.RT) < 0.01f;
+    internal bool Same(PadAxes other) =>
+        Math.Abs(LX - other.LX) + Math.Abs(LY - other.LY)
+        + Math.Abs(RX - other.RX) + Math.Abs(RY - other.RY)
+        + Math.Abs(LT - other.LT) + Math.Abs(RT - other.RT) < 0.01f;
 }

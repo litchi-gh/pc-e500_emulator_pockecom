@@ -47,14 +47,19 @@ internal static class EntryFinder
     // Opcodes the ROM's own code never starts an instruction with (counted on
     // ROM 7.2 by following its code from the vectors): rarer in code than in data.
     // ROM 7.2 のコード（ベクタから追ったもの）が一度も使わない命令の先頭バイト。
-    static readonly HashSet<int> Unused = [0x10,0x20,0x25,0x26,0x27,0x31,0x33,0x35,0x36,0x37,0x47,0x50,0x51,0x52,0x53,0x55,0x56,0x57,0x58,0x59,0x5A,0x5D,0x5E,
-        0x67,0x73,0x77,0x7F,0x87,0x98,0x99,0x9B,0x9D,0x9E,0xA7,0xAE,0xAF,0xB8,0xB9,0xBA,0xBB,0xBD,0xBE,0xBF,0xC0,0xC1,0xC2,0xC6,0xC7,0xCE,
-        0xD2,0xD3,0xD8,0xD9,0xDA,0xE4,0xF0,0xF1,0xF2,0xF3,0xF8,0xF9,0xFA,0xFB,0xFE];
-    /// <summary>命令1つの重み（NOP・RETI・HALT・OFF・RESET はコードにまず出ないので -2、ROM が使わない命令は -0.5、ほかは 1）。</summary>
+    static readonly HashSet<int> Unused = [
+        0x10,0x20,0x25,0x26,0x27,0x31,0x33,0x35,0x36,0x37,0x47,0x50,0x51,0x52,0x53,0x55,
+        0x56,0x57,0x58,0x59,0x5A,0x5D,0x5E,0x67,0x73,0x77,0x7F,0x87,0x98,0x99,0x9B,0x9D,
+        0x9E,0xA7,0xAE,0xAF,0xB8,0xB9,0xBA,0xBB,0xBD,0xBE,0xBF,0xC0,0xC1,0xC2,0xC6,0xC7,
+        0xCE,0xD2,0xD3,0xD8,0xD9,0xDA,0xE4,0xF0,0xF1,0xF2,0xF3,0xF8,0xF9,0xFA,0xFB,0xFE];
     /// <summary>アセンブラならほかの形で書く命令の重み（CPU は動かすが、データのほうがよく出る）。</summary>
     const double OddWeight = -1;
     /// <summary>ブロックの先頭を優先する最小の重み（数命令のデータが偶然きれいに読めるのを除く）。</summary>
     const double MinStart = 8;
+    /// <summary>
+    /// 命令1つの重み（NOP・RETI・HALT・OFF・RESET はコードにまず出ないので -2、
+    /// ROM が使わない命令は -0.5、ほかは 1）。
+    /// </summary>
     static double Weight(int op) => op is 0x00 or 0x01 or 0xDE or 0xDF or 0xFF ? -2 : Unused.Contains(op) ? -0.5 : 1;
 
     /// <summary>BIN を CALL する番地：番地、どこから分かったか、ほかの候補、確かか（ファイルか BASIC に書いてある）。</summary>
@@ -84,10 +89,20 @@ internal static class EntryFinder
             Confidence.Mid => L.T("中", "medium"),
             _ => L.T("低", "low")
         };
-        return new(guess.Addresses[0], L.T($"中身からの推定、確かさ：{level}", $"guessed from its contents, confidence: {level}"), guess.Addresses.Skip(1).ToList(), false);
+        string source = L.T(
+            $"中身からの推定、確かさ：{level}",
+            $"guessed from its contents, confidence: {level}");
+        return new(guess.Addresses[0], source, guess.Addresses.Skip(1).ToList(), false);
     }
     /// <summary>ほかの候補を「。ほかの候補：…」の形にする（なければ空）。</summary>
-    internal static string Others(Entry e) => e.Others.Count == 0 ? "" : L.T("。ほかの候補：" + string.Join("、", e.Others.Select(a => $"{a:X5}h")), "; others: " + string.Join(", ", e.Others.Select(a => $"{a:X5}h")));
+    internal static string Others(Entry e) {
+        if (e.Others.Count == 0)
+            return "";
+        var addresses = e.Others.Select(a => $"{a:X5}h");
+        return L.T(
+            "。ほかの候補：" + string.Join("、", addresses),
+            "; others: " + string.Join(", ", addresses));
+    }
 
     /// <summary>入口を推定する。</summary>
     /// <param name="data">機械語（ヘッダーなし）</param>
@@ -107,10 +122,37 @@ internal static class EntryFinder
     sealed class Finder
     {
         // Kinds: 0 goes on, 1 jumps, 2 branches (both ways), 3 calls (there, then on), 4 stops, 5 RETF.
-        readonly record struct Inst(int Len, int Kind, int Target, bool Bad, int Key, int DataRef, int DataWidth, bool Odd = false, bool Wild = false, int Table = -1);
+        /// <summary>
+        /// 1つの番地から読んだ命令：長さ、種類、ブロック内の行き先（なければ -1）、読めないか、先頭バイト、
+        /// [番地] で読み書きするブロック内の位置と幅、ほかの形で書く命令か、ブロックの外への分岐か、
+        /// MV X/Y で指す表の位置。
+        /// </summary>
+        readonly record struct Inst(
+            int Len,
+            int Kind,
+            int Target,
+            bool Bad,
+            int Key,
+            int DataRef,
+            int DataWidth,
+            bool Odd = false,
+            bool Wild = false,
+            int Table = -1);
         static readonly Regex Abs = new(@"\$([0-9A-F]{5})"), AddressReg = new(@"\b(X|Y|U|S)\b");
-        readonly byte[] data; readonly int origin, n; readonly Inst[] at; readonly DecodedLine?[] lines;
-        readonly int[] visit, cover, owner; readonly bool[] knownBad; int stamp;
+        readonly byte[] data;
+        readonly int origin;
+        /// <summary>ブロックの長さ（バイト数）。</summary>
+        readonly int n;
+        /// <summary>各位置から読んだ命令と、逆アセンブルした行（読めなければ null）。</summary>
+        readonly Inst[] at;
+        readonly DecodedLine?[] lines;
+        // Per-offset marks of the current Trace (equal to stamp when set in it), so the
+        // arrays need no clearing between traces.
+        // Trace ごとの印（stamp と同じなら今の Trace で付けたもの）。Trace のたびに消さなくてよい。
+        readonly int[] visit, cover, owner;
+        /// <summary>そこへ来たらどの入口もだめになる位置。</summary>
+        readonly bool[] knownBad;
+        int stamp;
         readonly Stack<int> stack = new();
 
         internal Finder(byte[] data, int origin) {
@@ -130,7 +172,9 @@ internal static class EntryFinder
             // 古いアセンブラは MV A,(EC) などに PRE 32 を書くので、(n) のある命令の PRE 30・32 は減点しない。
             for (int o = 0; o < n; o++) {
                 lines[o] = dec.At(o, out string why);
-                bool oldPre = data[o] is 0x30 or 0x32 && lines[o] is { } l && l.Operands.Any(op => op.StartsWith('('));
+                bool oldPre = data[o] is 0x30 or 0x32
+                    && lines[o] is { } l
+                    && l.Operands.Any(op => op.StartsWith('('));
                 at[o] = Decode(o, lines[o]) with {
                     Odd = why.Length != 0 && !oldPre
                 };
@@ -171,15 +215,22 @@ internal static class EntryFinder
             int dataRef = -1, width = 0;
             if (line.BranchTarget is null)
                 foreach (var op in line.Operands)
-                    if (op.StartsWith('[') && Abs.Match(op) is { Success: true } a && Convert.ToInt32(a.Groups[1].Value, 16) - origin is int d && d >= 0 && d < n) {
+                    if (op.StartsWith('[') && OffsetInBlock(op) is var d && d >= 0) {
                         dataRef = d;
                         width = Width(m, line.Operands);
                     }
             // MV X,table (or Y): a table there may hold the addresses of routines.
             int table = -1;
-            if (m == "MV" && line.Operands is [("X" or "Y"), var value] && Abs.Match(value) is { Success: true } v && value.StartsWith('$') && Convert.ToInt32(v.Groups[1].Value, 16) - origin is int p && p >= 0 && p < n)
-                table = p;
+            if (m == "MV" && line.Operands is [("X" or "Y"), var value] && value.StartsWith('$'))
+                table = OffsetInBlock(value);
             return new(len, kind, target, false, key, dataRef, width, Table: table);
+        }
+        /// <summary>オペランドの中の最初の $xxxxx の番地の、ブロックの中の位置（番地がないかブロックの外なら -1）。</summary>
+        int OffsetInBlock(string operand) {
+            if (Abs.Match(operand) is not { Success: true } address)
+                return -1;
+            int offset = Convert.ToInt32(address.Groups[1].Value, 16) - origin;
+            return offset >= 0 && offset < n ? offset : -1;
         }
         // The routines a table of 2-byte addresses at p sends to (in p's 64 KB): the
         // entries from its start while each is a start in ok; none unless two or more.
@@ -284,7 +335,8 @@ internal static class EntryFinder
                             stack.Push(ins.Target);
                         if (s + ins.Len >= n)
                             return null;
-                        if (data[s + ins.Len] != 0xff && !(ins.Kind == 3 && ins.Target >= 0 && TakesReturn(ins.Target)))
+                        if (data[s + ins.Len] != 0xff
+                            && !(ins.Kind == 3 && ins.Target >= 0 && TakesReturn(ins.Target)))
                             stack.Push(s + ins.Len);
                         break;
                     case 5:
@@ -312,6 +364,8 @@ internal static class EntryFinder
         // dozen instructions; "" when it is clean.
         // BASIC から CALL された直後の A・B・I・X・Y・フラグ・BP からの内部 RAM は不定。入れる前に読む入口は怪しい。
         string Garbage(int o) {
+            // The registers (and halves of BA and I) given a value so far.
+            // ここまでに値を入れたレジスタ（BA・I は半分ずつ）。
             var set = new HashSet<string> { "U", "S" };
             bool flags = false, bp = false;
             int pushed = 0;
@@ -321,7 +375,8 @@ internal static class EntryFinder
                 _ => [r]
             };
             static bool IsReg(string r) => r is "A" or "B" or "IL" or "BA" or "I" or "X" or "Y" or "U" or "S";
-            static IEnumerable<string> AddressRegs(string op) => op.StartsWith('[') ? AddressReg.Matches(op).Select(m => m.Value) : [];
+            static IEnumerable<string> AddressRegs(string op) =>
+                op.StartsWith('[') ? AddressReg.Matches(op).Select(m => m.Value) : [];
             string Need(IEnumerable<string> regs) {
                 foreach (var r in regs)
                 foreach (var p in Parts(r))
@@ -352,7 +407,8 @@ internal static class EntryFinder
                     // POPU X ... PUSHU X looks at what BASIC left on the stack: a peek, not a pop.
                     // POPU X のあとに PUSHU X があれば、BASIC が積んだ値を見ているだけ。
                     case "POPU" or "POPS":
-                        if (pushed == 0 && !PushedBack(s + l.Bytes.Length, m == "POPU" ? "PUSHU" : "PUSHS", ops[0]))
+                        string pushBack = m == "POPU" ? "PUSHU" : "PUSHS";
+                        if (pushed == 0 && !PushedBack(s + l.Bytes.Length, pushBack, ops[0]))
                             return m + " first";
                         if (pushed > 0)
                             pushed--;
@@ -361,14 +417,16 @@ internal static class EntryFinder
                         break;
                     // SUB Y,Y clears a register: it reads nothing (A is cleared with MV A,00h).
                     // SUB Y,Y は 0 にするだけで、値は読まない（A は MV A,00h で消すので含めない）。
-                    case "SUB" or "XOR" when ops.Length == 2 && ops[0] == ops[1] && ops[0] is "BA" or "I" or "X" or "Y":
+                    case "SUB" or "XOR"
+                        when ops.Length == 2 && ops[0] == ops[1] && ops[0] is "BA" or "I" or "X" or "Y":
                         Write(ops[0]);
                         flags = true;
                         break;
                     // MV [--S],BA saves a register on the system stack, as PUSHU does on U -
                     // after the first instruction (code running into the entry starts so too).
                     // MV [--S],BA は退避（PUSHU と同じ）で、値を使うわけではない（最初の命令は除く）。
-                    case "MV" or "MVW" or "MVP" when k > 0 && ops.Length == 2 && ops[0] == "[--S]" && IsReg(ops[1]):
+                    case "MV" or "MVW" or "MVP"
+                        when k > 0 && ops.Length == 2 && ops[0] == "[--S]" && IsReg(ops[1]):
                         break;
                     case "MV" or "MVW" or "MVP" or "MVL" or "MVLD": {
                             if (ops.Length > 1 && ops[1].Contains("BP+") && !bp)
@@ -393,7 +451,9 @@ internal static class EntryFinder
                         if ((miss = Need(regs.Concat(addr))) != "")
                             return "EX reads " + miss;
                         break;
-                    case "ADD" or "SUB" or "AND" or "OR" or "XOR" or "ADC" or "SBC" or "CMP" or "TEST" or "CMPW" or "CMPP" or "INC" or "DEC" or "SHL" or "SHR" or "ROL" or "ROR" or "SWAP" or "PMDF":
+                    case "ADD" or "SUB" or "AND" or "OR" or "XOR" or "ADC" or "SBC"
+                        or "CMP" or "TEST" or "CMPW" or "CMPP"
+                        or "INC" or "DEC" or "SHL" or "SHR" or "ROL" or "ROR" or "SWAP" or "PMDF":
                         if ((miss = Need(regs.Concat(addr))) != "")
                             return m + " reads " + miss;
                         if (!bp && ops.FirstOrDefault(op => op.Contains("BP+")) is string where)
@@ -418,7 +478,8 @@ internal static class EntryFinder
                         break;
                     case "JRZ" or "JRNZ" or "JRC" or "JRNC" or "JPZ" or "JPNZ" or "JPC" or "JPNC":
                         return flags ? "" : m + " reads flags";
-                    case "JP" or "JR" or "JPF" or "CALL" or "CALLF" when l.BranchTarget is int t && t - origin >= 0 && t - origin < n:
+                    case "JP" or "JR" or "JPF" or "CALL" or "CALLF"
+                        when l.BranchTarget is int t && t - origin >= 0 && t - origin < n:
                         s = t - origin;
                         continue;
                     case "JP" or "JR" or "JPF" or "CALL" or "CALLF" or "RET" or "RETF" or "RETI":
@@ -446,7 +507,9 @@ internal static class EntryFinder
         // t のルーチンが初めの数命令で戻り番地を S から取るか（途中の CALL は S を元に戻すので越える）。
         bool TakesReturn(int t) {
             for (int k = 0, s = t; k < 8 && s < n && lines[s] is { } l; k++, s += l.Bytes.Length) {
-                if (l.Mnemonic == "POPS" || l.Mnemonic is "MV" or "MVW" or "MVP" && l.Operands.Length == 2 && l.Operands[1] == "[S++]")
+                bool popsReturn = l.Mnemonic == "POPS"
+                    || l.Mnemonic is "MV" or "MVW" or "MVP" && l.Operands.Length == 2 && l.Operands[1] == "[S++]";
+                if (popsReturn)
                     return true;
                 if (l.Mnemonic == "PUSHS" || l.Operands.Contains("[--S]") || !GoesOn(l))
                     return false;
@@ -460,7 +523,9 @@ internal static class EntryFinder
         // a の即値が命令そのもので b がその1つ（0A で次の MV IL,47h を飛ばす）なら、重なってもよい。
         bool Skips(int a, int b) {
             int end = a + at[a].Len;
-            if (b <= a || b >= end || Sc62015Decoder.IsPrefix(data[a]) || lines[a] is not { } l || l.Operands.Length != 2 || !l.Operands[1].StartsWith('$') || !RegisterOnly(l))
+            if (b <= a || b >= end || Sc62015Decoder.IsPrefix(data[a]))
+                return false;
+            if (lines[a] is not { } l || l.Operands.Length != 2 || !l.Operands[1].StartsWith('$') || !RegisterOnly(l))
                 return false;
             bool seen = false;
             int p = a + 1;
@@ -488,14 +553,16 @@ internal static class EntryFinder
         // Whether the next instruction in a straight line is still run after l: so after
         // a CALL (it comes back) or a conditional branch (not taken), not after JP or RET.
         // l のあと直線上の次の命令も実行されるか（CALL と条件分岐はそう、JP や RET は違う）。
-        static bool GoesOn(DecodedLine l) => l.Mnemonic is not ("JP" or "JPF" or "JR" or "RET" or "RETF" or "RETI" or "HALT" or "OFF" or "RESET");
+        static bool GoesOn(DecodedLine l) =>
+            l.Mnemonic is not ("JP" or "JPF" or "JR" or "RET" or "RETF" or "RETI" or "HALT" or "OFF" or "RESET");
 
         // Sets registers and nothing else (no memory, no stack, no jump, no flags BASIC reads at RETF).
         static bool RegisterOnly(DecodedLine l) {
             static bool Reg(string r) => r is "A" or "B" or "IL" or "BA" or "I" or "X" or "Y";
             if (l.Mnemonic == "NOP")
                 return true;
-            if (l.Mnemonic is not ("MV" or "MVW" or "MVP" or "ADD" or "SUB" or "AND" or "OR" or "XOR" or "CMP" or "TEST" or "INC" or "DEC" or "SHL" or "SHR" or "ROL" or "ROR" or "SWAP" or "EX"))
+            if (l.Mnemonic is not ("MV" or "MVW" or "MVP" or "ADD" or "SUB" or "AND" or "OR" or "XOR"
+                or "CMP" or "TEST" or "INC" or "DEC" or "SHL" or "SHR" or "ROL" or "ROR" or "SWAP" or "EX"))
                 return false;
             if (l.Operands.Length == 0 || !Reg(l.Operands[0]))
                 return false;
@@ -505,6 +572,8 @@ internal static class EntryFinder
         // Whether the bytes before o start as data the code reads at [address].
         bool DataBefore(HashSet<int> reach, int o) => reach.Any(s => at[s].DataRef == 0) && o > 0;
 
+        // Whether o follows right after a jump, a return or a stop (within its last five bytes).
+        // o の直前（5 バイト以内）が JP・RET・停止の命令で終わっているか。
         bool AfterStop(int o) {
             for (int k = 1; k <= 5 && k <= o; k++) {
                 var p = at[o - k];
@@ -538,8 +607,15 @@ internal static class EntryFinder
             }
             foreach (var c in ok)
                 c.Garbage = Garbage(c.Offset);
-            var ranked = ok.OrderByDescending(c => c.Retf).ThenBy(c => c.Garbage.Length != 0).ThenByDescending(c => Math.Round(c.Score, 6)).ThenByDescending(c => c.Bytes)
-                .ThenByDescending(c => c.Offset == 0).ThenByDescending(c => AfterStop(c.Offset)).ThenBy(c => c.Offset).ToList();
+            var ranked = ok
+                .OrderByDescending(c => c.Retf)
+                .ThenBy(c => c.Garbage.Length != 0)
+                .ThenByDescending(c => Math.Round(c.Score, 6))
+                .ThenByDescending(c => c.Bytes)
+                .ThenByDescending(c => c.Offset == 0)
+                .ThenByDescending(c => AfterStop(c.Offset))
+                .ThenBy(c => c.Offset)
+                .ToList();
             // The start of the block, when it is a clean way in (RETF, nothing unset read)
             // and does not run into the top one (data before code does): programs are
             // loaded to be CALLed at their first byte - an installer there and what it
@@ -547,14 +623,12 @@ internal static class EntryFinder
             // ブロックの先頭がきれいな入口で、上位の候補へそのまま流れ込む前置き（コードの前のデータ）でなければ、先頭を選ぶ
             // （先頭にインストーラや本体への JP があり、後ろに常駐部分や本体がある作りが多い）。
             var byOffset = ok.ToDictionary(c => c.Offset);
-            if (ranked[0].Offset != 0 && byOffset.TryGetValue(0, out var c0) && c0.Retf && c0.Garbage.Length == 0 && c0.Score >= MinStart) {
-                var r0 = new HashSet<int>();
-                var rb = new HashSet<int>();
-                Trace(0, r0, out _, good);
-                Trace(ranked[0].Offset, rb, out _, good);
-                if (!r0.Contains(ranked[0].Offset)) {
-                    ranked.Remove(c0);
-                    ranked.Insert(0, c0);
+            if (ranked[0].Offset != 0 && byOffset.TryGetValue(0, out var first) && IsCleanEntry(first, MinStart)) {
+                var reachFromStart = new HashSet<int>();
+                Trace(0, reachFromStart, out _, good);
+                if (!reachFromStart.Contains(ranked[0].Offset)) {
+                    ranked.Remove(first);
+                    ranked.Insert(0, first);
                 }
             }
             // Registers set before the entry and never read - data reading as MV X,... and
@@ -562,13 +636,13 @@ internal static class EntryFinder
             // Not at the start of the block, where MV X,message then CALL is how programs begin.
             // ブロックの先頭では行わない（MV X,文字列 のあと CALL で始まるプログラムが多い）。
             if (ranked[0].Offset != 0) {
-                var b = ranked[0];
-                int p = b.Offset, steps = 0;
+                var top = ranked[0];
+                int p = top.Offset, steps = 0;
                 Candidate? pick = null;
                 while (steps < 6 && p < n && lines[p] is { } l && RegisterOnly(l)) {
                     p += l.Bytes.Length;
                     steps++;
-                    if (byOffset.TryGetValue(p, out var c) && c.Retf && c.Garbage.Length == 0 && c.Score >= b.Score - steps - 0.01)
+                    if (byOffset.TryGetValue(p, out var c) && IsCleanEntry(c, top.Score - steps - 0.01))
                         pick = c;
                 }
                 if (pick is not null) {
@@ -589,8 +663,20 @@ internal static class EntryFinder
                     rival = Math.Max(rival, c.Score / Math.Max(best.Score, 1e-9));
             }
             bool before = best.Offset == 0 || DataBefore(reach, best.Offset);
-            var conf = !best.Retf || best.Garbage.Length != 0 ? Confidence.Low : rival < 0.3 && before ? Confidence.High : rival < 0.6 ? Confidence.Mid : Confidence.Low;
+            Confidence conf;
+            if (!best.Retf || best.Garbage.Length != 0)
+                conf = Confidence.Low;
+            else if (rival < 0.3 && before)
+                conf = Confidence.High;
+            else if (rival < 0.6)
+                conf = Confidence.Mid;
+            else
+                conf = Confidence.Low;
             return new(ranked.Take(3).Select(c => origin + c.Offset).ToList(), conf);
         }
+        // A way in that reaches RETF, reads nothing unset and weighs at least minScore.
+        // RETF に届き、値を入れる前のレジスタを読まず、重みが minScore 以上の入口か。
+        static bool IsCleanEntry(Candidate c, double minScore) =>
+            c.Retf && c.Garbage.Length == 0 && c.Score >= minScore;
     }
 }

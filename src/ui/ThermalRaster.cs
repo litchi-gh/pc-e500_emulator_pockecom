@@ -47,6 +47,10 @@ internal static partial class ThermalRaster
     }
     /// <summary>1行を、プリンタへ送るバイト列にする。</summary>
     internal static byte[] Line(byte[] line, byte[] font) => Command(Rows(line, font), LineDots);
+    // Without the ROM's font, the printer's own characters (ASCII only).
+    /// <summary>フォントがないときの1行：ASCII の外の文字を空白にした文字と改行。</summary>
+    internal static byte[] PlainText(byte[] line) =>
+        [.. line.Select(b => b is >= 0x20 and < 0x7f ? b : (byte)' '), (byte)'\n'];
     // The last line stays under the head; blank raster carries it out to the cutter.
     /// <summary>白い絵で紙を送る命令（dots ドット）。</summary>
     internal static byte[] Feed(int dots) => Command(new byte[dots * Bytes], dots);

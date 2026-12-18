@@ -20,18 +20,34 @@ internal sealed partial record PrintTarget
     [StructLayout(LayoutKind.Sequential)]
     struct InterfaceData
     {
-        public int Size; public Guid Class; public int Flags; public IntPtr Reserved;
+        public int Size;
+        public Guid Class;
+        public int Flags;
+        public IntPtr Reserved;
     }
     [StructLayout(LayoutKind.Sequential)]
     struct DeviceData
     {
-        public int Size; public Guid Class; public uint Instance; public IntPtr Reserved;
+        public int Size;
+        public Guid Class;
+        public uint Instance;
+        public IntPtr Reserved;
     }
-    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr SetupDiGetClassDevsW(ref Guid guid, IntPtr enumerator, IntPtr parent, uint flags);
-    [DllImport("setupapi.dll", SetLastError = true)] static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr device, ref Guid guid, uint index, ref InterfaceData data);
-    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr set, ref InterfaceData data, IntPtr detail, int size, out int required, ref DeviceData device);
-    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool SetupDiGetDeviceRegistryPropertyW(IntPtr set, ref DeviceData device, uint property, out uint type, byte[] buffer, int size, out int required);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr SetupDiGetClassDevsW(ref Guid guid, IntPtr enumerator, IntPtr parent, uint flags);
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern bool SetupDiEnumDeviceInterfaces(
+        IntPtr set, IntPtr device, ref Guid guid, uint index, ref InterfaceData data);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiGetDeviceInterfaceDetailW(
+        IntPtr set, ref InterfaceData data, IntPtr detail, int size, out int required, ref DeviceData device);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiGetDeviceRegistryPropertyW(
+        IntPtr set, ref DeviceData device, uint property, out uint type, byte[] buffer, int size, out int required);
     [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+    const uint DIGCF_PRESENT = 0x02, DIGCF_DEVICEINTERFACE = 0x10;
+    const uint SPDRP_DEVICEDESC = 0x00, SPDRP_FRIENDLYNAME = 0x0C;
+    static readonly IntPtr InvalidHandle = new(-1);
     /// <summary>今つながっている USB プリンタと、Windows のプリンタの一覧。</summary>
     [SupportedOSPlatform("windows")]
     internal static List<PrintTarget> FindWindows() {
@@ -48,8 +64,8 @@ internal sealed partial record PrintTarget
     /// <summary>USB プリンタの機器（パスと名前）。</summary>
     static IEnumerable<PrintTarget> UsbPrinters() {
         var guid = UsbPrint;
-        IntPtr set = SetupDiGetClassDevsW(ref guid, IntPtr.Zero, IntPtr.Zero, 0x12);   // DIGCF_PRESENT | DIGCF_DEVICEINTERFACE
-        if (set == new IntPtr(-1))
+        IntPtr set = SetupDiGetClassDevsW(ref guid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+        if (set == InvalidHandle)
             yield break;
         try {
             for (uint i = 0; ; i++) {
@@ -69,7 +85,9 @@ internal sealed partial record PrintTarget
                         continue;
                     path = Marshal.PtrToStringUni(detail + 4) ?? "";
                 } finally { Marshal.FreeHGlobal(detail); }
-                string name = Property(set, ref device, 0x0C) ?? Property(set, ref device, 0x00) ?? "USB printer";   // SPDRP_FRIENDLYNAME, SPDRP_DEVICEDESC
+                string name = Property(set, ref device, SPDRP_FRIENDLYNAME)
+                    ?? Property(set, ref device, SPDRP_DEVICEDESC)
+                    ?? "USB printer";
                 if (path.Length > 0)
                     yield return new(Usb, path, name);
             }
@@ -77,7 +95,9 @@ internal sealed partial record PrintTarget
     }
     static string? Property(IntPtr set, ref DeviceData device, uint property) {
         var buffer = new byte[512];
-        if (!SetupDiGetDeviceRegistryPropertyW(set, ref device, property, out _, buffer, buffer.Length, out int length) || length < 2)
+        if (!SetupDiGetDeviceRegistryPropertyW(set, ref device, property, out _, buffer, buffer.Length, out int length))
+            return null;
+        if (length < 2)
             return null;
         string text = System.Text.Encoding.Unicode.GetString(buffer, 0, length).TrimEnd('\0');
         return text.Length > 0 ? text : null;
@@ -104,7 +124,8 @@ internal static partial class ThermalRaster
         palette.Entries[0] = Color.White;
         palette.Entries[1] = Color.Black;
         bitmap.Palette = palette;
-        var bits = bitmap.LockBits(new Rectangle(0, 0, Dots, bitmap.Height), ImageLockMode.WriteOnly, PixelFormat.Format1bppIndexed);
+        var whole = new Rectangle(0, 0, Dots, bitmap.Height);
+        var bits = bitmap.LockBits(whole, ImageLockMode.WriteOnly, PixelFormat.Format1bppIndexed);
         try {
             for (int y = 0; y < height && (y + 1) * Bytes <= rows.Length; y++)
                 Marshal.Copy(rows, y * Bytes, bits.Scan0 + y * bits.Stride, Bytes);
@@ -124,36 +145,42 @@ internal static partial class ThermalRaster
 internal static class PagePrint
 {
     const float CellMm = 2f, LineMm = 4f, DotMm = CellMm * ThermalRaster.Scale / ThermalRaster.Cell;
+    /// <summary>1/100 インチを mm にする倍率（MarginBounds と HardMargin の単位）。</summary>
+    const float MmPerHundredthInch = 0.254f;
     /// <summary>印刷の文書を作る（行が尽きるまでページを続ける）。</summary>
     /// <param name="printer">プリンタの名前</param>
     /// <param name="lines">PC-E500 の文字コードの行</param>
     /// <param name="font">ROM の文字フォント（空なら、ふつうの文字で印刷する）</param>
     internal static PrintDocument Document(string printer, IReadOnlyList<byte[]> lines, byte[] font) {
-        var document = new PrintDocument { DocumentName = "CE-126P", PrintController = new StandardPrintController() };
+        var document = new PrintDocument {
+            DocumentName = "CE-126P",
+            PrintController = new StandardPrintController()
+        };
         document.PrinterSettings.PrinterName = printer;
         int next = 0;
         document.BeginPrint += (_, _) => next = 0;
         document.PrintPage += (_, e) => {
-            var g = e.Graphics!;
-            g.PageUnit = GraphicsUnit.Millimeter;
+            var graphics = e.Graphics!;
+            graphics.PageUnit = GraphicsUnit.Millimeter;
             // MarginBounds is in hundredths of an inch, from the page's corner; the
             // graphics start at the printable area, which the hard margins offset.
-            float left = e.MarginBounds.Left * 0.254f - e.PageSettings.HardMarginX * 0.254f;
-            float top = e.MarginBounds.Top * 0.254f - e.PageSettings.HardMarginY * 0.254f;
-            int perPage = Math.Max(1, (int)(e.MarginBounds.Height * 0.254f / LineMm));
+            float left = e.MarginBounds.Left * MmPerHundredthInch - e.PageSettings.HardMarginX * MmPerHundredthInch;
+            float top = e.MarginBounds.Top * MmPerHundredthInch - e.PageSettings.HardMarginY * MmPerHundredthInch;
+            int perPage = Math.Max(1, (int)(e.MarginBounds.Height * MmPerHundredthInch / LineMm));
             using var ink = new SolidBrush(Color.Black);
             using var text = new Font("Consolas", CellMm * 1.6f, GraphicsUnit.Millimeter);
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
-            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+            graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            float lineWidth = ThermalRaster.Dots * DotMm / ThermalRaster.Scale;
             for (int row = 0; row < perPage && next < lines.Count; row++, next++) {
                 var line = lines[next];
                 float y = top + row * LineMm;
                 if (font.Length == 0) {
-                    g.DrawString(new string([.. line.Select(PrinterPaper.ToChar)]), text, ink, left, y);
+                    graphics.DrawString(new string([.. line.Select(PrinterPaper.ToChar)]), text, ink, left, y);
                     continue;
                 }
                 using var picture = ThermalRaster.Picture(ThermalRaster.Rows(line, font), ThermalRaster.LineDots);
-                g.DrawImage(picture, new RectangleF(left, y, ThermalRaster.Dots * DotMm / ThermalRaster.Scale, LineMm));
+                graphics.DrawImage(picture, new RectangleF(left, y, lineWidth, LineMm));
             }
             e.HasMorePages = next < lines.Count;
         };
@@ -209,6 +236,7 @@ internal sealed class PrintOutput : IPrintOut
     readonly List<byte[]> job = [];
     byte[] jobFont = [];
     DateTime last, jobStarted;
+    PrintTarget? current;
     // A program that prints more often than the pause never paused: nothing came
     // out until it ended. A page's worth, or half a minute, prints all the same.
     // 3秒より短い間隔で印字し続けても、1ページ分（60行）か30秒で印刷する。
@@ -259,7 +287,8 @@ internal sealed class PrintOutput : IPrintOut
                     Do(work);
                 else if ((unfed || job.Count > 0) && (DateTime.UtcNow - last).TotalMilliseconds >= IdleMs)
                     Settle();
-                if (job.Count >= JobLines || (job.Count > 0 && (DateTime.UtcNow - jobStarted).TotalSeconds >= JobSeconds))
+                bool jobFull = job.Count >= JobLines;
+                if (jobFull || (job.Count > 0 && (DateTime.UtcNow - jobStarted).TotalSeconds >= JobSeconds))
                     Settle();
             }
         } catch (InvalidOperationException) { }
@@ -267,29 +296,28 @@ internal sealed class PrintOutput : IPrintOut
     }
     void Do(Work work) {
         switch (work) {
-            case TargetWork t:
+            case TargetWork select:
                 Settle();
-                current = t.Target;
+                current = select.Target;
                 Status = current is null ? L.T("送り先なし", "No printer") : L.T("待機中: ", "Ready: ") + current.Label;
                 Failed = false;
                 break;
-            case LineWork l:
-                Send([l.Line], l.Font);
+            case LineWork line:
+                Send([line.Line], line.Font);
                 break;
             // Lines waiting for a job go out first: the sheet holds them too, and added
             // to the same job they printed twice.
-            case SheetWork s:
+            case SheetWork sheet:
                 Settle();
-                Send(s.Lines, s.Font);
+                Send(sheet.Lines, sheet.Font);
                 Settle();
                 break;
-            case FlushWork f:
+            case FlushWork flush:
                 Settle();
-                f.Done.Set();
+                flush.Done.Set();
                 break;
         }
     }
-    PrintTarget? current;
     /// <summary>行を送り先へ（USB はすぐ印字、ふつうのプリンタは印刷にためる）。</summary>
     void Send(IReadOnlyList<byte[]> lines, byte[] font) {
         if (current is null)
@@ -308,8 +336,7 @@ internal sealed class PrintOutput : IPrintOut
                 Write(ThermalRaster.Reset);
             }
             foreach (var line in lines) {
-                // Without the ROM's font, the printer's own characters (ASCII only).
-                Write(font.Length > 0 ? ThermalRaster.Line(line, font) : [.. line.Select(b => b is >= 0x20 and < 0x7f ? b : (byte)' '), (byte)'\n']);
+                Write(font.Length > 0 ? ThermalRaster.Line(line, font) : ThermalRaster.PlainText(line));
                 Sent++;
             }
             unfed = true;
@@ -347,14 +374,30 @@ internal sealed class PrintOutput : IPrintOut
         try {
             device!.WriteAsync(bytes, 0, bytes.Length, cancel.Token).GetAwaiter().GetResult();
             device.Flush();
-        } catch (OperationCanceledException) { throw new IOException(L.T("プリンタが受け付けません（紙切れ、カバーが開いている、など）。", "The printer is not taking data (out of paper, cover open...).")); }
+        } catch (OperationCanceledException) {
+            throw new IOException(L.T(
+                "プリンタが受け付けません（紙切れ、カバーが開いている、など）。",
+                "The printer is not taking data (out of paper, cover open...)."));
+        }
     }
     /// <summary>止まったときの後始末：USB は紙を送って機器を放し、ふつうのプリンタはためた行を印刷する。</summary>
     void Settle() {
+        FeedAndRelease();
+        PrintJob();
+    }
+    void FeedAndRelease() {
         try {
             if (device is not null && unfed)
                 Write(ThermalRaster.Feed(ThermalRaster.FeedDots));
-        } catch (Exception ex) { Fail(ex); } finally { unfed = false; device?.Dispose(); device = null; }
+        } catch (Exception ex) {
+            Fail(ex);
+        } finally {
+            unfed = false;
+            device?.Dispose();
+            device = null;
+        }
+    }
+    void PrintJob() {
         if (job.Count == 0 || current is not { Kind: PrintTarget.Windows } printer)
             return;
         var lines = job.ToArray();
@@ -373,14 +416,22 @@ internal sealed class PrintOutput : IPrintOut
     }
     // A raw write to the printer class's interface, the way the device works
     // with it: no driver, no queue. Shared, so a print queue on it is not blocked.
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileW(
+        string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    const uint GENERIC_WRITE = 0x40000000, FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2;
+    const uint OPEN_EXISTING = 3, FILE_FLAG_OVERLAPPED = 0x40000000;
     /// <summary>USB プリンタの機器を書き込み用に開く。</summary>
     static Stream OpenDevice(string path) {
-        var handle = CreateFileW(path, 0x40000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);   // GENERIC_WRITE, FILE_SHARE_READ|WRITE, OPEN_EXISTING, FILE_FLAG_OVERLAPPED
+        var handle = CreateFileW(
+            path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero,
+            OPEN_EXISTING, FILE_FLAG_OVERLAPPED, IntPtr.Zero);
         if (handle.IsInvalid) {
             int error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            throw new IOException(L.T($"プリンタを開けません（つながっていないか、ほかで使用中。エラー {error}）", $"Could not open the printer (not connected, or in use; error {error})"));
+            throw new IOException(L.T(
+                $"プリンタを開けません（つながっていないか、ほかで使用中。エラー {error}）",
+                $"Could not open the printer (not connected, or in use; error {error})"));
         }
         // Overlapped, so a write that hangs can be given up (WriteTimeout).
         return new FileStream(handle, FileAccess.Write, 1, true);

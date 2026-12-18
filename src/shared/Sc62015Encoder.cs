@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Copied from pc-e500_tools (Assembler/src/E500Assembler.Core/InstructionEncoder.cs), Copyright (c) 2026 litchi-gh, MIT License.
+// Copied from pc-e500_tools (Assembler/src/E500Assembler.Core/InstructionEncoder.cs),
+// Copyright (c) 2026 litchi-gh, MIT License.
 // Used here to read machine code (Sc62015Decoder) and to tell whether bytes are what an assembler writes.
 using System.Text.RegularExpressions;
 
 namespace E500Assembler;
 
-internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bool strict, Func<string, bool>? lowLabel = null)
+internal sealed class InstructionEncoder(
+    Func<string, long> evaluate,
+    int pc,
+    bool strict,
+    Func<string, bool>? lowLabel = null)
 {
     private static readonly string[] Registers = ["A", "IL", "BA", "I", "X", "Y", "U", "S"];
     private static readonly Dictionary<string, int> Fixed = new() {
@@ -13,7 +18,14 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
         ["SC"] = 0x97, ["RC"] = 0x9f, ["TCL"] = 0xce, ["HALT"] = 0xde, ["OFF"] = 0xdf,
         ["WAIT"] = 0xef, ["IR"] = 0xfe, ["INT"] = 0xfe, ["RESET"] = 0xff
     };
-    private sealed record Operand(string Kind, string Text, int Reg = -1, int Mode = 1, int Index = 0, string? Offset = null, Operand? Inner = null);
+    private sealed record Operand(
+        string Kind,
+        string Text,
+        int Reg = -1,
+        int Mode = 1,
+        int Index = 0,
+        string? Offset = null,
+        Operand? Inner = null);
     private readonly List<Operand> internalOperands = [];
     private readonly List<byte> bytes = [];
     private void Emit(params int[] values) {
@@ -48,8 +60,12 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
                 if ((m.Groups[1].Success ? 1 : 0) + (m.Groups[3].Success ? 1 : 0) + (m.Groups[4].Success ? 1 : 0) > 1)
                     throw new AssemblyException("Cannot combine auto update and displacement");
                 r = Array.IndexOf(Registers, m.Groups[2].Value.ToUpperInvariant());
-                int index = m.Groups[1].Success ? 0x30 : m.Groups[3].Success ? 0x20 : m.Groups[4].Success ? (m.Groups[4].Value == "+" ? 0x80 : 0xc0) : 0;
-                return new("ER", inside, r, Index: index, Offset: m.Groups[5].Success ? m.Groups[4].Value + m.Groups[5].Value : null);
+                int index = m.Groups[1].Success ? 0x30
+                    : m.Groups[3].Success ? 0x20
+                    : m.Groups[4].Success ? (m.Groups[4].Value == "+" ? 0x80 : 0xc0)
+                    : 0;
+                string? offset = m.Groups[5].Success ? m.Groups[4].Value + m.Groups[5].Value : null;
+                return new("ER", inside, r, Index: index, Offset: offset);
             }
             if (inside.StartsWith('(')) {
                 int depth = 0, end = -1;
@@ -67,7 +83,9 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
                 string tail = inside[(end + 1)..].Trim();
                 if (tail.Length > 0 && tail[0] is not ('+' or '-'))
                     throw new AssemblyException("Invalid indirect displacement");
-                return new("EI", inside, Index: tail.Length == 0 ? 0 : tail[0] == '+' ? 0x80 : 0xc0, Offset: tail.Length == 0 ? null : tail, Inner: inner);
+                int index = tail.Length == 0 ? 0 : tail[0] == '+' ? 0x80 : 0xc0;
+                string? offset = tail.Length == 0 ? null : tail;
+                return new("EI", inside, Index: index, Offset: offset, Inner: inner);
             }
             if (Regex.IsMatch(s, @"^\[(?:A|IL|BA|I|B)(?:\]|[+-])"))
                 throw new AssemblyException("External memory index must be X, Y, U or S");
@@ -84,7 +102,10 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
         var m = Regex.Match(text, @"^\s*(BP|PX|PY)\s*(?:([+-])\s*(.+))?$", RegexOptions.IgnoreCase);
         if (m.Success) {
             string name = m.Groups[1].Value.ToUpperInvariant();
-            return new("M", m.Groups[3].Success ? m.Groups[2].Value + m.Groups[3].Value : "0", Mode: name == "BP" ? 1 : 2, Index: name == "PX" ? 1 : name == "PY" ? 2 : 0);
+            string offset = m.Groups[3].Success ? m.Groups[2].Value + m.Groups[3].Value : "0";
+            int mode = name == "BP" ? 1 : 2;
+            int index = name == "PX" ? 1 : name == "PY" ? 2 : 0;
+            return new("M", offset, Mode: mode, Index: index);
         }
         return new("M", text, Mode: 0);
     }
@@ -103,7 +124,8 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
                 Mem(memory);
             return;
         }
-        // The displacement keeps its sign, so [X-1+2] is X+1. A zero keeps the written sign: [X-0] is a distinct encoding.
+        // The displacement keeps its sign, so [X-1+2] is X+1. A zero keeps the written sign:
+        // [X-0] is a distinct encoding.
         long displacement = ext.Offset == null ? 0 : evaluate(ext.Offset);
         int index = displacement == 0 ? ext.Index : displacement < 0 ? 0xc0 : 0x80;
         long magnitude = displacement < 0 ? -displacement : displacement;
@@ -143,7 +165,12 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
                 if (internalOperands[i].Index != 0 && internalOperands[i].Index != i + 1)
                     throw new AssemblyException($"Internal operand {i + 1} must use {(i == 0 ? "PX" : "PY")}");
             int first = internalOperands[0].Mode, second = internalOperands.Count > 1 ? internalOperands[1].Mode : 1;
-            int[,] pre = { { 0x32, 0x30, 0x33, 0x31 }, { 0x22, 0, 0x23, 0x21 }, { 0x36, 0x34, 0x37, 0x35 }, { 0x26, 0x24, 0x27, 0x25 } };
+            int[,] pre = {
+                { 0x32, 0x30, 0x33, 0x31 },
+                { 0x22, 0, 0x23, 0x21 },
+                { 0x36, 0x34, 0x37, 0x35 },
+                { 0x26, 0x24, 0x27, 0x25 }
+            };
             if (pre[first, second] != 0)
                 bytes.Insert(0, (byte)pre[first, second]);
         }
@@ -178,7 +205,8 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
             else {
                 long target = Value(x.Text, 20);
                 if (strict && (target >> 16) != (pc >> 16) && (target > 0xffff || lowLabel?.Invoke(x.Text) == true))
-                    throw new AssemblyException("Near branch crosses a 64 KiB segment; use JPF/CALLF or an explicit far-branch sequence");
+                    throw new AssemblyException(
+                        "Near branch crosses a 64 KiB segment; use JPF/CALLF or an explicit far-branch sequence");
                 Emit((int)target, (int)(target >> 8));
             }
             return true;
@@ -437,7 +465,8 @@ internal sealed class InstructionEncoder(Func<string, long> evaluate, int pc, bo
             }
             return false;
         }
-        if (m is "EX" or "EXW" or "EXP" or "EXL" or "ADCL" or "SBCL" or "DADL" or "DSBL" or "CMPW" or "CMPP" or "MVLD") {
+        if (m is "EX" or "EXW" or "EXP" or "EXL" or "ADCL" or "SBCL" or "DADL" or "DSBL"
+            or "CMPW" or "CMPP" or "MVLD") {
             int op = m switch {
                 "EX" => 0xc0,
                 "EXW" => 0xc1,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copied from pc-e500_tools (Assembler/src/E500Assembler.Core/Expression.cs), Copyright (c) 2026 litchi-gh, MIT License.
+// Copied from pc-e500_tools (Assembler/src/E500Assembler.Core/Expression.cs),
+// Copyright (c) 2026 litchi-gh, MIT License.
 // Used here to read machine code (Sc62015Decoder) and to tell whether bytes are what an assembler writes.
 using System.Globalization;
 using System.Text;
@@ -7,7 +8,10 @@ using System.Text;
 namespace E500Assembler;
 
 public class AssemblyException(string message) : Exception(message);
-/// <summary>A value that does not work out (a shift of 64, a division by zero ...): in a pass that does not have all the names yet, it may still come right.</summary>
+/// <summary>
+/// A value that does not work out (a shift of 64, a division by zero ...): in a pass that does not have all
+/// the names yet, it may still come right.
+/// </summary>
 internal sealed class ValueException(string message) : AssemblyException(message);
 
 internal sealed class Expression(string text, Func<string, long> symbol, long pc)
@@ -28,7 +32,7 @@ internal sealed class Expression(string text, Func<string, long> symbol, long pc
         long left = Atom();
         while (true) {
             Space();
-            string op = pos + 1 < text.Length && text.Substring(pos, 2) is "<<" or ">>" ? text.Substring(pos, 2) : pos < text.Length ? text[pos].ToString() : "";
+            string op = NextOperator();
             int priority = op switch {
                 "|" => 1,
                 "^" => 2,
@@ -51,11 +55,21 @@ internal sealed class Expression(string text, Func<string, long> symbol, long pc
                 "&" => left & right,
                 "|" => left | right,
                 "^" => left ^ right,
-                "<<" => right is >= 0 and <= 63 ? left << (int)right : throw new ValueException("Shift count must be 0..63"),
-                ">>" => right is >= 0 and <= 63 ? left >> (int)right : throw new ValueException("Shift count must be 0..63"),
+                "<<" => right is >= 0 and <= 63
+                    ? left << (int)right
+                    : throw new ValueException("Shift count must be 0..63"),
+                ">>" => right is >= 0 and <= 63
+                    ? left >> (int)right
+                    : throw new ValueException("Shift count must be 0..63"),
                 _ => throw new AssemblyException("Invalid operator")
             };
         }
+    }
+    /// <summary>The operator at pos (not consumed): &lt;&lt; or &gt;&gt;, else one character; "" at the end.</summary>
+    private string NextOperator() {
+        if (pos + 1 < text.Length && text.Substring(pos, 2) is "<<" or ">>")
+            return text.Substring(pos, 2);
+        return pos < text.Length ? text[pos].ToString() : "";
     }
     private static long Checked(string op, long a, long b) {
         try {
@@ -64,7 +78,9 @@ internal sealed class Expression(string text, Func<string, long> symbol, long pc
                 "-" => a - b,
                 _ => a * b
             });
-        } catch (OverflowException) { throw new ValueException("The result does not fit in 64 bits"); }
+        } catch (OverflowException) {
+            throw new ValueException("The result does not fit in 64 bits");
+        }
     }
     private long Atom() {
         // Deeper than anyone writes, and well inside the stack.
@@ -72,7 +88,9 @@ internal sealed class Expression(string text, Func<string, long> symbol, long pc
             throw new AssemblyException("Expression is nested too deeply");
         try {
             return Primary();
-        } finally { depth--; }
+        } finally {
+            depth--;
+        }
     }
     private long Primary() {
         Space();
@@ -80,15 +98,15 @@ internal sealed class Expression(string text, Func<string, long> symbol, long pc
             throw new AssemblyException("Expression expected");
         char ch = text[pos++];
         if (ch is '+' or '-' or '~') {
-            long v = Atom();
-            return ch == '-' ? Checked("-", 0, v) : ch == '~' ? ~v : v;
+            long operand = Atom();
+            return ch == '-' ? Checked("-", 0, operand) : ch == '~' ? ~operand : operand;
         }
         if (ch == '(') {
-            long v = Binary(0);
+            long inner = Binary(0);
             Space();
             if (pos >= text.Length || text[pos++] != ')')
                 throw new AssemblyException("Missing ')' in expression");
-            return v;
+            return inner;
         }
         if (ch == '\'') {
             int start = pos - 1;
@@ -107,55 +125,61 @@ internal sealed class Expression(string text, Func<string, long> symbol, long pc
             return pc;
         if (ch == '*')
             return pc;
-        if (char.IsDigit(ch) || ch is '$' or '&') {
-            int start = pos - 1;
-            while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] == '_'))
-                pos++;
-            string n = text[start..pos].Replace("_", "");
-            int radix = 10;
-            if (n[0] is '$' or '&') {
-                n = n[1..];
-                radix = 16;
-            } else if (n.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) {
-                n = n[2..];
-                radix = 16;
-            } else if (n.EndsWith('h') || n.EndsWith('H')) {
-                n = n[..^1];
-                radix = 16;
-            } // before 0b: 0B8000h is hexadecimal
-                                                                                                                                                             else if (n.StartsWith("0b", StringComparison.OrdinalIgnoreCase)) {
-                n = n[2..];
-                radix = 2;
-            }
-            // Convert takes a 0x of its own.
-            if (radix == 16 && !n.All(Uri.IsHexDigit))
-                throw new AssemblyException($"Invalid number: {text[start..pos]}");
-            try {
-                return Convert.ToInt64(n, radix);
-            } catch (Exception e) when (e is FormatException or OverflowException or ArgumentException) { throw new AssemblyException($"Invalid number: {text[start..pos]}"); }
-        }
-        if (char.IsLetter(ch) || ch is '_' or '.') {
-            int start = pos - 1;
-            while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] is '_' or '.'))
-                pos++;
-            string name = text[start..pos];
-            Space();
-            if (pos < text.Length && text[pos] == '(') {
-                pos++;
-                long v = Binary(0);
-                Space();
-                if (pos >= text.Length || text[pos++] != ')')
-                    throw new AssemblyException("Missing ')' after function");
-                return name.ToUpperInvariant() switch {
-                    "LOW" => v & 255,
-                    "HIGH" => (v >> 8) & 255,
-                    "BANK" => (v >> 16) & 15,
-                    _ => throw new AssemblyException($"Unknown function: {name}")
-                };
-            }
-            return symbol(name);
-        }
+        if (char.IsDigit(ch) || ch is '$' or '&')
+            return Number(pos - 1);
+        if (char.IsLetter(ch) || ch is '_' or '.')
+            return NameOrFunction(pos - 1);
         throw new AssemblyException($"Unexpected character in expression: {ch}");
+    }
+    /// <summary>A number from start: $, &amp;, 0x or a trailing h for hexadecimal, 0b for binary.</summary>
+    private long Number(int start) {
+        while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] == '_'))
+            pos++;
+        string digits = text[start..pos].Replace("_", "");
+        int radix = 10;
+        if (digits[0] is '$' or '&') {
+            digits = digits[1..];
+            radix = 16;
+        } else if (digits.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) {
+            digits = digits[2..];
+            radix = 16;
+        } else if (digits.EndsWith('h') || digits.EndsWith('H')) {
+            // before 0b: 0B8000h is hexadecimal
+            digits = digits[..^1];
+            radix = 16;
+        } else if (digits.StartsWith("0b", StringComparison.OrdinalIgnoreCase)) {
+            digits = digits[2..];
+            radix = 2;
+        }
+        // Convert takes a 0x of its own.
+        if (radix == 16 && !digits.All(Uri.IsHexDigit))
+            throw new AssemblyException($"Invalid number: {text[start..pos]}");
+        try {
+            return Convert.ToInt64(digits, radix);
+        } catch (Exception e) when (e is FormatException or OverflowException or ArgumentException) {
+            throw new AssemblyException($"Invalid number: {text[start..pos]}");
+        }
+    }
+    /// <summary>A symbol from start, or a function call LOW(...), HIGH(...), BANK(...).</summary>
+    private long NameOrFunction(int start) {
+        while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] is '_' or '.'))
+            pos++;
+        string name = text[start..pos];
+        Space();
+        if (pos < text.Length && text[pos] == '(') {
+            pos++;
+            long argument = Binary(0);
+            Space();
+            if (pos >= text.Length || text[pos++] != ')')
+                throw new AssemblyException("Missing ')' after function");
+            return name.ToUpperInvariant() switch {
+                "LOW" => argument & 255,
+                "HIGH" => (argument >> 8) & 255,
+                "BANK" => (argument >> 16) & 15,
+                _ => throw new AssemblyException($"Unknown function: {name}")
+            };
+        }
+        return symbol(name);
     }
 }
 
@@ -213,10 +237,14 @@ internal static class Syntax
             throw new AssemblyException("Empty operand");
         return parts.ToArray();
     }
-    /// <summary>A string for DB or a character constant: the characters as written are 7-bit, others come as \xNN. Anything else would be taken for a code the PC-E500 shows as something else.</summary>
+    /// <summary>
+    /// A string for DB or a character constant: the characters as written are 7-bit, others come as \xNN.
+    /// Anything else would be taken for a code the PC-E500 shows as something else.
+    /// </summary>
     public static string Bytes(string s) {
         if (s.FirstOrDefault(c => c > 0x7f) is char bad && bad != '\0')
-            throw new AssemblyException($"'{bad}' is not a character of the PC-E500 as it is; write its code as a number or \\xNN");
+            throw new AssemblyException(
+                $"'{bad}' is not a character of the PC-E500 as it is; write its code as a number or \\xNN");
         return String(s);
     }
     public static string String(string s) {
@@ -242,7 +270,10 @@ internal static class Syntax
                     _ => throw new AssemblyException("Unknown string escape")
                 };
                 if (s[i] == 'x') {
-                    if (i + 2 >= s.Length - 1 || !byte.TryParse(s.Substring(i + 1, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+                    if (i + 2 >= s.Length - 1)
+                        throw new AssemblyException("\\x needs two hex digits");
+                    string hex = s.Substring(i + 1, 2);
+                    if (!byte.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
                         throw new AssemblyException("\\x needs two hex digits");
                     c = (char)b;
                     i += 2;

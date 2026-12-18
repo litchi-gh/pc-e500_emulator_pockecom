@@ -11,6 +11,9 @@ internal static class RamSizes
     // expansion mod, so an E650/U6000 reaches 128KB or 256KB (80000-BFFFF) instead.
     /// <summary>機種（標準の内蔵 RAM の容量）に合う内蔵 RAM の容量の一覧。</summary>
     internal static int[] InternalSizes(int standardKB) => standardKB == 64 ? [64, 128, 256] : Sizes;
-    /// <summary>機種に合わない内蔵 RAM の容量を、その機種の標準の容量（E500・E500S は 32KB、E650・U6000 は 64KB）にする。</summary>
-    internal static int CoerceInternal(int standardKB, int kb) => InternalSizes(standardKB).Contains(kb) ? kb : standardKB;
+    /// <summary>
+    /// 機種に合わない内蔵 RAM の容量を、その機種の標準の容量（E500・E500S は 32KB、E650・U6000 は 64KB）にする。
+    /// </summary>
+    internal static int CoerceInternal(int standardKB, int kb) =>
+        InternalSizes(standardKB).Contains(kb) ? kb : standardKB;
 }

@@ -26,20 +26,22 @@ internal interface IKeyInput
 /// <param name="getCore">今の本体（なければ null）</param>
 /// <param name="blocked">キーを受け付けないか（一時停止中など）</param>
 /// <param name="show">画面のキーを押した見た目にする・戻す</param>
-internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Action<string, bool> show) : IKeyInput where TBy : notnull
+internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Action<string, bool> show)
+    : IKeyInput where TBy : notnull
 {
     // The ROM scans the key matrix from its fast (MSEC) timer, every 1/64 s here, and only counts a key
     // whose press and release land in different scans with one scan between them.
-    // 18000 down plus 24000 up (one and a half scans, then two) is the shortest pair that never drops a key; the
-    // 120000/100000 at 1.024 MHz that this replaces spent 215 ms per key, so anything faster than
-    // five keys a second piled up into a backlog that felt like input lag.
+    // 18000 down plus 24000 up (one and a half scans, then two) is the shortest pair that never drops a
+    // key; the 120000/100000 at 1.024 MHz that this replaces spent 215 ms per key, so anything faster
+    // than five keys a second piled up into a backlog that felt like input lag.
     // A shifted character only comes out shifted when SHIFT is already down for a
     // whole scan before the key joins it, and stays down for a whole scan after the
     // key leaves. The 8000 that both used to be is half a scan, so whichever
     // keystroke the scan phase fell on lost its SHIFT: pasting LOAD M "X:TETRIS.BIN"
     // dropped the closing quote to a bare W, and typing quotes gave one W in four.
-    internal const int CpuHz = 768000, KeyDownCycles = 18000, KeyUpCycles = 24000, ModeSettleCycles = 200000, ModifierCycles = 7500,
-        ShiftLeadCycles = 18000, ShiftTailCycles = 18000;
+    internal const int CpuHz = 768000;
+    internal const int KeyDownCycles = 18000, KeyUpCycles = 24000, ModeSettleCycles = 200000;
+    internal const int ModifierCycles = 7500, ShiftLeadCycles = 18000, ShiftTailCycles = 18000;
     /// <summary>待ち行列：キーコード、押すか離すか、その状態を保つサイクル数。</summary>
     public Queue<(int Code, bool Down, int Cycles)> Queue { get; } = new();
     /// <summary>画面でクリックして押したままの SHIFT・CTRL。</summary>
@@ -57,7 +59,8 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     /// <summary>送り終えるまでのサイクル数。</summary>
     internal int Backlog => Wait + Queue.Sum(x => x.Cycles);
     static int Shift => Keyboard.Codes["SHIFT"];
-    static bool ChangesMode(int code) => code == Keyboard.Codes["BASIC"] || code == Keyboard.Codes["MENU"] || code == Keyboard.Codes["F1"];
+    static bool ChangesMode(int code) =>
+        code == Keyboard.Codes["BASIC"] || code == Keyboard.Codes["MENU"] || code == Keyboard.Codes["F1"];
     static string NameOf(int code) => Keyboard.Matrix[code / 8][code % 8];
     /// <summary>キーを1回押して離す操作を待ち行列に入れ、すぐに始める。</summary>
     /// <param name="code">キーコード</param>
@@ -135,13 +138,13 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     }
     /// <summary>by で押したままにしていた本体のキーを離す。</summary>
     internal void Unhold(TBy by) {
-        if (!Holding.Remove(by, out var h))
+        if (!Holding.Remove(by, out var held))
             return;
-        Queue.Enqueue((h.Code, false, KeyUpCycles));
-        if (ChangesMode(h.Code))
-            Queue.Enqueue((h.Code, false, ModeSettleCycles));
-        if (h.Modifier >= 0)
-            Queue.Enqueue((h.Modifier, false, ShiftTailCycles));
+        Queue.Enqueue((held.Code, false, KeyUpCycles));
+        if (ChangesMode(held.Code))
+            Queue.Enqueue((held.Code, false, ModeSettleCycles));
+        if (held.Modifier >= 0)
+            Queue.Enqueue((held.Modifier, false, ShiftTailCycles));
         // A SHIFT or CTRL clicked on the case goes with this key, as with a tap.
         foreach (var modifier in Held.ToArray()) {
             Queue.Enqueue((modifier, false, ModifierCycles));
@@ -179,18 +182,18 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     internal void Run(int cycles) {
         if (getCore() is not { } core)
             return;
-        long left = cycles - overrun;
-        while (left > 0) {
+        long cyclesLeft = cycles - overrun;
+        while (cyclesLeft > 0) {
             Next();
-            int batch = (int)(Wait > 0 ? Math.Min(left, Wait) : left);
+            int batch = (int)(Wait > 0 ? Math.Min(cyclesLeft, Wait) : cyclesLeft);
             ulong before = core.Cycles;
             core.Run(batch);
             long ran = (long)(core.Cycles - before);
-            left -= ran;
+            cyclesLeft -= ran;
             if (Wait > 0)
                 Wait = (int)Math.Max(0, Wait - ran);
         }
-        overrun = -left;
+        overrun = -cyclesLeft;
     }
     /// <summary>1文字を本体のキー操作に変えて待ち行列に入れる。</summary>
     /// <param name="character">文字</param>

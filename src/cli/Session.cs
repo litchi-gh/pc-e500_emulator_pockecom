@@ -6,8 +6,10 @@ namespace PokeCom;
 /// <summary>コアのうち、デバッグ用の書き込み。</summary>
 internal static class DebugNative
 {
-    [DllImport("e500core", CallingConvention = CallingConvention.Cdecl)] internal static extern void e500_set_reg(IntPtr m, int id, uint value);
-    [DllImport("e500core", CallingConvention = CallingConvention.Cdecl)] internal static extern int e500_debug_write_imem(IntPtr m, int at, byte[] data, int length);
+    [DllImport("e500core", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void e500_set_reg(IntPtr m, int id, uint value);
+    [DllImport("e500core", CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_debug_write_imem(IntPtr m, int at, byte[] data, int length);
 }
 
 /// <summary>本体の構成（アプリの「設定」のうち、画面に関係しないもの）。</summary>
@@ -19,7 +21,15 @@ internal static class DebugNative
 /// <param name="DiskConnected">CE-140F を接続するか</param>
 /// <param name="Printer">CE-126P を接続するか</param>
 /// <param name="AutoPowerOff">自動電源 OFF を働かせるか</param>
-internal sealed record Setup(string Rom, int Ram = 32, string Card = "", string Disk = "", bool DiskReadOnly = false, bool DiskConnected = true, bool Printer = true, bool AutoPowerOff = false);
+internal sealed record Setup(
+    string Rom,
+    int Ram = 32,
+    string Card = "",
+    string Disk = "",
+    bool DiskReadOnly = false,
+    bool DiskConnected = true,
+    bool Printer = true,
+    bool AutoPowerOff = false);
 
 // A machine with no window, run as fast as the PC goes: what the command line
 // and the MCP server work on. It is a machine of its own: the RAM files and
@@ -31,6 +41,8 @@ internal sealed class Session : IDisposable
     /// <summary>エミュレータの1秒のサイクル数。</summary>
     internal const int CpuHz = 768000;
     const int KeyDownCycles = 18000, KeyUpCycles = 24000, ShiftCycles = 18000, Slice = CpuHz / 64;
+    /// <summary>内蔵 RAM の上端の次の番地、RAM カードの先頭、システムの番地の先頭（BFC00h）。</summary>
+    const int InternalRamEnd = 0xc0000, CardStart = 0x40000, SystemStart = 0xbfc00;
     internal Core Core {
         get; private set;
     }
@@ -51,7 +63,10 @@ internal sealed class Session : IDisposable
         scratch = Directory.CreateTempSubdirectory("pokecom-e500-").FullName;
         try {
             Core = Make(setup);
-        } catch { Directory.Delete(scratch, true); throw; }
+        } catch {
+            Directory.Delete(scratch, true);
+            throw;
+        }
     }
     Core Make(Setup s) {
         var core = new Core(s.Rom, s.Ram, s.Card.Length > 0 ? s.Card : null) { Paper = Paper };
@@ -60,11 +75,23 @@ internal sealed class Session : IDisposable
             Mount(core, s);
             cardSaved = core.CardImage();
             return core;
-        } catch { core.Dispose(); throw; }
+        } catch {
+            core.Dispose();
+            throw;
+        }
     }
-    void Mount(Core core, Setup s) => core.MountDisk(!s.DiskConnected ? null : s.Disk.Length > 0 ? s.Disk : scratch, s.DiskReadOnly);
+    void Mount(Core core, Setup s) {
+        string? folder = !s.DiskConnected ? null : s.Disk.Length > 0 ? s.Disk : scratch;
+        core.MountDisk(folder, s.DiskReadOnly);
+    }
     /// <summary>CE-140F のフォルダ（接続していなければ例外）。</summary>
-    internal string DriveFolder => !Setup.DiskConnected ? throw new InvalidOperationException(L.T("CE-140F は接続されていません。", "The CE-140F is not connected.")) : Setup.Disk.Length > 0 ? Setup.Disk : scratch;
+    internal string DriveFolder {
+        get {
+            if (!Setup.DiskConnected)
+                throw new InvalidOperationException(L.T("CE-140F は接続されていません。", "The CE-140F is not connected."));
+            return Setup.Disk.Length > 0 ? Setup.Disk : scratch;
+        }
+    }
     public void Dispose() {
         try {
             SaveCard();
@@ -88,11 +115,16 @@ internal sealed class Session : IDisposable
     // The settings a machine in use can take at once are taken at once; another
     // RAM size or card is another machine, switched on afresh. The internal RAM
     // goes over when its size stays, as it does in the emulator with a window.
-    /// <summary>構成を変える。内蔵 RAM の容量かカードが変われば、電源を入れ直す（容量が同じなら内蔵 RAM の中身は残す）。</summary>
+    /// <summary>
+    /// 構成を変える。内蔵 RAM の容量かカードが変われば、電源を入れ直す（容量が同じなら内蔵 RAM の中身は残す）。
+    /// </summary>
     /// <returns>電源を入れ直したか</returns>
     internal bool Configure(Setup next) {
         if (next.Rom == Setup.Rom && next.Ram == Setup.Ram && next.Card == Setup.Card) {
-            if (next.DiskConnected != Setup.DiskConnected || next.Disk != Setup.Disk || next.DiskReadOnly != Setup.DiskReadOnly)
+            bool diskChanged = next.DiskConnected != Setup.DiskConnected
+                || next.Disk != Setup.Disk
+                || next.DiskReadOnly != Setup.DiskReadOnly;
+            if (diskChanged)
                 Mount(Core, next);
             if (next.Printer != Setup.Printer)
                 Core.PrinterConnected = next.Printer;
@@ -115,12 +147,14 @@ internal sealed class Session : IDisposable
         return true;
     }
 
-    /// <summary>CPU を動かし、音を取り出す（録音中ならためる）。シリアルをつないでいれば、本体が送ったバイトもためる。</summary>
+    /// <summary>
+    /// CPU を動かし、音を取り出す（録音中ならためる）。シリアルをつないでいれば、本体が送ったバイトもためる。
+    /// </summary>
     void Step(int cycles) {
         Core.Run(cycles);
-        int n;
-        while ((n = Native.e500_audio(Core.Handle, sound, sound.Length)) > 0)
-            Recording?.AddRange(sound.AsSpan(0, n));
+        int samples;
+        while ((samples = Native.e500_audio(Core.Handle, sound, sound.Length)) > 0)
+            Recording?.AddRange(sound.AsSpan(0, samples));
         if (sioConnected)
             SioOut.AddRange(Core.SioReceive());
     }
@@ -144,15 +178,23 @@ internal sealed class Session : IDisposable
     }
     /// <summary>表示シンボル BUSY・RUN・PRO。</summary>
     internal (bool Busy, bool Run, bool Pro) Mode() {
-        int s = Native.e500_symbols(Core.Handle, 0);
-        return ((s & 1) != 0, (s & 2) != 0, (s & 4) != 0);
+        int symbols = Native.e500_symbols(Core.Handle, 0);
+        return ((symbols & 1) != 0, (symbols & 2) != 0, (symbols & 4) != 0);
     }
     internal bool PowerOff => (Native.e500_status(Core.Handle) & 1) != 0;
     /// <summary>点いている表示シンボルの名前。</summary>
     internal List<string> Symbols() {
-        int a = Native.e500_symbols(Core.Handle, 0), b = Native.e500_symbols(Core.Handle, 4), c = Native.e500_symbols(Core.Handle, 5), d = Native.e500_symbols(Core.Handle, 6);
+        int a = Native.e500_symbols(Core.Handle, 0);
+        int b = Native.e500_symbols(Core.Handle, 4);
+        int c = Native.e500_symbols(Core.Handle, 5);
+        int d = Native.e500_symbols(Core.Handle, 6);
         var on = new List<string>();
-        foreach (var (name, value, mask) in new[] { ("BUSY", a, 1), ("RUN", a, 2), ("PRO", a, 4), ("DBL", a, 8), ("小文字", b, 1), ("カナ", b, 2), ("HYP", b, 4), ("CAPS", b, 8), ("2ndF", b, 16), ("PRINT", c, 1), ("E", c, 2) })
+        var named = new[] {
+            ("BUSY", a, 1), ("RUN", a, 2), ("PRO", a, 4), ("DBL", a, 8),
+            ("小文字", b, 1), ("カナ", b, 2), ("HYP", b, 4), ("CAPS", b, 8), ("2ndF", b, 16),
+            ("PRINT", c, 1), ("E", c, 2)
+        };
+        foreach (var (name, value, mask) in named)
             if ((value & mask) != 0)
                 on.Add(name);
         // DE + G + RAD read DEG / GRAD / RAD, as on the glass.
@@ -179,13 +221,22 @@ internal sealed class Session : IDisposable
     // ---- keys ----
     static readonly Dictionary<string, int> codes = new(Keyboard.Codes, StringComparer.OrdinalIgnoreCase) {
         ["BRK"] = Keyboard.Codes["ON/BRK"], ["ON"] = Keyboard.Codes["ON/BRK"], ["CLS"] = Keyboard.Codes["C-CE"],
-        ["PF1"] = Keyboard.Codes["F1"], ["PF2"] = Keyboard.Codes["F2"], ["PF3"] = Keyboard.Codes["F3"], ["PF4"] = Keyboard.Codes["F4"], ["PF5"] = Keyboard.Codes["F5"]
+        ["PF1"] = Keyboard.Codes["F1"], ["PF2"] = Keyboard.Codes["F2"], ["PF3"] = Keyboard.Codes["F3"],
+        ["PF4"] = Keyboard.Codes["F4"], ["PF5"] = Keyboard.Codes["F5"]
     };
-    static int Code(string name) => codes.TryGetValue(name.Trim(), out int code) ? code : throw new ArgumentException(L.T($"キー {name} はありません。使える名前: ", $"There is no key {name}. The names are: ") + string.Join(" ", Keyboard.Codes.Keys));
+    static int Code(string name) {
+        if (codes.TryGetValue(name.Trim(), out int code))
+            return code;
+        throw new ArgumentException(
+            L.T($"キー {name} はありません。使える名前: ", $"There is no key {name}. The names are: ")
+            + string.Join(" ", Keyboard.Codes.Keys));
+    }
     // "+" itself and "+/-" are keys too.
     static int[] Codes(string names) {
         string[] parts = codes.ContainsKey(names) ? [names] : names.Split('+', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 0 ? throw new ArgumentException(L.T("キーの名前がありません。", "No key was named.")) : parts.Select(Code).ToArray();
+        if (parts.Length == 0)
+            throw new ArgumentException(L.T("キーの名前がありません。", "No key was named."));
+        return parts.Select(Code).ToArray();
     }
     /// <summary>キーの名前が正しいかだけを確かめる。</summary>
     internal static void CheckKey(string names) => Codes(names);
@@ -214,8 +265,10 @@ internal sealed class Session : IDisposable
     internal void Type(string text) {
         text = text.Replace("\r\n", "\n").Replace("\t", "    ");
         var bad = text.Where(c => c != '\n' && !Typable(c)).Distinct().ToArray();
-        if (bad.Length > 0)
-            throw new ArgumentException(L.T($"本体のキーにない文字です: {new string(bad)}", $"No key types: {new string(bad)}"));
+        if (bad.Length > 0) {
+            string shown = new string(bad);
+            throw new ArgumentException(L.T($"本体のキーにない文字です: {shown}", $"No key types: {shown}"));
+        }
         foreach (char c in text) {
             if (c == '\n') {
                 Key("ENTER");
@@ -238,7 +291,8 @@ internal sealed class Session : IDisposable
             }
         }
     }
-    static bool Typable(char c) => c == ' ' || Keyboard.Codes.ContainsKey(char.ToUpperInvariant(c).ToString()) || Keyboard.Shifted.ContainsKey(c);
+    static bool Typable(char c) =>
+        c == ' ' || Keyboard.Codes.ContainsKey(char.ToUpperInvariant(c).ToString()) || Keyboard.Shifted.ContainsKey(c);
 
     // ---- BASIC ----
     // A fresh machine asks for PF1 (the memory set up), then BASIC for its prompt;
@@ -256,7 +310,8 @@ internal sealed class Session : IDisposable
             Run(2);
         }
         if (!Mode().Run && !Mode().Pro)
-            throw new InvalidOperationException(L.T("BASIC の表示になりませんでした。", "BASIC did not come up.") + "\n" + Screen());
+            throw new InvalidOperationException(
+                L.T("BASIC の表示になりませんでした。", "BASIC did not come up.") + "\n" + Screen());
         Prompt("RUN");
     }
     /// <summary>BASIC の RUN か PRO の入力待ちにする（電源が切れていれば入れ、動いているプログラムは止める）。</summary>
@@ -282,7 +337,8 @@ internal sealed class Session : IDisposable
             Key("BASIC");
             Run(0.5);
         }
-        throw new InvalidOperationException(L.T($"BASIC の {mode} の表示にできません。", $"BASIC's {mode} prompt did not come up.") + "\n" + Screen());
+        throw new InvalidOperationException(
+            L.T($"BASIC の {mode} の表示にできません。", $"BASIC's {mode} prompt did not come up.") + "\n" + Screen());
     }
     /// <summary>BUSY が消えるまで動かす（seconds 秒まで）。</summary>
     /// <returns>終わったか（false なら、まだ実行中か入力待ち）</returns>
@@ -328,9 +384,14 @@ internal sealed class Session : IDisposable
         }
         return messageTables[Core.RomHash] = found;
     }
-    /// <summary>BASIC がエラーで止まっているなら、その文（なければ null）。正常に終わると最後の行は &gt; か値になる。</summary>
+    /// <summary>
+    /// BASIC がエラーで止まっているなら、その文（なければ null）。正常に終わると最後の行は &gt; か値になる。
+    /// </summary>
     internal string? BasicError() {
-        var lines = Screen().Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0 && l != "_").ToList();
+        var lines = Screen().Split('\n')
+            .Select(l => l.TrimEnd())
+            .Where(l => l.Length > 0 && l != "_")
+            .ToList();
         // A long message goes on over the next line.
         for (int n = 1; n <= Math.Min(2, lines.Count); n++) {
             string text = string.Concat(lines.TakeLast(n).Select((l, i) => i < n - 1 ? l.PadRight(40) : l)).Trim();
@@ -362,9 +423,12 @@ internal sealed class Session : IDisposable
             Type("LOAD \"X:PROG.BAS\"\n");
             bool done = Finish(30 + data.Length / 200.0);
             if (!done)
-                throw new InvalidOperationException(L.T("プログラムを読み込めませんでした。", "The program could not be loaded.") + "\n" + Screen());
+                throw new InvalidOperationException(
+                    L.T("プログラムを読み込めませんでした。", "The program could not be loaded.") + "\n" + Screen());
             if (BasicError() is string error)
-                throw new InvalidOperationException(L.T("プログラムの読み込みでエラーになりました: ", "Loading the program ended in an error: ") + error);
+                throw new InvalidOperationException(L.T(
+                    "プログラムの読み込みでエラーになりました: ",
+                    "Loading the program ended in an error: ") + error);
         });
     }
     void WithScratchDrive(Action action) {
@@ -386,9 +450,14 @@ internal sealed class Session : IDisposable
     }
     static byte[] FromText(byte[] file) {
         string text;
+        int bom = file is [0xef, 0xbb, 0xbf, ..] ? 3 : 0;
         try {
-            text = new UTF8Encoding(false, true).GetString(file.AsSpan(file is [0xef, 0xbb, 0xbf, ..] ? 3 : 0));
-        } catch (DecoderFallbackException) { throw new ArgumentException(L.T("プログラムは UTF-8 のテキストか、本体で保存した形にしてください。", "The program must be UTF-8 text, or in the form the machine saves.")); }
+            text = new UTF8Encoding(false, true).GetString(file.AsSpan(bom));
+        } catch (DecoderFallbackException) {
+            throw new ArgumentException(L.T(
+                "プログラムは UTF-8 のテキストか、本体で保存した形にしてください。",
+                "The program must be UTF-8 text, or in the form the machine saves."));
+        }
         var bytes = new List<byte>();
         int n = 0;
         foreach (string raw in text.TrimEnd('\x1a').Split('\n')) {
@@ -399,7 +468,9 @@ internal sealed class Session : IDisposable
             if (!char.IsAsciiDigit(line[0]))
                 throw new ArgumentException(L.T($"{n} 行目に行番号がありません: {line}", $"Line {n} has no line number: {line}"));
             foreach (char c in line)
-                bytes.Add(ToMachine(c) ?? throw new ArgumentException(L.T($"{n} 行目に、本体にない文字 {c} があります。", $"Line {n} has {c}, which the machine does not have.")));
+                bytes.Add(ToMachine(c) ?? throw new ArgumentException(L.T(
+                    $"{n} 行目に、本体にない文字 {c} があります。",
+                    $"Line {n} has {c}, which the machine does not have.")));
             bytes.Add(13);
             bytes.Add(10);
         }
@@ -407,9 +478,17 @@ internal sealed class Session : IDisposable
             throw new ArgumentException(L.T("プログラムが空です。", "The program is empty."));
         return bytes.ToArray();
     }
-    static readonly Dictionary<char, byte> machineCodes = Enumerable.Range(0x20, 0xe0).Where(b => b != 0xa0).Select(b => (b, c: LcdTextDecoder.Unicode((byte)b)))
-        .Where(x => x.c is not null).GroupBy(x => x.c!.Value).ToDictionary(g => g.Key, g => (byte)g.First().b);
-    static byte? ToMachine(char c) => c switch { '¥' => 0x5c, '\t' => 0x20, _ => machineCodes.TryGetValue(c, out byte b) ? b : null };
+    static readonly Dictionary<char, byte> machineCodes = Enumerable.Range(0x20, 0xe0)
+        .Where(b => b != 0xa0)
+        .Select(b => (b, c: LcdTextDecoder.Unicode((byte)b)))
+        .Where(x => x.c is not null)
+        .GroupBy(x => x.c!.Value)
+        .ToDictionary(g => g.Key, g => (byte)g.First().b);
+    static byte? ToMachine(char c) => c switch {
+        '¥' => 0x5c,
+        '\t' => 0x20,
+        _ => machineCodes.TryGetValue(c, out byte b) ? b : null
+    };
     // The program is saved by the ROM itself, and the machine then put back as it
     // was, screen and all: reading it changes nothing.
     /// <summary>今の BASIC のプログラムを取り出す（本体の状態は変えない）。</summary>
@@ -426,7 +505,8 @@ internal sealed class Session : IDisposable
             if (done && BasicError() is null && File.Exists(path))
                 result = File.ReadAllBytes(path);
             else if (!done)
-                throw new InvalidOperationException(L.T("プログラムを取り出せませんでした。", "The program could not be read.") + "\n" + Screen());
+                throw new InvalidOperationException(
+                    L.T("プログラムを取り出せませんでした。", "The program could not be read.") + "\n" + Screen());
         });
         byte[]? card = Core.CardKB > 0 ? Core.CardImage() : null;
         if (Native.e500_load(Core.Handle, state, state.Length) == 0)
@@ -437,13 +517,13 @@ internal sealed class Session : IDisposable
     }
     /// <summary>本体の文字コードのテキストを、Unicode にする（改行は LF）。</summary>
     internal static string FromMachine(byte[] data) {
-        var b = new StringBuilder();
-        foreach (byte c in data)
-            if (c == 10)
-                b.Append('\n');
-            else if (c is not (13 or 0x1a))
-                b.Append(LcdTextDecoder.Unicode(c) ?? '□');
-        return b.ToString().TrimEnd('\n');
+        var text = new StringBuilder();
+        foreach (byte code in data)
+            if (code == 10)
+                text.Append('\n');
+            else if (code is not (13 or 0x1a))
+                text.Append(LcdTextDecoder.Unicode(code) ?? '□');
+        return text.ToString().TrimEnd('\n');
     }
     /// <summary>読み込んだプログラムを実行する。input は、実行中に打つ文字（INPUT への答えなど）。</summary>
     /// <returns>終わったか（false なら、seconds 秒たってもまだ実行中か入力待ち）</returns>
@@ -467,10 +547,14 @@ internal sealed class Session : IDisposable
         var area = MachineCodeArea.Read(Core);
         int free = BasicImage.FreeBytes(Core);
         if (area is not { } a || free < 0)
-            throw new InvalidOperationException(L.T("今の RAM からは機械語エリアを読めません。", "The machine-code area cannot be read from the RAM now."));
+            throw new InvalidOperationException(L.T(
+                "今の RAM からは機械語エリアを読めません。",
+                "The machine-code area cannot be read from the RAM now."));
         int most = MachineCodeArea.Largest(a.Size, free);
         if (size < 0 || size > most)
-            throw new InvalidOperationException(L.T($"大きすぎます。いちばん大きくて {most:X}h バイトです。", $"Too large: the most is {most:X}h bytes."));
+            throw new InvalidOperationException(L.T(
+                $"大きすぎます。いちばん大きくて {most:X}h バイトです。",
+                $"Too large: the most is {most:X}h bytes."));
         if (size == a.Size)
             return;
         Type(MachineCodeArea.Command(size) + "\n");
@@ -482,7 +566,33 @@ internal sealed class Session : IDisposable
         }
         Prompt("RUN");
         if (MachineCodeArea.Read(Core) is not { Size: var got } || got != size)
-            throw new InvalidOperationException(L.T("機械語エリアを確保できませんでした。", "The machine-code area was not reserved."));
+            throw new InvalidOperationException(L.T(
+                "機械語エリアを確保できませんでした。",
+                "The machine-code area was not reserved."));
+    }
+    // As the emulator's "Load program" does, it also says where to CALL it: the run
+    // address in the header, the one CALL &H... into it in the BASIC program, or a guess.
+    /// <summary>ヘッダー付きの BIN を「プログラム読込」と同じに読み込み、CALL する番地も返す。</summary>
+    /// <returns>結果の説明と、CALL する番地（分からなければ null）</returns>
+    internal (string Said, EntryFinder.Entry? Entry) LoadProgramBin(byte[] file, bool reserve) {
+        var entry = BinaryTransfer.TryReadHeader(file, out int start, out int length)
+            ? EntryFinder.Locate(Core, file, start, length)
+            : null;
+        string said = LoadBin(file, null, reserve);
+        if (entry is { } e)
+            said += e.Sure ? SureEntry(e) : GuessedEntry(e);
+        return (said, entry);
+    }
+    /// <summary>ファイルか BASIC に書いてあった CALL の番地の知らせ。</summary>
+    static string SureEntry(EntryFinder.Entry e) => L.T(
+        $" 実行は CALL &H{e.Address:X5}（{e.Source}）。",
+        $" To run it: CALL &H{e.Address:X5} ({e.Source}).");
+    /// <summary>推定した CALL の番地の知らせ（ほかの候補も添える）。</summary>
+    static string GuessedEntry(EntryFinder.Entry e) {
+        string others = EntryFinder.Others(e);
+        return L.T(
+            $" 実行アドレスは書かれていません。CALL する番地は {e.Address:X5}h のようです（{e.Source}{others}）。",
+            $" No run address is given; the address to CALL looks like {e.Address:X5}h ({e.Source}{others}).");
     }
     // The rules of the emulator's "Load program": only RAM that is there, never over
     // parts in use; a place in BASIC's free space is reserved first. With an
@@ -490,40 +600,39 @@ internal sealed class Session : IDisposable
     /// <summary>BIN を読み込む。address があればその番地へ（RAM ならどこでも）、なければヘッダーの番地へ。</summary>
     /// <param name="reserve">機械語エリアの外なら、先に確保するか</param>
     /// <returns>結果の説明</returns>
-    // As the emulator's "Load program" does, it also says where to CALL it: the run
-    // address in the header, the one CALL &H... into it in the BASIC program, or a guess.
-    /// <summary>ヘッダー付きの BIN を「プログラム読込」と同じに読み込み、CALL する番地も返す。</summary>
-    /// <returns>結果の説明と、CALL する番地（分からなければ null）</returns>
-    internal (string Said, EntryFinder.Entry? Entry) LoadProgramBin(byte[] file, bool reserve) {
-        var entry = BinaryTransfer.TryReadHeader(file, out int start, out int length) ? EntryFinder.Locate(Core, file, start, length) : null;
-        string said = LoadBin(file, null, reserve);
-        if (entry is { } e)
-            said += e.Sure ? L.T($" 実行は CALL &H{e.Address:X5}（{e.Source}）。", $" To run it: CALL &H{e.Address:X5} ({e.Source}).")
-            : L.T($" 実行アドレスは書かれていません。CALL する番地は {e.Address:X5}h のようです（{e.Source}{EntryFinder.Others(e)}）。", $" No run address is given; the address to CALL looks like {e.Address:X5}h ({e.Source}{EntryFinder.Others(e)}).");
-        return (said, entry);
-    }
     internal string LoadBin(byte[] file, int? address, bool reserve) {
         bool headed = BinaryTransfer.TryReadHeader(file, out int start, out int length);
         if (address is int to) {
-            var (at, n) = BinaryTransfer.Load(Core, headed ? file[BinaryTransfer.HeaderLength..] : file, to, false);
+            byte[] payload = headed ? file[BinaryTransfer.HeaderLength..] : file;
+            var (at, n) = BinaryTransfer.Load(Core, payload, to, false);
             return L.T($"{at:X5}-{at + n - 1:X5} に書き込みました。", $"Wrote {at:X5}-{at + n - 1:X5}.");
         }
         if (!headed)
-            throw new InvalidDataException(L.T("SAVE M のヘッダーがない BIN は、番地を指定してください。", "A BIN without the SAVE M header needs an address."));
-        int bottom = 0xc0000 - Core.InternalKB * 1024, end = start + length;
-        bool inside = start >= bottom && end <= 0xc0000, card = Core.CardKB > 0 && start >= 0x40000 && end <= 0x40000 + Core.CardKB * 1024;
+            throw new InvalidDataException(L.T(
+                "SAVE M のヘッダーがない BIN は、番地を指定してください。",
+                "A BIN without the SAVE M header needs an address."));
+        int bottom = InternalRamEnd - Core.InternalKB * 1024, end = start + length;
+        string range = $"{start:X5}-{end - 1:X5}";
+        bool inside = start >= bottom && end <= InternalRamEnd;
+        bool card = Core.CardKB > 0 && start >= CardStart && end <= CardStart + Core.CardKB * 1024;
         if (!inside && !card)
-            throw new InvalidDataException(L.T($"{start:X5}-{end - 1:X5} は、この本体の RAM にありません。", $"{start:X5}-{end - 1:X5} is not in this machine's RAM."));
-        bool inUse = (inside ? RamLayout.Internal(Core) : RamLayout.Card(Core)).Any(r => r.Kind is not (RegionKind.Free or RegionKind.MachineCode) && r.Start < end && start < r.End);
-        bool outside = inside && end <= 0xbfc00 && MachineCodeArea.Read(Core) is { } area && start < area.Start;
+            throw new InvalidDataException(L.T(
+                $"{range} は、この本体の RAM にありません。",
+                $"{range} is not in this machine's RAM."));
+        var regions = inside ? RamLayout.Internal(Core) : RamLayout.Card(Core);
+        bool inUse = regions.Any(r =>
+            r.Kind is not (RegionKind.Free or RegionKind.MachineCode) && r.Start < end && start < r.End);
+        bool outside = inside && end <= SystemStart && MachineCodeArea.Read(Core) is { } area && start < area.Start;
         string done = "";
         if (outside && reserve) {
-            Reserve(0xbfc00 - start);
+            Reserve(SystemStart - start);
             done = L.T("機械語エリアを確保し、", "Reserved the machine-code area and ");
         } else if (inUse)
-            throw new InvalidDataException(L.T($"{start:X5}-{end - 1:X5} には使用中の所（プログラム・変数・作業域など）があります。番地を指定すれば書けます。", $"{start:X5}-{end - 1:X5} holds parts in use (program, variables, work areas). Give the address to write it all the same."));
+            throw new InvalidDataException(L.T(
+                $"{range} には使用中の所（プログラム・変数・作業域など）があります。番地を指定すれば書けます。",
+                $"{range} holds parts in use (program, variables, work areas). Give the address to write it all the same."));
         BinaryTransfer.Load(Core, file, 0, true);
-        return done + L.T($"{start:X5}-{end - 1:X5} に書き込みました。", $"{(done.Length > 0 ? "wrote" : "Wrote")} {start:X5}-{end - 1:X5}.");
+        return done + L.T($"{range} に書き込みました。", $"{(done.Length > 0 ? "wrote" : "Wrote")} {range}.");
     }
 
     // ---- resets ----
@@ -533,7 +642,9 @@ internal sealed class Session : IDisposable
         Native.e500_reset(Core.Handle, 0);
         Run(1.5);
     }
-    /// <summary>オールリセット（ON＋RESET）。answer が true なら Y（全消去）、false なら N、null なら確認の画面で止める。</summary>
+    /// <summary>
+    /// オールリセット（ON＋RESET）。answer が true なら Y（全消去）、false なら N、null なら確認の画面で止める。
+    /// </summary>
     internal void AllReset(bool? answer) {
         Core.Release();
         int on = Keyboard.Codes["ON/BRK"];
@@ -549,14 +660,21 @@ internal sealed class Session : IDisposable
     }
     // ---- memory ----
     /// <summary>レジスタの名前と、コアの番号。</summary>
-    internal static readonly Dictionary<string, int> Registers = new(StringComparer.OrdinalIgnoreCase) { ["A"] = 0, ["IL"] = 1, ["BA"] = 2, ["I"] = 3, ["X"] = 4, ["Y"] = 5, ["U"] = 7, ["S"] = 8, ["P"] = 9, ["F"] = 10 };
+    internal static readonly Dictionary<string, int> Registers = new(StringComparer.OrdinalIgnoreCase) {
+        ["A"] = 0, ["IL"] = 1, ["BA"] = 2, ["I"] = 3, ["X"] = 4,
+        ["Y"] = 5, ["U"] = 7, ["S"] = 8, ["P"] = 9, ["F"] = 10
+    };
     internal void SetRegister(string name, int value) {
         if (!Registers.TryGetValue(name, out int id))
-            throw new ArgumentException(L.T($"レジスタ {name} はありません。使える名前: ", $"There is no register {name}. The names are: ") + string.Join(" ", Registers.Keys));
+            throw new ArgumentException(
+                L.T($"レジスタ {name} はありません。使える名前: ", $"There is no register {name}. The names are: ")
+                + string.Join(" ", Registers.Keys));
         DebugNative.e500_set_reg(Core.Handle, id, (uint)value);
     }
     internal void WriteInternal(int at, byte[] data) {
         if (DebugNative.e500_debug_write_imem(Core.Handle, at, data, data.Length) == 0)
-            throw new ArgumentException(L.T("内部 RAM に書けるのは 00〜EE です（EF から先は、書くと働く I/O です）。", "Internal RAM 00 to EE can be written (from EF on are registers that act when written)."));
+            throw new ArgumentException(L.T(
+                "内部 RAM に書けるのは 00〜EE です（EF から先は、書くと働く I/O です）。",
+                "Internal RAM 00 to EE can be written (from EF on are registers that act when written)."));
     }
 }

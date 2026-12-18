@@ -67,7 +67,13 @@ internal sealed partial class PrinterPaper
         public int Count {
             get; private set;
         }
-        public byte[] this[int index] => (uint)index < (uint)Count ? slots[(start + index) % slots.Length] : throw new ArgumentOutOfRangeException(nameof(index));
+        public byte[] this[int index] {
+            get {
+                if ((uint)index >= (uint)Count)
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                return slots[(start + index) % slots.Length];
+            }
+        }
         // True when the oldest line made room.
         public bool Add(byte[] line) {
             if (Count < slots.Length) {
@@ -91,8 +97,14 @@ internal sealed partial class PrinterPaper
     // The paper is text as printed: 5Ch and 7Ch are the ROM's ¥ and ¦, the way
     // the keycaps show them. The screen text keeps \ and | for them instead, to
     // be pasted back into a program (either types the same byte).
-    /// <summary>PC-E500 の文字コードを Unicode の文字にする（5Ch・7Ch は印字のとおり ¥・¦。対応がなければ □）。</summary>
-    internal static char ToChar(byte b) => b switch { 0x5c => '¥', 0x7c => '¦', _ => LcdTextDecoder.Unicode(b) ?? '□' };
+    /// <summary>
+    /// PC-E500 の文字コードを Unicode の文字にする（5Ch・7Ch は印字のとおり ¥・¦。対応がなければ □）。
+    /// </summary>
+    internal static char ToChar(byte b) => b switch {
+        0x5c => '¥',
+        0x7c => '¦',
+        _ => LcdTextDecoder.Unicode(b) ?? '□'
+    };
     /// <summary>紙の全体をテキスト（行は CRLF 区切り）にする。</summary>
     internal string Text() {
         var text = new StringBuilder();
