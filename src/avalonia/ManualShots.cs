@@ -46,6 +46,18 @@ internal static class ManualShots
                 crop.Save(Path.Combine(output,name+".png"),PngBitmapEncoderOptions.Default);
             }
             Task Lcd(string name)=>Crop(form,surface,surface.LcdArea,name);
+            // A window made smaller to a width, for pictures shown side by side.
+            // 横に並べる絵のために、幅を決めて小さくしたウィンドウ。
+            async Task Small(Window window,int width,string name) {
+                await Task.Delay(400);
+                using var whole=SmokeTest.Picture(window);
+                var size=new PixelSize(width,(int)Math.Round(whole.PixelSize.Height*(double)width/whole.PixelSize.Width));
+                using var small=new RenderTargetBitmap(size);
+                using(var g=small.CreateDrawingContext())
+                using(g.PushRenderOptions(new RenderOptions{BitmapInterpolationMode=BitmapInterpolationMode.HighQuality}))
+                    g.DrawImage(whole,new Rect(0,0,whole.PixelSize.Width,whole.PixelSize.Height),new Rect(0,0,size.Width,size.Height));
+                small.Save(Path.Combine(output,name+".png"),PngBitmapEncoderOptions.Default);
+            }
             // A window of its own, shown over the main one, taken and closed.
             // 別のウィンドウを開いて撮り、閉じる。
             async Task Open(Window window,string name){window.Show(form);await Take(window,name);window.Close();}
@@ -84,6 +96,13 @@ internal static class ManualShots
             // A new view takes the window manager a while (MainWindow.Settle).
             // 表示を変えたら、ウィンドウが落ち着くまで待つ。
             form.TestSetView(WindowView.Body);await Task.Delay(1000);await Settle();await Take(form,"window-body");
+            // Every appearance, the case alone: case-pc-e500.png and so on (PC-E500BL(PJ) is case-pc-e500bl.png).
+            // すべての外観の本体だけの絵（case-pc-e500.png など。PC-E500BL(PJ) は case-pc-e500bl.png）。
+            foreach(string model in HardwareSettings.Appearances) {
+                form.TestAppearance(model);await Task.Delay(1000);await Settle();
+                await Small(form,760,"case-"+model.Replace("(PJ)","").ToLowerInvariant());
+            }
+            form.TestAppearance("PC-E500");await Task.Delay(1000);await Settle();
             form.TestSetView(WindowView.Screen);await Task.Delay(1000);await Settle();await Take(form,"window-screen");
             form.TestSetView(WindowView.Normal);await Task.Delay(600);await Settle();
             // The new-version notice, for a release one past this one, as most see it: the installed copy, with Install.
@@ -99,7 +118,7 @@ internal static class ManualShots
             string cardFolder=Path.Combine(scratch,"app","ram"),samples=Path.Combine("app","drive-x");
             Directory.CreateDirectory(cardFolder);Directory.CreateDirectory(samples);
             string card=Path.Combine("app","ram","card-64KB.ram");Core.CreateCardImage(card,64);
-            var shown=new HardwareSettings(32,card,true,false,samples,false,50,false,"PC-E500",language);
+            var shown=new HardwareSettings(32,card,true,false,samples,false,50,false,HardwareSettings.Auto,language);
             await Open(new SettingsWindow(shown,core.StandardRamKB,cardFolder),"settings");
             await Open(SettingsWindow.SizeWindow(_=>{}),"card-size");
 

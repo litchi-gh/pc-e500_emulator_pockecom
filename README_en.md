@@ -10,11 +10,12 @@ An emulator that runs the SHARP **PC-E500 series** pocket computers on a PC, str
 
 | Model | ROM | Case |
 |---|---|---|
-| PC-E500, PC-E550, PC-1480U, PC-1490U, PC-1490UII | 256KB | PC-E500 |
-| PC-E500S | 384KB (the main S3A merged with the S3B extension) | PC-E500 |
-| PC-E650, PC-U6000 | 384KB (the main S3A merged with the S3B extension) | PC-E650 |
+| PC-E500, PC-E500BL(PJ), PC-E550, PC-1480U, PC-1490U, PC-1490UII | 256KB | Each model's own (the PC-E500's shape) |
+| PC-E500S, PC-E650, PC-U6000 | 384KB (the main S3A merged with the S3B extension) | Each model's own (the PC-E650's shape) |
 
-**ROM images are not included.** Dump the ROM from your own machine ([how](docs/manual_en/04_ROM.md#dumping-the-rom-from-your-machine)); with no peripherals, [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) does it by recording the buzzer with a phone. Verified to work with ROMs of the PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
+The case follows the model of the ROM that is open (or choose a model in Settings).
+
+**ROM images are not included.** Dump the ROM from your own machine ([how](docs/manual_en/04_ROM.md#dumping-the-rom-from-your-machine)); with no peripherals, [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) does it by recording the buzzer with a phone. Verified to work with ROMs of the PC-E500, PC-E500BL(PJ), PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
 
 ## System requirements
 
@@ -42,7 +43,16 @@ On Windows, in detail:
 
 ### A case like the real one
 
-The keys' layout, shapes and lettering, and the LCD legends, sit where photographs of the real machines put them. Two cases are available, the PC-E500 and the PC-E650. Press the keys with the mouse or on the PC keyboard.
+The keys' layout, shapes and lettering, and the LCD legends, sit where photographs of the real machines put them. There are cases for nine models of the series, with the colours of the case and the keys and the model name and logos on the top band matched to photographs of each. Press the keys with the mouse or on the PC keyboard.
+
+| | | |
+|---|---|---|
+| ![PC-E500](app/manual/images-en/case-pc-e500.png) | ![PC-E500BL(PJ)](app/manual/images-en/case-pc-e500bl.png) | ![PC-E550](app/manual/images-en/case-pc-e550.png) |
+| PC-E500 | PC-E500BL(PJ) | PC-E550 |
+| ![PC-1480U](app/manual/images-en/case-pc-1480u.png) | ![PC-1490U](app/manual/images-en/case-pc-1490u.png) | ![PC-1490UII](app/manual/images-en/case-pc-1490uii.png) |
+| PC-1480U | PC-1490U | PC-1490UII |
+| ![PC-E500S](app/manual/images-en/case-pc-e500s.png) | ![PC-E650](app/manual/images-en/case-pc-e650.png) | ![PC-U6000](app/manual/images-en/case-pc-u6000.png) |
+| PC-E500S | PC-E650 | PC-U6000 |
 
 | | |
 |---|---|

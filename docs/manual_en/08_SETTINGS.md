@@ -1,6 +1,6 @@
 # 8. Settings and sound
 
-Settings is split into Display, Machine, CE-140F, and Sound, power and more. It covers the UI language, the theme (as the system, light or dark; a new language or theme restarts the emulator when applied), the appearance (PC-E500 / PC-E650), internal RAM size, RAM card creation/attach/detach, CE-140F connection, folder and write protection, volume and mute, the auto power off, and always on top. With "Always on top" ticked, the main window is never hidden under other windows (the right-click menu switches it too).
+Settings is split into Display, Machine, CE-140F, and Sound, power and more. It covers the UI language, the theme (as the system, light or dark; a new language or theme restarts the emulator when applied), the appearance (automatic, or one of nine models), internal RAM size, RAM card creation/attach/detach, CE-140F connection, folder and write protection, volume and mute, the auto power off, and always on top. With "Always on top" ticked, the main window is never hidden under other windows (the right-click menu switches it too).
 
 With "Auto power off" cleared, the machine no longer switches itself off when left without a key (the real one does after about 11 minutes): once a second of the machine's time, the count the ROM runs down is put back to its start, as a key press does.
 
@@ -10,7 +10,18 @@ Right-click the case for a menu with the toolbar's commands (plus the speed, the
 
 ![Settings window](../../app/manual/images-en/settings.png)
 
-Appearance switches the case shape and colour, LCD and key positions and the nameplate. The PC-U6000 shares the PC-E650 case, so only PC-E500 and PC-E650 are offered. Appearance does not change the ROM or RAM size; choose those separately.
+Appearance switches the case's shape and colour, where the LCD and the keys sit, the colours of the keys and their lettering, and the model name and logos on the top band. With the default, "Auto (from the ROM)", the case is the one of the ROM's model. The ROM's size and the low digit of its version (the model code) narrow the models down; a file named for one of them takes that one (`PC-1490U(…).ROM` is a PC-1490U), and otherwise the version decides (6.2 is the PC-E500BL(PJ), 6.4 the PC-1490UII, 7.5 the PC-E550, and so on). With a model chosen, the case stays that model's whatever ROM is open. Appearance does not change the ROM or the RAM size: open the model's ROM with Open ROM.
+
+The six models from the PC-E500 to the PC-1490UII have the PC-E500's case; the PC-E500S, PC-E650 and PC-U6000 have the PC-E650's, which takes a lid.
+
+| | | |
+|---|---|---|
+| ![PC-E500](../../app/manual/images-en/case-pc-e500.png) | ![PC-E500BL(PJ)](../../app/manual/images-en/case-pc-e500bl.png) | ![PC-E550](../../app/manual/images-en/case-pc-e550.png) |
+| PC-E500 | PC-E500BL(PJ) | PC-E550 |
+| ![PC-1480U](../../app/manual/images-en/case-pc-1480u.png) | ![PC-1490U](../../app/manual/images-en/case-pc-1490u.png) | ![PC-1490UII](../../app/manual/images-en/case-pc-1490uii.png) |
+| PC-1480U | PC-1490U | PC-1490UII |
+| ![PC-E500S](../../app/manual/images-en/case-pc-e500s.png) | ![PC-E650](../../app/manual/images-en/case-pc-e650.png) | ![PC-U6000](../../app/manual/images-en/case-pc-u6000.png) |
+| PC-E500S | PC-E650 | PC-U6000 |
 
 ## Sound
 

@@ -11,7 +11,7 @@ namespace PokeCom;
 /// <summary>「設定」ウィンドウ（内蔵 RAM・RAM カード・CE-140F・音声・外観・言語）。</summary>
 internal sealed class SettingsWindow : AppWindow
 {
-    readonly ComboBox internalRam=new(){Width=170},appearance=new(){Width=170},language=new(){Width=170},theme=new(){Width=220};
+    readonly ComboBox internalRam=new(){Width=170},appearance=new(){Width=220},language=new(){Width=170},theme=new(){Width=220};
     readonly TextBox cardPath=new(){Width=380,IsReadOnly=true},folder=new(){Width=470};
     readonly CheckBox disk=new(){Content=L.T("CE-140Fを接続 (X:)","Connect CE-140F (X:)")},protect=new(){Content=L.T("ディスクを書込み禁止にする","Write-protect the disk")},
         muted=new(){Content=L.T("消音","Mute")},autoOff=new(){Content=L.T("自動電源OFF（実機と同じ）","Auto power off (as the real one)")},topMost=new(){Content=L.T("常に手前に表示","Always on top")},
@@ -35,10 +35,12 @@ internal sealed class SettingsWindow : AppWindow
     HardwareSettings Over(HardwareSettings current)=>current with{
         InternalKB=(int)internalRam.SelectedItem!,CardPath=(cardPath.Text??"").Trim(),DiskEnabled=disk.IsChecked==true,DiskReadOnly=protect.IsChecked==true,
         DiskFolder=folder.Text??"",Muted=muted.IsChecked==true,Volume=(int)(volume.Value??50),CheckUpdates=checkUpdates.IsChecked==true,AutoPowerOff=autoOff.IsChecked==true,TopMost=topMost.IsChecked==true,
-        Appearance=(string)appearance.SelectedItem!,Language=L.Codes[Math.Max(0,language.SelectedIndex)],Theme=HardwareSettings.Themes[Math.Max(0,theme.SelectedIndex)]};
+        Appearance=appearance.SelectedIndex<=0?HardwareSettings.Auto:HardwareSettings.Appearances[appearance.SelectedIndex-1],Language=L.Codes[Math.Max(0,language.SelectedIndex)],Theme=HardwareSettings.Themes[Math.Max(0,theme.SelectedIndex)]};
     internal SettingsWindow(HardwareSettings settings,int standardKB,string cardFolder) : base(L.T("ハードウェア・外観設定","Hardware and Appearance"),680,780) {
         MinWidth=560;MinHeight=360;
-        appearance.ItemsSource=HardwareSettings.Appearances;appearance.SelectedItem=settings.Appearance;
+        // First the choice that follows the ROM, then the models. 先頭は ROM に合わせる選択、続けて型番。
+        appearance.ItemsSource=(string[])[L.T("自動（ROM に合わせる）","Auto (from the ROM)"),..HardwareSettings.Appearances];
+        appearance.SelectedIndex=Array.IndexOf(HardwareSettings.Appearances,settings.Appearance)+1;
         language.ItemsSource=(string[])["日本語","English"];language.SelectedIndex=Math.Max(0,Array.IndexOf(L.Codes,L.Codes.Contains(settings.Language)?settings.Language:L.Default));
         theme.ItemsSource=(string[])[L.T("システムに合わせる","As the system"),L.T("ライト","Light"),L.T("ダーク","Dark")];theme.SelectedIndex=Math.Max(0,Array.IndexOf(HardwareSettings.Themes,settings.Theme));
         SetRom(standardKB,settings.InternalKB);

@@ -40,6 +40,7 @@
   .tip{background:var(--tip);border-color:var(--accent)}
   .warn{background:var(--warn);border-color:#e0a300}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .grid.cases{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
   .swatch{display:inline-block;width:14px;height:14px;border:1px solid #999;vertical-align:-2px;margin-right:6px}
   footer{max-width:1240px;margin:0 auto;padding:0 20px 40px;color:var(--sub);font-size:13px}
   @media (max-width:860px){.wrap{flex-direction:column}nav{position:static;flex:none}}
@@ -48,7 +49,7 @@
 <body>
 <header>
   <h1>PC-E500 Series Emulator User Manual</h1>
-  <p>Models: PC-E500, PC-E550, PC-1480U, PC-1490U, PC-1490UII (256KB ROM), PC-E500S, PC-E650, PC-U6000 (384KB ROM)</p>
+  <p>Models: PC-E500, PC-E500BL(PJ), PC-E550, PC-1480U, PC-1490U, PC-1490UII (256KB ROM), PC-E500S, PC-E650, PC-U6000 (384KB ROM)</p>
   <p>How to use "PokeComE500", the Windows desktop emulator &nbsp;·&nbsp; <a href="index.html" style="color:#c8d0da">日本語版</a></p>
 </header>
 
@@ -67,8 +68,10 @@
     <li class="sub"><a href="#ramcard-swap">Swapping and removing</a></li>
     <li><a href="#settings">6. Settings</a></li>
     <li class="sub"><a href="#display">Display (LCD look and contrast)</a></li>
-    <li><a href="#disk">7. CE-140F and CE-126P</a></li>
+    <li class="sub"><a href="#appearances">Appearances (nine models)</a></li>
+    <li><a href="#disk">7. CE-140F, CE-126P and serial</a></li>
     <li class="sub"><a href="#printer">CE-126P (printer)</a></li>
+    <li class="sub"><a href="#serial">The 15-pin serial port (COM:)</a></li>
     <li><a href="#text">8. Copying and pasting text</a></li>
     <li><a href="#reset">9. Reset</a></li>
     <li><a href="#debug">10. Debug</a></li>
@@ -179,7 +182,7 @@ Type <code>1+2</code> and press <kbd>Enter</kbd>. The result is displayed.
 <figure><img src="images-en/toolbar.png" alt="Toolbar"><figcaption>The toolbar</figcaption></figure>
 <table>
 <tr><th>Button</th><th>What it does</th></tr>
-<tr><td>Open ROM</td><td>Switches to another ROM image (256KB PC-E500, E550, 1480U, 1490U or 1490UII, or 384KB PC-E500S/PC-E650/PC-U6000)</td></tr>
+<tr><td>Open ROM</td><td>Switches to another ROM image (256KB PC-E500, E500BL(PJ), E550, 1480U, 1490U or 1490UII, or 384KB PC-E500S/PC-E650/PC-U6000)</td></tr>
 <tr><td>Load program</td><td>Loads a BAS or BIN file from the PC into the machine; dropping a file on the window does the same (<a href="#load-file">chapter 7</a>)</td></tr>
 <tr><td>Pause / Resume</td><td>Stops the machine. Keys are not accepted while paused</td></tr>
 <tr><td>Save state / Load state</td><td>Saves the current state to a snapshot file, or restores one (<a href="#save">chapter 11</a>)</td></tr>
@@ -259,7 +262,7 @@ Choose a capacity and press <b>OK</b>. You are asked where to save the file; kee
 <tr><th>Item</th><th>Meaning</th></tr>
 <tr><td>Language / 言語</td><td>Japanese or English for all windows and messages. Applying a new language restarts the emulator (the state is saved first)</td></tr>
 <tr><td>Theme</td><td>Light or dark windows: as the system (the default), light or dark. Applying a new theme restarts the emulator</td></tr>
-<tr><td>Appearance</td><td>PC-E500 or PC-E650 case. The PC-U6000 has the same case as the PC-E650; use the PC-E500 case for the PC-E500S, PC-E550, PC-1480U, PC-1490U and PC-1490UII. Appearance does not change the ROM: pick the matching ROM with Open ROM</td></tr>
+<tr><td>Appearance</td><td>Switches the case's shape and colour, where the LCD and the keys sit, the colours of the keys and their lettering, and the model name and logos on the top band. With the default, <b>Auto (from the ROM)</b>, the case is the one of the ROM's model. The ROM's size and the low digit of its version (the model code) narrow the models down; a file named for one of them takes that one (<code>PC-1490U(…).ROM</code> is a PC-1490U), and otherwise the version decides (6.2 is the PC-E500BL(PJ), 6.4 the PC-1490UII, 7.5 the PC-E550, and so on). With a model chosen, the case stays that model's whatever ROM is open. Appearance does not change the ROM or the RAM size: open the model's ROM with Open ROM</td></tr>
 <tr><td>Internal RAM (KB)</td><td>8–256KB. Contents are kept per capacity, so switching back restores what that size held. With an E650/U6000 (384KB) ROM the choices are the stock 64KB or the 128KB/256KB expansion mod</td></tr>
 <tr><td>RAM card</td><td>See <a href="#ramcard">chapter 5</a></td></tr>
 <tr><td>Connect CE-140F (X:)</td><td>Drive X: connection, write protection and folder</td></tr>
@@ -282,10 +285,23 @@ Choose a capacity and press <b>OK</b>. You are asked where to save the file; kee
 <figure><img src="images-en/main-e650.png" alt="PC-E650 appearance"><figcaption>Appearance set to PC-E650</figcaption></figure>
 <figure><img src="images-en/lcd-dot-lines.png" alt="Real LCD"><figcaption>The LCD in the real display</figcaption></figure>
 </div>
+<h3 id="appearances">Appearances</h3>
+<p>These are the nine appearances. The six models from the PC-E500 to the PC-1490UII have the PC-E500's case; the PC-E500S, PC-E650 and PC-U6000 have the PC-E650's, which takes a lid.</p>
+<div class="grid cases">
+<figure><img src="images-en/case-pc-e500.png" alt="PC-E500 appearance"><figcaption>PC-E500</figcaption></figure>
+<figure><img src="images-en/case-pc-e500bl.png" alt="PC-E500BL(PJ) appearance"><figcaption>PC-E500BL(PJ)</figcaption></figure>
+<figure><img src="images-en/case-pc-e550.png" alt="PC-E550 appearance"><figcaption>PC-E550</figcaption></figure>
+<figure><img src="images-en/case-pc-1480u.png" alt="PC-1480U appearance"><figcaption>PC-1480U</figcaption></figure>
+<figure><img src="images-en/case-pc-1490u.png" alt="PC-1490U appearance"><figcaption>PC-1490U</figcaption></figure>
+<figure><img src="images-en/case-pc-1490uii.png" alt="PC-1490UII appearance"><figcaption>PC-1490UII</figcaption></figure>
+<figure><img src="images-en/case-pc-e500s.png" alt="PC-E500S appearance"><figcaption>PC-E500S</figcaption></figure>
+<figure><img src="images-en/case-pc-e650.png" alt="PC-E650 appearance"><figcaption>PC-E650</figcaption></figure>
+<figure><img src="images-en/case-pc-u6000.png" alt="PC-U6000 appearance"><figcaption>PC-U6000</figcaption></figure>
+</div>
 </section>
 
 <section id="disk">
-<h2>7. CE-140F and CE-126P</h2>
+<h2>7. CE-140F, CE-126P and serial</h2>
 <h3 id="disk-x">CE-140F (drive X:)</h3>
 <p>The CE-140F floppy drive is emulated with a PC folder as the disk. The default folder is <code>drive-x\</code> in the data folder (<a href="#start">chapter 1</a>); Settings can point it elsewhere.</p>
 <pre>SAVE "X:TEST.BAS"        ' save a program
@@ -318,6 +334,16 @@ PRINT=LPRINT             ' send PRINT to the printer (PRINT=PRINT undoes it)</pr
 <li>It shares the 11-pin bus with the CE-140F; both work together.</li>
 <li>The paper keeps up to 2000 lines, dropping the oldest. It is not part of a snapshot (a snapshot taken mid-line prints that line again in full when loaded).</li>
 <li>Printing takes no time. Saved as text, signs such as <code>¥</code> come out as printed.</li>
+</ul>
+<h3 id="serial">The 15-pin serial port (COM:)</h3>
+<p>A PC can be plugged into the machine's 15-pin serial port (<code>COM:</code>). Open it with <b>15-pin serial...</b> on the right-click menu, or the Serial field of the status bar.</p>
+<figure><img src="images-en/serial.png" alt="The 15-pin serial window"><figcaption>The 15-pin serial window, with what the machine sent with PRINT #1</figcaption></figure>
+<ul>
+<li>With <b>Plug in the PC</b> ticked, CS and CD go up as the machine sees them: a PC is plugged in.</li>
+<li>PC → machine: send a file, or the text written in the box. The machine takes it with <code>LOAD "COM:"</code>, or <code>INPUT #</code> after <code>OPEN "COM:"</code>. With <b>Send as text</b> ticked, newlines become the machine's end of line and its end-of-file code goes last.</li>
+<li>Machine → PC: what the machine sent with <code>SAVE "COM:"</code> or <code>PRINT #</code> is shown, and <b>Save...</b> puts it in a file.</li>
+<li>The speed, the word length and the rest of the format, the end of line, the end of file, 5Ch (¥) and 7Ch (¦), kana, and the shift (SO and SI) with 7-bit words all follow the machine's <code>OPEN "COM:"</code> setting. Bytes go only while the machine's RR is up, so the ROM's 10-character receive buffer never overflows.</li>
+<li>The <b>COM port</b> box connects a COM port of the PC: what the machine sends goes out of the port, and what comes in on the port goes to the machine. Flow control is RTS/CTS, and the port's speed (<b>The PC's speed</b>) can change while it is open. Sending to a real machine without the control lines, tick <b>Wait a little after each line</b>. The real 15 pins are at CMOS levels: a level converter is needed between them and a PC's RS-232C.</li>
 </ul>
 </section>
 
@@ -414,7 +440,7 @@ PRINT=LPRINT             ' send PRINT to the printer (PRINT=PRINT undoes it)</pr
 <tr><th>Load state says the RAM card differs</th><td>Attach (or detach) a card of the same capacity as at save time before loading (<a href="#save">chapter 11</a>)</td></tr>
 <tr><th>I want to wipe internal RAM</th><td>All Reset and answer <b>Y</b>. The previous state is backed up automatically (<a href="#reset">chapter 9</a>)</td></tr>
 <tr><th>I broke memory by mistake</th><td>Load <code>state\before-reset-*.e500state</code> from the data folder, or a snapshot you saved, with <b>Load state</b></td></tr>
-<tr><th>I want to use a PC-E500S / PC-E650 / PC-U6000</th><td>Put the merged 384KB ROM image (<a href="#romdump">chapter 13</a>) in <code>rom\</code> in the data folder, pick it with Open ROM and set the appearance to PC-E650 (use the PC-E500 appearance for the PC-E500S)</td></tr>
+<tr><th>I want to use a PC-E500S / PC-E650 / PC-U6000</th><td>Put the merged 384KB ROM image (<a href="#romdump">chapter 13</a>) in <code>rom\</code> in the data folder, and pick it with Open ROM. With the appearance on Auto (from the ROM), the case changes to that model too</td></tr>
 <tr><th>A 256KB Ver.8 ROM starts with lines across the screen and stops there</th><td>Ver.8 ROMs (E650/U6000, E500S) come as a main part (S3A) and an extension (S3B); the main part alone does not start. Dump S3B from the same machine as well and merge them into a 384KB image (<a href="#romdump">chapter 13</a>)</td></tr>
 <tr><th>Where do ROMs and data go?</th><td>In <code>rom\</code> in the folder that <b>Open the data folder</b> in the right-click menu opens (<code>%LocalAppData%\PockeComE500\</code> when installed, beside <code>PC-E500.exe</code> with the zip; <a href="#start">chapter 1</a>)</td></tr>
 <tr><th>The controller does nothing</th><td>Check that the main window is in front (the pad does nothing while another window is). Also check <b>Use a controller</b> in the Controller window, and that the status bar says "Pad connected" (<a href="#pad">chapter 3</a>)</td></tr>
@@ -444,7 +470,7 @@ PRINT=LPRINT             ' send PRINT to the printer (PRINT=PRINT undoes it)</pr
 
 <h3>What SAVEM needs</h3>
 <table>
-<tr><th>The machine</th><td>PC-E500 / PC-E550 / PC-1480U / PC-1490U / PC-1490UII (256KB ROM), or PC-E500S / PC-E650 / PC-U6000 (384KB ROM)</td></tr>
+<tr><th>The machine</th><td>PC-E500 / PC-E500BL(PJ) / PC-E550 / PC-1480U / PC-1490U / PC-1490UII (256KB ROM), or PC-E500S / PC-E650 / PC-U6000 (384KB ROM)</td></tr>
 <tr><th>Somewhere to save</th><td>A CE-140F floppy drive or any other device on the 11-pin connector that can save files. A PC running CE-140F emulation software over an 11-pin cable works too. Anything that ends up as a file the PC can read is fine</td></tr>
 </table>
 
@@ -514,7 +540,7 @@ If you want a clean 256KB file, use the merge tool's <code>--strip</code> below,
 <p><b>Not implemented:</b> printers other than the CE-126P, cassette. The LCD busy time and the wait the real CPU takes on each LCD read or write at the 2000h addresses (7 states each) are not simulated. Machine-code programs and programs that use peripherals may behave differently from the real machine.</p>
 <p>Ported from <a href="https://github.com/matsumo/PockEmul">matsumo/PockEmul</a> (CPU core Copyright (C) Matsumo 1998,1999) and provided under the GPL. See <code>app\LICENSE</code> and <code>app\THIRD_PARTY_NOTICES.md</code>. ROM images are not included; dump them from your own machine (<a href="#romdump">chapter 13</a>).</p>
 <p>Ubuntu, the Mac, the command line (<code>pokecom-e500</code>), the MCP server for AI tools, and building and testing are in <a href="https://github.com/litchi-gh/pc-e500_emulator_pockecom/blob/main/docs/README_en.md">the manual on GitHub</a>.</p>
-<p>Verified to work with ROMs of the PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.</p>
+<p>Verified to work with ROMs of the PC-E500, PC-E500BL(PJ), PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.</p>
 </section>
 
 </main>

@@ -9,9 +9,9 @@ internal static class LcdGlass
     /// <summary>コントラストの既定値（0〜100。今までの表示と同じ濃さ）。</summary>
     internal const int DefaultContrast=50;
     // Glass is the bare LCD green, for legends cut out of a segment.
-    internal static readonly Color Ink=Color.FromArgb(53,75,48),Ghost=Color.FromArgb(143,169,105),Glass=Color.FromArgb(181,202,125);
+    internal static readonly Color Ink=Color.FromArgb(48,74,60),Ghost=Color.FromArgb(138,167,132),Glass=Color.FromArgb(175,201,158);
     /// <summary>表示シンボルの上下の段の中心（ドットの行、LCD の上端から上向きが負）と、大文字の高さ（ドット）。</summary>
-    internal const float UpperRow=-7.6f,LowerRow=-3.2f,CapDots=2.35f;
+    internal const float UpperRow=-7.0f,LowerRow=-2.1f,CapDots=2.35f;
     /// <summary>表示シンボルの一覧：名前、左右の端（ドットの列）、段、点灯ビットの値とマスク、前のシンボルに続くか。</summary>
     internal static (string Name,float From,float To,float Row,int Value,int Mask,bool Joined)[] Legends(int s0,int s4,int s5)=>[
         ("BUSY",4.2f,17.4f,LowerRow,s0,1,false),("DBL",24.3f,33.9f,LowerRow,s0,8,false),
@@ -23,7 +23,7 @@ internal static class LcdGlass
     ];
     // The bare glass the ink fades into at the lowest contrast, and the black
     // it all turns at the highest.
-    static readonly Color Bare=Color.FromArgb(178,200,121),Darkest=Color.FromArgb(6,9,6);
+    static readonly Color Bare=Color.FromArgb(172,199,154),Darkest=Color.FromArgb(6,9,6);
     // One knob for the whole glass, as on the real unit: what is on, the dots
     // that are off and the legends that are off all darken and fade together.
     // Below 50 the off legends fade into the glass, gone by 10; from 60 the

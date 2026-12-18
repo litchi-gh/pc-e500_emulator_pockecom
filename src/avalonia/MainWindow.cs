@@ -88,8 +88,8 @@ internal sealed partial class MainWindow : Window
         padConfig.NameBuiltins();
         if(string.IsNullOrWhiteSpace(settings.DiskFolder))settings=settings with{DiskFolder=Path.Combine(root,"drive-x")};
         audio=ISound.Open();audio.Muted=settings.Muted;audio.Volume=settings.Volume/100f;
-        surface.SetModel(settings.Appearance);surface.SetLcd(settings.LcdDotLines,settings.LcdContrast);surface.SetAfterimage(settings.LcdAfterimage,settings.LcdAfterimageReal);
-        Title=TitleOf(settings.Appearance);FontFamily=Paint.Ui;FontSize=13;
+        surface.SetModel(Shown);surface.SetLcd(settings.LcdDotLines,settings.LcdContrast);surface.SetAfterimage(settings.LcdAfterimage,settings.LcdAfterimageReal);
+        Title=TitleOf(Shown);FontFamily=Paint.Ui;FontSize=13;
         Background=Paint.Solid(Ui.Window);
         if(typeof(MainWindow).Assembly.GetManifestResourceStream("pc-e500.png") is {} icon)using(icon)Icon=new WindowIcon(icon);
         Width=1180;Height=725;MinWidth=640;MinHeight=420;
@@ -287,7 +287,7 @@ internal sealed partial class MainWindow : Window
     Task SaveState()=>Try(async ()=>{
         if(core is null)return;
         ReleaseKeys();
-        if(await Ui.SaveFile(this,null,settings.Appearance+".e500state","e500state",StateType) is string path){core.Save(path);Notify(L.T("保存しました: ","Saved: ")+path);}
+        if(await Ui.SaveFile(this,null,Shown+".e500state","e500state",StateType) is string path){core.Save(path);Notify(L.T("保存しました: ","Saved: ")+path);}
     });
     Task LoadState()=>Try(async ()=>{
         if(core is null)return;
@@ -374,15 +374,20 @@ internal sealed partial class MainWindow : Window
         }
         if(memory && core is not null)try{SwitchRom(core.RomPath,!testing);}catch{settings=before;throw;}
         SaveSettings();
-        SetAppearance(settings.Appearance);
+        SetAppearance(Shown);
         Topmost=settings.TopMost;audio.Muted=settings.Muted;audio.Volume=settings.Volume/100f;
         statusKey=default;previous=clock.Elapsed.TotalSeconds;Draw();
     }
     static void Mount(Core target,HardwareSettings s)=>target.MountDisk(s.DiskEnabled?s.DiskFolder:null,s.DiskReadOnly);
+    /// <summary>表示する外観：設定の型番、自動なら開いている ROM に合うもの（ROM がまだなければ PC-E500）。</summary>
+    string Shown=>settings.Appearance!=HardwareSettings.Auto?settings.Appearance
+        :core is null?"PC-E500":PocketLayout.LookOfRom(Path.GetFileNameWithoutExtension(core.RomPath),core.RomKB,core.RomModel,core.RomVersion);
+    /// <summary>今の外観（SetAppearance で変えたもの）。</summary>
+    string? shown;
     /// <summary>本体の外観を変える。枠のない表示なら、ウィンドウを新しいケースの大きさに合わせ直す（拡大率は保つ）。</summary>
     void SetAppearance(string model) {
         bool body=view!=WindowView.Normal;double zoom=surface.Zoom;
-        surface.SetModel(model);Title=TitleOf(model);
+        shown=model;surface.SetModel(model);Title=TitleOf(model);
         if(body)_=Settle(zoom,null);
     }
 
@@ -429,9 +434,18 @@ internal sealed partial class MainWindow : Window
         string folder=Path.Combine(root,"rom");
         static long Bytes(string f){long n=new FileInfo(f).Length;return n==256*1024+16?256*1024:n;}
         var all=Directory.GetFiles(folder).Where(f=>Path.GetExtension(f).Equals(".rom",StringComparison.OrdinalIgnoreCase)).ToArray();
-        bool e500=settings.Appearance=="PC-E500";long size=e500?256*1024:384*1024;
-        string[] wanted=e500?["E500","E550","1480","1490"]:["E650","U6000"];
-        return wanted.Select(w=>all.Where(f=>Bytes(f)==size && Path.GetFileName(f).Contains(w,StringComparison.OrdinalIgnoreCase))
+        // The appearance's own model first (PC-1490U is not PC-1490UII), then one of the same ROM size.
+        // With the appearance taken from the ROM, any model: the PC-E500 case's first.
+        // 外観と同じ型番の ROM を先に（PC-1490U と PC-1490UII は別）、なければ同じ大きさの ROM の機種から探す。
+        // 外観を ROM に合わせる設定なら、どの機種でもよい（PC-E500 の形のケースの機種から）。
+        string[] narrow=["E500","E550","1480U","1490U","1490UII","E500BL","E500PJ"],wideNames=["E650","U6000","E500S"];
+        (string Name,long Size)[] wanted;
+        if(settings.Appearance==HardwareSettings.Auto)wanted=[..narrow.Select(n=>(n,256L*1024)),..wideNames.Select(n=>(n,384L*1024))];
+        else {
+            bool wide=PocketLayout.LookOf(settings.Appearance).Wide;long size=wide?384*1024:256*1024;
+            wanted=[..PocketLayout.FileNamesOf(settings.Appearance).Select(n=>(n,size)),..(wide?wideNames:narrow).Select(n=>(n,size))];
+        }
+        return wanted.Select(w=>all.Where(f=>Bytes(f)==w.Size && PocketLayout.Names(Path.GetFileNameWithoutExtension(f),w.Name))
             .OrderByDescending(Path.GetFileName,StringComparer.OrdinalIgnoreCase).FirstOrDefault()).FirstOrDefault(f=>f is not null)??(all.Length==1?all[0]:null);
     }
     List<PersistentWriter.Item> PersistentItems() {
@@ -469,6 +483,9 @@ internal sealed partial class MainWindow : Window
                 try{core.Load(snapshot,sameCard:true);}catch(Exception ex){_=Ask.Message(this,L.T("状態を復元できなかったため、保存RAMから起動します。\n","Could not restore the snapshot, starting from the saved RAM.\n")+ex.Message);}
         }
         core.Run(1024000);
+        // The case follows the ROM when the appearance is set to.
+        // 外観を ROM に合わせる設定なら、ケースを変える。
+        if(Shown!=shown)SetAppearance(Shown);
         Native.e500_audio(core.Handle,soundBuffer,soundBuffer.Length);previous=clock.Elapsed.TotalSeconds;
         surface.Redraw();Draw();
         if(mount is not null)_=Ask.Message(this,L.T("CE-140Fを接続できないため、外した状態で続けます。\n","The CE-140F could not be connected, and stays disconnected.\n")+mount.Message);
@@ -771,7 +788,7 @@ internal sealed partial class MainWindow : Window
 
     // --- Trying it out -----------------------------------------------------------------
     // One command a line: wait 秒, key NAME, type text, enter, view normal|body|screen,
-    // real, afterimage off|smooth|real, open 窓, shot file, top, info, load file. Used to look at the program on a machine with no hands at it.
+    // real, afterimage off|smooth|real, open 窓, shot file, where, top, info, load file. Used to look at the program on a machine with no hands at it.
     /// <summary>試験用：スクリプトを1行ずつ実行して終わる（スクリプトがなければ3秒後の絵を保存する）。</summary>
     async Task RunScript(string? shot,string? script) {
         string[] lines=script is null?["wait 3",$"shot {shot}"]:File.ReadAllLines(script);
@@ -803,11 +820,19 @@ internal sealed partial class MainWindow : Window
                 case "open":switch(rest){case "settings":ShowSettings();break;case "display":ShowDisplay();break;case "disk":ShowDisk();break;case "printer":ShowPrinter();break;case "text":ShowText();break;case "pad":ShowPad();break;case "debug":ShowDebugger();break;case "code":ShowMachineCode();break;case "sio":ShowSio();break;
                     case "update":windows["update"]=new UpdateWindow(new Release(new Version(9,9),"v9.9","Test",UpdateCheck.Releases,"- A\n- B"));windows["update"].Show(this);break;}break;
                 case "shot": {
-                    // "shot file [window]": the main window, or one opened, as drawn.
-                    var parts=rest.Split(' ');Window w=parts.Length>1?windows[parts[1]]:this;
-                    var size=new PixelSize((int)(w.ClientSize.Width*w.RenderScaling),(int)(w.ClientSize.Height*w.RenderScaling));
-                    using var bitmap=new RenderTargetBitmap(size,new Vector(96*w.RenderScaling,96*w.RenderScaling));
+                    // "shot file [window] [xN]": the main window, or one opened, as drawn; xN draws it N times larger.
+                    var parts=rest.Split(' ').ToList();double k=1;
+                    if(parts.Count>1 && parts[^1].StartsWith('x') && double.TryParse(parts[^1][1..],NumberStyles.Float,CultureInfo.InvariantCulture,out var times)){k=times;parts.RemoveAt(parts.Count-1);}
+                    Window w=parts.Count>1?windows[parts[1]]:this;double scale=w.RenderScaling*k;
+                    var size=new PixelSize((int)(w.ClientSize.Width*scale),(int)(w.ClientSize.Height*scale));
+                    using var bitmap=new RenderTargetBitmap(size,new Vector(96*scale,96*scale));
                     bitmap.Render(w);bitmap.Save(parts[0],PngBitmapEncoderOptions.Default);break;
+                }
+                // "where": the case's place in the window (pixels from the window's corner, and pixels per unit), to cut it out of a shot.
+                // 本体の絵がウィンドウのどこにあるか（ウィンドウの左上からのピクセルと、仮想の座標1あたりのピクセル）。撮った絵から切り出すのに使う。
+                case "where": {
+                    var at=surface.TranslatePoint(surface.ToView(0,0),this)??default;double s=RenderScaling;
+                    Console.WriteLine(FormattableString.Invariant($"case x={at.X*s:F2} y={at.Y*s:F2} scale={surface.Zoom*s:F4}"));break;
                 }
                 case "info":
                     Console.WriteLine($"view={view} position={Position} size={ClientSize} scaling={RenderScaling} topmost={Topmost} transparency={ActualTransparencyLevel} frames={frames} at {clock.Elapsed.TotalSeconds:F1}s lcd={surface.LcdRepaints} sound={audio.Error??"ok"} {(audio is AlsaSound a?$"delivered={a.Delivered} underruns={a.Underruns}":"")}");

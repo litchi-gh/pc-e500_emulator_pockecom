@@ -1,10 +1,10 @@
 # 19. Scope and differences between systems
 
-Implemented: SC62015 instruction execution, the 256KB ROM (PC-E500, PC-E550, PC-1480U, PC-1490U, PC-1490UII) and the 384KB ROM (PC-E500S, PC-E650, PC-U6000), internal RAM and RAM card with mirrors, two HD61202 LCD controllers (240×32 dots), key matrix, timer interrupts, ON/BRK and OFF, 0.5/1/2/4x speed, state save/restore, BEEP, folder-based CE-140F, CE-126P printer, 15-pin serial (`COM:`).
+Implemented: SC62015 instruction execution, the 256KB ROM (PC-E500, PC-E500BL(PJ), PC-E550, PC-1480U, PC-1490U, PC-1490UII) and the 384KB ROM (PC-E500S, PC-E650, PC-U6000), internal RAM and RAM card with mirrors, two HD61202 LCD controllers (240×32 dots), key matrix, timer interrupts, ON/BRK and OFF, 0.5/1/2/4x speed, state save/restore, BEEP, folder-based CE-140F, CE-126P printer, 15-pin serial (`COM:`).
 
 **Not implemented:** printers other than the CE-126P, cassette. Not every instruction, BASIC command or timing has been verified against the real machine; the LCD busy time and the wait the real CPU takes on each LCD read or write at the `2000h` addresses (7 states each) are omitted. Machine-code programs and peripheral-heavy programs need further verification.
 
-Verified to work with ROMs of the PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
+Verified to work with ROMs of the PC-E500, PC-E500BL(PJ), PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
 
 ## Differences between systems
 

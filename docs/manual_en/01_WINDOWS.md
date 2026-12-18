@@ -18,7 +18,7 @@ Built from source, double-click `Start-PC-E500.cmd`, or open `app/PC-E500.exe` d
 | `app/state/` | Settings, controller presets (`controller.json`), internal RAM contents, automatic snapshots, pre-reset backups |
 | `app/manual/` | The illustrated manual (`index.html` Japanese, `index_en.html` English). Open it with Help on the toolbar |
 
-- ROMs are read from `app/rom/`. "Open ROM" accepts 256KB and 384KB images; a dump straight from the machine with its 16-byte `SAVEM` header (256KB+16) opens as it is. Verified to work with ROMs of the PC-E500, PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
+- ROMs are read from `app/rom/`. "Open ROM" accepts 256KB and 384KB images; a dump straight from the machine with its 16-byte `SAVEM` header (256KB+16) opens as it is. Verified to work with ROMs of the PC-E500, PC-E500BL(PJ), PC-E500S, PC-E550, PC-1480U, PC-1490UII, PC-E650 and PC-U6000.
 - The system requirements (OS, CPU, memory and so on) are in [the README](../../README_en.md#system-requirements). Tested on Windows 11 (x64); Windows 10 and Windows on ARM are untested.
 
 ## The emulator with no window (pokecom-e500)

@@ -33,8 +33,19 @@ internal static class Paint
         Kana=new("Yu Gothic UI, Noto Sans CJK JP, Noto Sans JP, IPAexGothic, IPAGothic, Takao Pゴシック, Droid Sans Fallback");
     /// <summary>ウィンドウの文字の書体（日本語を持つもの）。</summary>
     internal static readonly FontFamily Ui=new("Yu Gothic UI, Noto Sans CJK JP, Noto Sans JP, Ubuntu Sans, Ubuntu, Noto Sans, DejaVu Sans");
-    static Typeface Face(string text,bool bold)=>new(text.Any(c=>c>255)?Kana:Latin,FontStyle.Normal,bold?FontWeight.Bold:FontWeight.Normal);
-    static FormattedText Form(string text,double size,bool bold,IBrush? brush)=>new(text,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,Face(text,bold),size,brush);
+    // The ENGINEER SOFTWARE badge is in a thin round face like Avant Garde: Century Gothic on
+    // Windows (with Office), its free copies URW Gothic and TeX Gyre Adventor on Linux.
+    static readonly FontFamily Serif=new("Times New Roman, Liberation Serif, DejaVu Serif, Noto Serif"),
+        Round=new("Century Gothic, URW Gothic, URW Gothic L, TeX Gyre Adventor, Segoe UI Light, Liberation Sans");
+    /// <summary>この字で始まる文字は、数式の変数の字（セリフの斜体）で描く。</summary>
+    internal const char MathMark='\u0001';
+    /// <summary>この字で始まる文字は、細い丸い書体（ENGINEER SOFTWARE の刻印の字）で描く。</summary>
+    internal const char RoundMark='\u0002';
+    static bool Marked(string text)=>text.Length>0 && text[0] is MathMark or RoundMark;
+    static Typeface Face(string text,bool bold)=>text.Length>0 && text[0]==MathMark?new(Serif,FontStyle.Italic,bold?FontWeight.Bold:FontWeight.Normal):
+        text.Length>0 && text[0]==RoundMark?new(Round,FontStyle.Normal,FontWeight.Normal):
+        new(text.Any(c=>c>255&&c!='θ'&&c!='π')?Kana:Latin,FontStyle.Normal,bold?FontWeight.Bold:FontWeight.Normal);
+    static FormattedText Form(string text,double size,bool bold,IBrush? brush)=>new(Marked(text)?text[1..]:text,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,Face(text,bold),size,brush);
     static readonly Dictionary<(string,bool,double),double> widths=[];
     /// <summary>文字を描く。width を指定すると、その幅の中央に置き、入らなければ縮める。</summary>
     internal static void TextAt(DrawingContext g,string text,double x,double y,double size,Color color,bool bold=false,double width=0) {
@@ -56,8 +67,21 @@ internal static class Paint
     }
     /// <summary>text のインクの幅が、measured の何倍か（別の型番を同じ字幅で描くため）。</summary>
     internal static double InkRatio(string text,string measured,bool bold)=>Outline(text,bold) is {} a && Outline(measured,bold) is {} b && b.Ink.Width>0?a.Ink.Width/b.Ink.Width:1;
-    /// <summary>実機で測った範囲に、文字の外形がぴったり収まるように描く（横に伸ばして合わせる）。</summary>
-    internal static void Lettering(DrawingContext g,string text,double left,double right,double top,double bottom,Color color,bool bold=true) {
+    /// <summary>文字のインクの幅を、大文字 H の高さを 1 として返す（外形を作れなければ字数の 0.6 倍）。</summary>
+    internal static double InkWidth(string text,bool bold)=>Outline(text,bold) is {} o && o.Cap.Height>0?o.Ink.Width/o.Cap.Height:text.Length*0.6;
+    /// <summary>実機で測った範囲に、文字の外形がぴったり収まるように描く（横に伸ばして合わせる）。grow を指定すると、その太さの線で縁を足して字を太らせる（範囲は変えない）。</summary>
+    internal static void Lettering(DrawingContext g,string text,double left,double right,double top,double bottom,Color color,bool bold=true,double grow=0) {
+        double h=grow/2;
+        if(Placed(text,left+h,right-h,top+h,bottom-h,bold) is {} path){g.DrawGeometry(Solid(color),grow>0?new Pen(Solid(color),grow,lineJoin:PenLineJoin.Round):null,path);return;}
+        double size=(bottom-top)/0.72;
+        TextAt(g,text,left,(top+bottom)/2-size*0.75,size,color,bold,right-left);
+    }
+    /// <summary>Lettering と同じ範囲に、文字の輪郭だけを線で描く（中を塗らない白抜きの刻印）。</summary>
+    internal static void Outlined(DrawingContext g,string text,double left,double right,double top,double bottom,Color color,double width,bool bold=true) {
+        if(Placed(text,left,right,top,bottom,bold) is {} path)g.DrawGeometry(null,Pen(color,width),path);
+        else Lettering(g,text,left,right,top,bottom,color,bold);
+    }
+    static Geometry? Placed(string text,double left,double right,double top,double bottom,bool bold) {
         var key=(text,bold,left,right,top,bottom);
         if(!placed.TryGetValue(key,out var path)) {
             if(Outline(text,bold) is {} o && o.Ink.Width>0 && o.Ink.Height>0 && o.Cap.Height>0) {
@@ -67,11 +91,20 @@ internal static class Paint
             }
             placed[key]=path;
         }
-        if(path is null) {
-            double size=(bottom-top)/0.72;
-            TextAt(g,text,left,(top+bottom)/2-size*0.75,size,color,bold,right-left);
-            return;
-        }
-        g.DrawGeometry(Solid(color),null,path);
+        return path;
+    }
+    // The cases are lettered in a narrow face that the systems do not have: a common
+    // face drawn narrower by its outline gets close.
+    /// <summary>文字を、中心 (x, y)・大文字の高さ cap で、横を squeeze 倍に縮めて描く。幅が most を超えるなら、さらに縮めて収める。</summary>
+    internal static void Label(DrawingContext g,string text,double x,double y,double cap,Color color,double squeeze=1,double most=double.MaxValue,bool bold=true) {
+        if(text.Length==0)return;
+        if(Outline(text,bold) is not {} o || o.Ink.Width<=0 || o.Cap.Height<=0){TextAt(g,text,x-most/2,y-cap,cap*1.4,color,bold,Math.Min(most,cap*text.Length));return;}
+        double width=Math.Min(o.Ink.Width*cap/o.Cap.Height*squeeze,most);
+        Lettering(g,text,x-width/2,x+width/2,y-cap/2,y+cap/2,color,bold);
+    }
+    /// <summary>色を明るく（amount が正）または暗く（負）する。</summary>
+    internal static Color Shade(Color c,double amount) {
+        static byte F(byte v,double a)=>(byte)Math.Clamp(a>=0?v+(255-v)*a:v*(1+a),0,255);
+        return Color.FromArgb(c.A,F(c.R,amount),F(c.G,amount),F(c.B,amount));
     }
 }
