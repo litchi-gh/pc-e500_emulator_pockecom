@@ -4,61 +4,79 @@ using System.Text;
 namespace PokeCom;
 
 /// <summary>引数の種類。</summary>
-internal enum Kind {Text,Number,Integer,Flag,List,Address}
+internal enum Kind
+{
+    Text, Number, Integer, Flag, List, Address
+}
 /// <summary>操作の引数1つ。</summary>
 /// <param name="Place">コマンドラインで名前なしに書けるか（書く順。0 なら --名前 だけ）</param>
-internal sealed record Field(string Name,Kind Kind,string About,bool Required=false,int Place=0);
+internal sealed record Field(string Name, Kind Kind, string About, bool Required = false, int Place = 0);
 /// <summary>操作の結果。</summary>
 /// <param name="Text">説明（画面のほかに伝えること。なければ空）</param>
 /// <param name="Show">画面も見せるか</param>
 /// <param name="Code">0 正常、3 時間内に終わらなかった、4 BASIC のエラー</param>
 /// <param name="Picture">PNG（なければ null）</param>
-internal sealed record Reply(string Text="",bool Show=true,int Code=0,byte[]? Picture=null);
+internal sealed record Reply(string Text = "", bool Show = true, int Code = 0, byte[]? Picture = null);
 /// <summary>操作1つ。コマンドラインのコマンドと MCP のツールは、どちらもここから作る。</summary>
 /// <param name="Plain">本体を使わない操作か</param>
-internal sealed record Op(string Name,string About,Field[] Fields,Func<Values,Reply> Call,bool Plain=false);
+internal sealed record Op(string Name, string About, Field[] Fields, Func<Values, Reply> Call, bool Plain = false);
 
 /// <summary>操作に渡された値（名前から引く）。種類と範囲は、取り出すときに確かめる。</summary>
 internal sealed class Values
 {
-    readonly Dictionary<string,object> values=new(StringComparer.Ordinal);
-    internal Values(Op op,IEnumerable<KeyValuePair<string,object>> given) {
-        foreach(var (name,value) in given) {
-            if(op.Fields.All(f=>f.Name!=name))throw new ArgumentException(L.T($"{op.Name} に {name} はありません。",$"{op.Name} does not take {name}."));
-            values[name]=value;
+    readonly Dictionary<string, object> values = new(StringComparer.Ordinal);
+    internal Values(Op op, IEnumerable<KeyValuePair<string, object>> given) {
+        foreach (var (name, value) in given) {
+            if (op.Fields.All(f => f.Name != name))
+                throw new ArgumentException(L.T($"{op.Name} に {name} はありません。", $"{op.Name} does not take {name}."));
+            values[name] = value;
         }
-        if(op.Fields.FirstOrDefault(f=>f.Required && !values.ContainsKey(f.Name)) is Field missing)throw new ArgumentException(L.T($"{missing.Name} がありません。",$"{missing.Name} is missing."));
+        if (op.Fields.FirstOrDefault(f => f.Required && !values.ContainsKey(f.Name)) is Field missing)
+            throw new ArgumentException(L.T($"{missing.Name} がありません。", $"{missing.Name} is missing."));
     }
-    internal bool Has(string name)=>values.ContainsKey(name);
-    internal string? Text(string name)=>values.TryGetValue(name,out var v)?v as string ?? throw Wrong(name,"text"):null;
-    internal string Need(string name)=>Text(name) ?? throw new ArgumentException(L.T($"{name} がありません。",$"{name} is missing."));
-    internal double Number(string name,double fallback,double max) {
-        if(!values.TryGetValue(name,out var v))return fallback;
-        double d=v switch{double n=>n,string s when double.TryParse(s,CultureInfo.InvariantCulture,out double n)=>n,_=>double.NaN};
-        return d>=0 && d<=max?d:throw Wrong(name,$"a number from 0 to {max.ToString(CultureInfo.InvariantCulture)}");
+    internal bool Has(string name) => values.ContainsKey(name);
+    internal string? Text(string name) => values.TryGetValue(name, out var v) ? v as string ?? throw Wrong(name, "text") : null;
+    internal string Need(string name) => Text(name) ?? throw new ArgumentException(L.T($"{name} がありません。", $"{name} is missing."));
+    internal double Number(string name, double fallback, double max) {
+        if (!values.TryGetValue(name, out var v))
+            return fallback;
+        double d = v switch {
+            double n => n,
+            string s when double.TryParse(s, CultureInfo.InvariantCulture, out double n) => n,
+            _ => double.NaN
+        };
+        return d >= 0 && d <= max ? d : throw Wrong(name, $"a number from 0 to {max.ToString(CultureInfo.InvariantCulture)}");
     }
-    internal int Integer(string name,int fallback,int max) {
-        double d=Number(name,fallback,max);
-        return d==Math.Floor(d)?(int)d:throw Wrong(name,"a whole number");
+    internal int Integer(string name, int fallback, int max) {
+        double d = Number(name, fallback, max);
+        return d == Math.Floor(d) ? (int)d : throw Wrong(name, "a whole number");
     }
-    internal bool? Flag(string name)=>!values.TryGetValue(name,out var v)?null:v switch{bool b=>b,"" or "true" or "on" or "yes"=>true,"false" or "off" or "no"=>false,_=>throw Wrong(name,"true or false")};
-    internal string[] List(string name)=>values.TryGetValue(name,out var v)?v as string[] ?? throw Wrong(name,"a list of texts"):[];
-    internal int? Address(string name,int max=0xfffff) {
-        if(!values.TryGetValue(name,out var v))return null;
-        if(v is double d && d>=0 && d<=max && d==Math.Floor(d))return (int)d;
-        if(v is string s) {
-            s=s.Trim().ToUpperInvariant();
-            foreach(string prefix in new[]{"0X","&H","&","$"})if(s.StartsWith(prefix,StringComparison.Ordinal)){s=s[prefix.Length..];break;}
-            if(int.TryParse(s,NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out int n) && n>=0 && n<=max)return n;
+    internal bool? Flag(string name) => !values.TryGetValue(name, out var v) ? null : v switch { bool b => b, "" or "true" or "on" or "yes" => true, "false" or "off" or "no" => false, _ => throw Wrong(name, "true or false") };
+    internal string[] List(string name) => values.TryGetValue(name, out var v) ? v as string[] ?? throw Wrong(name, "a list of texts") : [];
+    internal int? Address(string name, int max = 0xfffff) {
+        if (!values.TryGetValue(name, out var v))
+            return null;
+        if (v is double d && d >= 0 && d <= max && d == Math.Floor(d))
+            return (int)d;
+        if (v is string s) {
+            s = s.Trim().ToUpperInvariant();
+            foreach (string prefix in new[] { "0X", "&H", "&", "$" })
+                if (s.StartsWith(prefix, StringComparison.Ordinal)) {
+                    s = s[prefix.Length..];
+                    break;
+                }
+            if (int.TryParse(s, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int n) && n >= 0 && n <= max)
+                return n;
         }
-        throw Wrong(name,$"an address in hex, up to {max:X}");
+        throw Wrong(name, $"an address in hex, up to {max:X}");
     }
     /// <summary>16進のバイト列（空白は読み飛ばす）。</summary>
     internal byte[] Bytes(string name) {
-        try {return Convert.FromHexString(string.Concat(Need(name).Where(c=>!char.IsWhiteSpace(c))));}
-        catch(FormatException){throw Wrong(name,"pairs of hex digits");}
+        try {
+            return Convert.FromHexString(string.Concat(Need(name).Where(c => !char.IsWhiteSpace(c))));
+        } catch (FormatException) { throw Wrong(name, "pairs of hex digits"); }
     }
-    static ArgumentException Wrong(string name,string wanted)=>new(L.T($"{name} の値が正しくありません（{wanted}）。",$"{name} must be {wanted}."));
+    static ArgumentException Wrong(string name, string wanted) => new(L.T($"{name} の値が正しくありません（{wanted}）。", $"{name} must be {wanted}."));
 }
 
 // Everything the machine can be asked to do, once: the command line's commands
@@ -73,39 +91,53 @@ internal sealed class Ops : IDisposable
     /// <summary>今の本体（まだなければ起動する）。</summary>
     internal Session Machine {
         get {
-            if(session is null) {
-                var s=new Session(setup);
-                try {s.Boot();} catch {s.Dispose();throw;}
-                session=s;
+            if (session is null) {
+                var s = new Session(setup);
+                try {
+                    s.Boot();
+                } catch { s.Dispose(); throw; }
+                session = s;
             }
             return session;
         }
     }
     /// <summary>本体がもう動いているか。</summary>
-    internal bool Started=>session is not null;
-    internal IReadOnlyList<Op> All {get;}
+    internal bool Started => session is not null;
+    internal IReadOnlyList<Op> All {
+        get;
+    }
     /// <param name="setup">最初に起動するときの構成（Rom が空なら探す）</param>
-    internal Ops(Setup setup){this.setup=setup;All=Table();}
-    public void Dispose(){session?.Dispose();session=null;}
+    internal Ops(Setup setup) {
+        this.setup = setup;
+        All = Table();
+    }
+    public void Dispose() {
+        session?.Dispose();
+        session = null;
+    }
     /// <summary>状態ファイルから始める（起動の手順は飛ばす）。</summary>
     internal void StartFrom(string state) {
-        var s=new Session(setup);
-        try {s.Core.Load(state);} catch {s.Dispose();throw;}
-        session?.Dispose();session=s;
+        var s = new Session(setup);
+        try {
+            s.Core.Load(state);
+        } catch { s.Dispose(); throw; }
+        session?.Dispose();
+        session = s;
     }
-    internal Op Find(string name)=>All.FirstOrDefault(o=>o.Name==name.Replace('-','_')) ?? throw new KeyNotFoundException(name);
+    internal Op Find(string name) => All.FirstOrDefault(o => o.Name == name.Replace('-', '_')) ?? throw new KeyNotFoundException(name);
     /// <summary>操作を行い、RAM カードが変わっていれば書く。</summary>
-    internal Reply Do(Op op,Values v) {
-        var r=op.Call(v);
+    internal Reply Do(Op op, Values v) {
+        var r = op.Call(v);
         session?.SaveCard();
         return r;
     }
 
-    static Field F(string name,Kind kind,string about,bool required=false,int place=0)=>new(name,kind,about,required,place);
-    static Field Seconds(string about)=>F("seconds",Kind.Number,about);
-    Reply Ended(bool ended,string text="") {
-        if(!ended)return new((text+"\n"+L.T("時間内に終わりませんでした（実行中か入力待ち）。","It did not end in time (running, or waiting for input).")).TrimStart('\n'),Code:3);
-        return Machine.BasicError() is string e?new((text+"\n"+L.T("BASIC のエラー: ","BASIC error: ")+e).TrimStart('\n'),Code:4):new(text);
+    static Field F(string name, Kind kind, string about, bool required = false, int place = 0) => new(name, kind, about, required, place);
+    static Field Seconds(string about) => F("seconds", Kind.Number, about);
+    Reply Ended(bool ended, string text = "") {
+        if (!ended)
+            return new((text + "\n" + L.T("時間内に終わりませんでした（実行中か入力待ち）。", "It did not end in time (running, or waiting for input).")).TrimStart('\n'), Code: 3);
+        return Machine.BasicError() is string e ? new((text + "\n" + L.T("BASIC のエラー: ", "BASIC error: ") + e).TrimStart('\n'), Code: 4) : new(text);
     }
     /// <summary>標準入力がほかに使われている（MCP のやり取り、script -）。そのときは - をファイルとして読まない。</summary>
     internal static bool StandardInputTaken;
@@ -113,66 +145,85 @@ internal sealed class Ops : IDisposable
         // Under MCP or script -, standard input carries the next requests: reading it
         // to the end as a file would hang and swallow them, whatever the argument is called.
         // MCP や script - では標準入力が次の要求なので、どの引数でもファイルとして読まない。
-        if(path=="-" && StandardInputTaken)throw new ArgumentException(L.T("ここでは標準入力（-）をファイルにできません。","Standard input (-) cannot be a file here."));
+        if (path == "-" && StandardInputTaken)
+            throw new ArgumentException(L.T("ここでは標準入力（-）をファイルにできません。", "Standard input (-) cannot be a file here."));
         // /dev/stdin, /dev/fd/0 and /proc/self/fd/0 are standard input under other names.
         // /dev/stdin などは別の名前の標準入力なので、同じく断る。
-        if(StandardInputTaken && !OperatingSystem.IsWindows() && path!="-") {
-            string full=Path.GetFullPath(path);
-            if(!File.Exists(full) && !Directory.Exists(full))throw new FileNotFoundException(L.T($"ファイルが見つかりません: {path}",$"No such file: {path}"));
-            string target=new FileInfo(full).ResolveLinkTarget(true)?.FullName??full;
-            if(full.StartsWith("/dev/",StringComparison.Ordinal) || full.StartsWith("/proc/",StringComparison.Ordinal)
-               || target.StartsWith("/dev/",StringComparison.Ordinal) || target.StartsWith("/proc/",StringComparison.Ordinal) || !File.Exists(target))
-                throw new ArgumentException(L.T("ここでは標準入力や装置のファイルを読めません。","Standard input or a device cannot be read here."));
+        if (StandardInputTaken && !OperatingSystem.IsWindows() && path != "-") {
+            string full = Path.GetFullPath(path);
+            if (!File.Exists(full) && !Directory.Exists(full))
+                throw new FileNotFoundException(L.T($"ファイルが見つかりません: {path}", $"No such file: {path}"));
+            string target = new FileInfo(full).ResolveLinkTarget(true)?.FullName ?? full;
+            if (full.StartsWith("/dev/", StringComparison.Ordinal) || full.StartsWith("/proc/", StringComparison.Ordinal)
+               || target.StartsWith("/dev/", StringComparison.Ordinal) || target.StartsWith("/proc/", StringComparison.Ordinal) || !File.Exists(target))
+                throw new ArgumentException(L.T("ここでは標準入力や装置のファイルを読めません。", "Standard input or a device cannot be read here."));
         }
-        if(path=="-"){using var m=new MemoryStream();using var i=Console.OpenStandardInput();i.CopyTo(m);return m.ToArray();}
-        var info=new FileInfo(path);
-        if(!info.Exists)throw new FileNotFoundException(L.T($"ファイルが見つかりません: {path}",$"No such file: {path}"));
-        if(info.Length>0x100000+BinaryTransfer.HeaderLength)throw new InvalidDataException(L.T("1MB を超えるファイルは読み込めません。","Files larger than 1MB cannot be loaded."));
+        if (path == "-") {
+            using var m = new MemoryStream();
+            using var i = Console.OpenStandardInput();
+            i.CopyTo(m);
+            return m.ToArray();
+        }
+        var info = new FileInfo(path);
+        if (!info.Exists)
+            throw new FileNotFoundException(L.T($"ファイルが見つかりません: {path}", $"No such file: {path}"));
+        if (info.Length > 0x100000 + BinaryTransfer.HeaderLength)
+            throw new InvalidDataException(L.T("1MB を超えるファイルは読み込めません。", "Files larger than 1MB cannot be loaded."));
         return File.ReadAllBytes(path);
     }
     // A program as given: its text, or a file (a BIN by its header or its name).
-    (byte[] Data,bool Bin) Program(Values v) {
-        string? text=v.Text("program"),file=v.Text("file");
-        if((text is null)==(file is null))throw new ArgumentException(L.T("file か program のどちらか1つを指定してください。","Give either file or program."));
-        if(text is not null)return (Encoding.UTF8.GetBytes(text),false);
-        byte[] data=ReadFile(file!);
-        return (data,BinaryTransfer.TryReadHeader(data,out _,out _) || file!.EndsWith(".bin",StringComparison.OrdinalIgnoreCase));
+    (byte[] Data, bool Bin) Program(Values v) {
+        string? text = v.Text("program"), file = v.Text("file");
+        if ((text is null) == (file is null))
+            throw new ArgumentException(L.T("file か program のどちらか1つを指定してください。", "Give either file or program."));
+        if (text is not null)
+            return (Encoding.UTF8.GetBytes(text), false);
+        byte[] data = ReadFile(file!);
+        return (data, BinaryTransfer.TryReadHeader(data, out _, out _) || file!.EndsWith(".bin", StringComparison.OrdinalIgnoreCase));
     }
     static string StatePath(Values v) {
-        string path=Path.GetFullPath(v.Need("path"));
-        return path.EndsWith(".e500state",StringComparison.OrdinalIgnoreCase)?path:throw new ArgumentException(L.T("ファイル名は .e500state で終わるものにしてください。","The file name must end in .e500state."));
+        string path = Path.GetFullPath(v.Need("path"));
+        return path.EndsWith(".e500state", StringComparison.OrdinalIgnoreCase) ? path : throw new ArgumentException(L.T("ファイル名は .e500state で終わるものにしてください。", "The file name must end in .e500state."));
     }
     string DriveFile(string name) {
-        if(name.Length==0 || name is "." or ".." || name.IndexOfAny(['/','\\',':','\0'])>=0)throw new ArgumentException(L.T("ファイル名だけを指定してください。","Give a file name alone."));
-        return Path.Combine(Machine.DriveFolder,name);
+        if (name.Length == 0 || name is "." or ".." || name.IndexOfAny(['/', '\\', ':', '\0']) >= 0)
+            throw new ArgumentException(L.T("ファイル名だけを指定してください。", "Give a file name alone."));
+        return Path.Combine(Machine.DriveFolder, name);
     }
-    static string Hex(byte[] data,int at,string format) {
-        var b=new StringBuilder();
-        for(int i=0;i<data.Length;i+=16)b.Append((at+i).ToString(format)).Append(": ").Append(string.Join(" ",data.Skip(i).Take(16).Select(x=>x.ToString("X2")))).Append('\n');
+    static string Hex(byte[] data, int at, string format) {
+        var b = new StringBuilder();
+        for (int i = 0; i < data.Length; i += 16)
+            b.Append((at + i).ToString(format)).Append(": ").Append(string.Join(" ", data.Skip(i).Take(16).Select(x => x.ToString("X2")))).Append('\n');
         return b.ToString().TrimEnd('\n');
     }
-    string Map(List<Region> regions)=>string.Join("\n",regions.Select(r=>$"{r.Start:X5}-{r.End-1:X5} {RamLayout.Size(r.Size),8}  {r.Name}"));
+    string Map(List<Region> regions) => string.Join("\n", regions.Select(r => $"{r.Start:X5}-{r.End - 1:X5} {RamLayout.Size(r.Size),8}  {r.Name}"));
     string Info() {
-        var s=Machine;var c=s.Core;var b=new StringBuilder();
-        void Line(string name,string value)=>b.Append(name).Append(": ").Append(value).Append('\n');
-        Line("ROM",$"{Path.GetFileName(c.RomPath)}, version {c.RomVersion}, {c.RomKB}KB ({(c.IsE500S?"PC-E500S":c.IsE650Family?"PC-E650/U6000":"PC-E500 family")})");
-        Line("Internal RAM",$"{c.InternalKB}KB");
-        Line("RAM card",c.HasCard?$"{c.CardKB}KB ({c.CardPath})":"none");
-        Line("CE-140F",!s.Setup.DiskConnected?"not connected":(s.Setup.Disk.Length>0?s.Setup.Disk:"a temporary folder")+(s.Setup.DiskReadOnly?" (read only)":""));
-        Line("CE-126P",c.PrinterConnected?"connected":"not connected");
-        Line("Auto power off",s.Setup.AutoPowerOff?"on":"held off");
-        Line("Power",s.PowerOff?"off":"on");
-        if(c.Faulted)Line("CPU","stopped on an undefined instruction");
-        Line("Symbols",string.Join(" ",s.Symbols()));
-        if(MachineCodeArea.Read(c) is {} area)Line("Machine-code area",area.Size>0?$"{area.Start:X5}-BFBFF ({area.Size:X}h bytes)":"none");
+        var s = Machine;
+        var c = s.Core;
+        var b = new StringBuilder();
+        void Line(string name, string value) => b.Append(name).Append(": ").Append(value).Append('\n');
+        Line("ROM", $"{Path.GetFileName(c.RomPath)}, version {c.RomVersion}, {c.RomKB}KB ({(c.IsE500S ? "PC-E500S" : c.IsE650Family ? "PC-E650/U6000" : "PC-E500 family")})");
+        Line("Internal RAM", $"{c.InternalKB}KB");
+        Line("RAM card", c.HasCard ? $"{c.CardKB}KB ({c.CardPath})" : "none");
+        Line("CE-140F", !s.Setup.DiskConnected ? "not connected" : (s.Setup.Disk.Length > 0 ? s.Setup.Disk : "a temporary folder") + (s.Setup.DiskReadOnly ? " (read only)" : ""));
+        Line("CE-126P", c.PrinterConnected ? "connected" : "not connected");
+        Line("Auto power off", s.Setup.AutoPowerOff ? "on" : "held off");
+        Line("Power", s.PowerOff ? "off" : "on");
+        if (c.Faulted)
+            Line("CPU", "stopped on an undefined instruction");
+        Line("Symbols", string.Join(" ", s.Symbols()));
+        if (MachineCodeArea.Read(c) is { } area)
+            Line("Machine-code area", area.Size > 0 ? $"{area.Start:X5}-BFBFF ({area.Size:X}h bytes)" : "none");
         // Switched off, the ROM keeps its memory in another order.
-        int free=s.PowerOff?-1:BasicImage.FreeBytes(c);if(free>=0)Line("Free for BASIC",$"{free} bytes");
-        Line("Emulated time",$"{c.Cycles/(double)Session.CpuHz:0.0} s");
+        int free = s.PowerOff ? -1 : BasicImage.FreeBytes(c);
+        if (free >= 0)
+            Line("Free for BASIC", $"{free} bytes");
+        Line("Emulated time", $"{c.Cycles / (double)Session.CpuHz:0.0} s");
         return b.ToString().TrimEnd('\n');
     }
-    static void Save(string path,byte[] data)=>File.WriteAllBytes(path,data);
+    static void Save(string path, byte[] data) => File.WriteAllBytes(path, data);
 
-    List<Op> Table()=>[
+    List<Op> Table() => [
         // ---- the machine ----
         new("start","Starts a fresh machine (RAM empty) at BASIC's RUN prompt. Other operations start one by themselves; this is for a clean start, another ROM or another set-up.",[
             F("rom",Kind.Text,"ROM image file (omit to keep, or find one)"),F("ram",Kind.Integer,"Internal RAM in KB: 8, 16, 32, 64, 128, 256"),F("card",Kind.Text,"RAM card image file"),F("disk",Kind.Text,"Folder the CE-140F drive (X:) keeps its files in")],v=>{
@@ -372,15 +423,20 @@ internal sealed class Ops : IDisposable
         }),
         new("roms","Lists the ROM images found.",[],_=>new(string.Join("\n",Roms.All()) is {Length:>0} t?t:L.T("（ROM はありません）","(no ROMs)"),false),Plain:true),
     ];
-    Reply Hold(Values v,bool down) {
-        foreach(string k in v.List("keys"))Session.CheckKey(k);
-        foreach(string k in v.List("keys"))Machine.Hold(k,down);
+    Reply Hold(Values v, bool down) {
+        foreach (string k in v.List("keys"))
+            Session.CheckKey(k);
+        foreach (string k in v.List("keys"))
+            Machine.Hold(k, down);
         return new();
     }
-    static string Since(Session s,long before) {
-        int skip=(int)Math.Max(0,before-s.Paper.Dropped);
-        var lines=s.Paper.Lines.Skip(skip).Select(l=>new string(l.Select(PrinterPaper.ToChar).ToArray()).TrimEnd()).ToList();
-        return lines.Count==0?"":L.T("印字:","Printed:")+"\n"+string.Join("\n",lines);
+    static string Since(Session s, long before) {
+        int skip = (int)Math.Max(0, before - s.Paper.Dropped);
+        var lines = s.Paper.Lines.Skip(skip).Select(l => new string(l.Select(PrinterPaper.ToChar).ToArray()).TrimEnd()).ToList();
+        return lines.Count == 0 ? "" : L.T("印字:", "Printed:") + "\n" + string.Join("\n", lines);
     }
-    internal static void CheckRam(int kb){if(!RamSizes.Sizes.Contains(kb))throw new ArgumentException(L.T("容量は 8・16・32・64・128・256 のどれかです。","The size must be 8, 16, 32, 64, 128 or 256."));}
+    internal static void CheckRam(int kb) {
+        if (!RamSizes.Sizes.Contains(kb))
+            throw new ArgumentException(L.T("容量は 8・16・32・64・128・256 のどれかです。", "The size must be 8, 16, 32, 64, 128 or 256."));
+    }
 }

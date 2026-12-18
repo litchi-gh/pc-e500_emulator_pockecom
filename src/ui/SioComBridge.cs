@@ -18,8 +18,8 @@ namespace PokeCom;
 internal sealed class SioComBridge : IDisposable
 {
     readonly SerialPort port;
-    readonly ConcurrentQueue<byte[]> fromPort=new();
-    readonly BlockingCollection<byte[]> toPort=new();
+    readonly ConcurrentQueue<byte[]> fromPort = new();
+    readonly BlockingCollection<byte[]> toPort = new();
     readonly Thread writer;
     readonly int bitsPerChar;
     volatile int baud;
@@ -27,21 +27,25 @@ internal sealed class SioComBridge : IDisposable
     readonly byte lineEndLast;
     long waiting;
     /// <summary>ポートの名前。</summary>
-    internal string Name {get;}
+    internal string Name {
+        get;
+    }
     /// <summary>ポートの速さ（PC 側。本体の設定と違ってもよい。合わせるのは先の実機の設定）。</summary>
-    internal int Baud=>baud;
+    internal int Baud => baud;
     /// <summary>本体の設定の速さに合わせているか（PC 側で速さを選んでいなければ）。</summary>
-    internal bool FollowsMachine {get;private set;}
-    internal string Settings=>$"{baud} bps{(FollowsMachine?L.T("（本体の設定と同じ）"," (as the machine's setting)"):L.T("（PC 側で選んだ速さ）"," (chosen on the PC)"))}, {form}";
+    internal bool FollowsMachine {
+        get; private set;
+    }
+    internal string Settings => $"{baud} bps{(FollowsMachine ? L.T("（本体の設定と同じ）", " (as the machine's setting)") : L.T("（PC 側で選んだ速さ）", " (chosen on the PC)"))}, {form}";
     /// <summary>ポートから受けたバイト数、ポートへ出したバイト数。</summary>
-    internal long BytesIn,BytesOut;
+    internal long BytesIn, BytesOut;
     /// <summary>まだポートへ出していないバイト数。</summary>
-    internal long Waiting=>Interlocked.Read(ref waiting);
+    internal long Waiting => Interlocked.Read(ref waiting);
     /// <summary>1 行ごとに待つか（制御の線なしで実機が受けるとき）。</summary>
     internal volatile bool Paced;
     /// <summary>最後に起きた失敗（抜けたケーブルなど）。</summary>
     internal volatile string? Error;
-    internal static readonly TimeSpan LineGap=TimeSpan.FromMilliseconds(150);
+    internal static readonly TimeSpan LineGap = TimeSpan.FromMilliseconds(150);
 
     /// <param name="name">COM ポート</param>
     /// <param name="core">設定を読む本体（速さ・語長・パリティ・ストップビット・行末）</param>
@@ -49,87 +53,118 @@ internal sealed class SioComBridge : IDisposable
     // The emulated machine only passes bytes to and from the bridge, so the port's speed need only match the
     // real machine's on the far end; the bits, parity and stop bits stay those of the emulated machine.
     // エミュレートしている本体とはバイトを受け渡すだけなので、ポートの速さは先の実機と合っていればよい。語長・パリティ・ストップビットは本体の設定のまま。
-    internal SioComBridge(string name,Core core,int? speed=null) {
-        var f=SioText.PortForm(core);
-        baud=speed??(f.Baud>0?f.Baud:1200);FollowsMachine=speed is null;
-        port=new SerialPort(name,baud,f.Parity==0?Parity.None:f.Parity==2?Parity.Even:Parity.Odd,f.DataBits,f.StopBits==2?StopBits.Two:StopBits.One) {
-            Encoding=System.Text.Encoding.Latin1,Handshake=Handshake.RequestToSend,DtrEnable=true,
+    internal SioComBridge(string name, Core core, int? speed = null) {
+        var f = SioText.PortForm(core);
+        baud = speed ?? (f.Baud > 0 ? f.Baud : 1200);
+        FollowsMachine = speed is null;
+        port = new SerialPort(name, baud, f.Parity == 0 ? Parity.None : f.Parity == 2 ? Parity.Even : Parity.Odd, f.DataBits, f.StopBits == 2 ? StopBits.Two : StopBits.One) {
+            Encoding = System.Text.Encoding.Latin1, Handshake = Handshake.RequestToSend, DtrEnable = true,
             // A write waits on CTS for as long as the far end is not taking; closing the port ends it.
             // 先が受けていない間は CTS を待ち続ける。ポートを閉じると終わる。
-            WriteTimeout=SerialPort.InfiniteTimeout,ReadTimeout=500,
+            WriteTimeout = SerialPort.InfiniteTimeout, ReadTimeout = 500,
         };
-        var lineEnd=SioText.LineEnd(core);lineEndLast=lineEnd[^1];
-        bitsPerChar=1+f.DataBits+(f.Parity==0?0:1)+f.StopBits;
-        form=$"{f.DataBits} bit, stop {f.StopBits}, parity {(f.Parity==0?"none":f.Parity==2?"even":"odd")}";
-        Name=name;
-        port.DataReceived+=(_,_)=>{
+        var lineEnd = SioText.LineEnd(core);
+        lineEndLast = lineEnd[^1];
+        bitsPerChar = 1 + f.DataBits + (f.Parity == 0 ? 0 : 1) + f.StopBits;
+        form = $"{f.DataBits} bit, stop {f.StopBits}, parity {(f.Parity == 0 ? "none" : f.Parity == 2 ? "even" : "odd")}";
+        Name = name;
+        port.DataReceived += (_, _) => {
             try {
-                int n=port.BytesToRead;if(n<=0)return;
-                var data=new byte[n];n=port.Read(data,0,n);
-                if(n>0){fromPort.Enqueue(n<data.Length?data[..n]:data);Interlocked.Add(ref BytesIn,n);}
-            } catch(Exception e) when (e is IOException or InvalidOperationException or TimeoutException or UnauthorizedAccessException) {Error=e.Message;}
+                int n = port.BytesToRead;
+                if (n <= 0)
+                    return;
+                var data = new byte[n];
+                n = port.Read(data, 0, n);
+                if (n > 0) {
+                    fromPort.Enqueue(n < data.Length ? data[..n] : data);
+                    Interlocked.Add(ref BytesIn, n);
+                }
+            } catch (Exception e) when (e is IOException or InvalidOperationException or TimeoutException or UnauthorizedAccessException) { Error = e.Message; }
         };
         port.Open();
-        writer=new Thread(Write){IsBackground=true,Name="Serial COM writer"};writer.Start();
+        writer = new Thread(Write) { IsBackground = true, Name = "Serial COM writer" };
+        writer.Start();
     }
     /// <summary>PC 側の速さを変える（開いたまま。null なら本体の設定の速さ）。</summary>
-    internal void SetSpeed(int? speed,Core core) {
-        refused=0;
-        int machine=SioText.PortForm(core).Baud;
-        int b=speed??(machine>0?machine:1200);
-        try {port.BaudRate=b;baud=b;FollowsMachine=speed is null;} catch(Exception e) when (e is IOException or ArgumentException or InvalidOperationException) {Error=e.Message;}
+    internal void SetSpeed(int? speed, Core core) {
+        refused = 0;
+        int machine = SioText.PortForm(core).Baud;
+        int b = speed ?? (machine > 0 ? machine : 1200);
+        try {
+            port.BaudRate = b;
+            baud = b;
+            FollowsMachine = speed is null;
+        } catch (Exception e) when (e is IOException or ArgumentException or InvalidOperationException) { Error = e.Message; }
     }
     /// <summary>本体の設定の速さに合わせているなら、本体が OPEN "COM:" で変えた速さにポートを合わせ直す。</summary>
     internal void Follow(Core core) {
-        if(!FollowsMachine)return;
-        int machine=SioText.PortForm(core).Baud;
-        if(machine<=0 || machine==baud || machine==refused)return;
-        SetSpeed(null,core);
-        refused=baud==machine?0:machine;   // a speed the port refused is not tried again every frame
+        if (!FollowsMachine)
+            return;
+        int machine = SioText.PortForm(core).Baud;
+        if (machine <= 0 || machine == baud || machine == refused)
+            return;
+        SetSpeed(null, core);
+        refused = baud == machine ? 0 : machine;   // a speed the port refused is not tried again every frame
     }
     int refused;
     /// <summary>ポートから受けたバイト（前に本体が受け取れずに戻した分と、受けた分を全部取り出す）。</summary>
     internal byte[] Take() {
-        if(fromPort.IsEmpty && left.Length==0)return [];
-        var all=new List<byte>(left);left=[];
-        while(fromPort.TryDequeue(out var b))all.AddRange(b);
+        if (fromPort.IsEmpty && left.Length == 0)
+            return [];
+        var all = new List<byte>(left);
+        left = [];
+        while (fromPort.TryDequeue(out var b))
+            all.AddRange(b);
         return all.ToArray();
     }
     // What the machine's queue had no room for, handed out again first by the next Take (UI thread only).
     // 本体の待ち行列に入りきらなかった分。次の Take で先に渡す（UI のスレッドだけで使う）。
-    byte[] left=[];
+    byte[] left = [];
     /// <summary>Take で取り出したうち、本体が受け取らなかった taken 以降を戻す。</summary>
-    internal void Untaken(byte[] data,int taken) {if(taken<data.Length)left=data[Math.Max(taken,0)..];}
+    internal void Untaken(byte[] data, int taken) {
+        if (taken < data.Length)
+            left = data[Math.Max(taken, 0)..];
+    }
     /// <summary>戻した分を捨てる（「送るのをやめる」）。</summary>
-    internal void DropUntaken()=>left=[];
+    internal void DropUntaken() => left = [];
     /// <summary>本体が送ったバイトをポートへ出す（裏で）。</summary>
     internal void Send(byte[] data) {
-        if(data.Length==0 || toPort.IsAddingCompleted)return;
-        Interlocked.Add(ref waiting,data.Length);toPort.Add(data);
+        if (data.Length == 0 || toPort.IsAddingCompleted)
+            return;
+        Interlocked.Add(ref waiting, data.Length);
+        toPort.Add(data);
     }
     void Write() {
         try {
-            foreach(var chunk in toPort.GetConsumingEnumerable()) {
-                int start=0;
-                for(int i=0;i<chunk.Length;i++) {
-                    if(chunk[i]!=lineEndLast && i!=chunk.Length-1)continue;
-                    int n=i-start+1;
-                    port.Write(chunk,start,n);
-                    Interlocked.Add(ref BytesOut,n);Interlocked.Add(ref waiting,-n);
-                    if(chunk[i]==lineEndLast && Paced)Thread.Sleep(TimeSpan.FromSeconds(n*bitsPerChar/(double)baud)+LineGap);
-                    start=i+1;
+            foreach (var chunk in toPort.GetConsumingEnumerable()) {
+                int start = 0;
+                for (int i = 0; i < chunk.Length; i++) {
+                    if (chunk[i] != lineEndLast && i != chunk.Length - 1)
+                        continue;
+                    int n = i - start + 1;
+                    port.Write(chunk, start, n);
+                    Interlocked.Add(ref BytesOut, n);
+                    Interlocked.Add(ref waiting, -n);
+                    if (chunk[i] == lineEndLast && Paced)
+                        Thread.Sleep(TimeSpan.FromSeconds(n * bitsPerChar / (double)baud) + LineGap);
+                    start = i + 1;
                 }
             }
-        } catch(Exception e) when (e is IOException or InvalidOperationException or TimeoutException or UnauthorizedAccessException or ObjectDisposedException) {
-            if(!toPort.IsAddingCompleted)Error=e.Message;
+        } catch (Exception e) when (e is IOException or InvalidOperationException or TimeoutException or UnauthorizedAccessException or ObjectDisposedException) {
+            if (!toPort.IsAddingCompleted)
+                Error = e.Message;
         }
     }
     public void Dispose() {
         toPort.CompleteAdding();
         // A removed USB adapter makes Close throw; closing also ends a write waiting on CTS.
         // 抜いた USB のアダプタは Close で例外になる。閉じると CTS を待っている書き込みも終わる。
-        try {port.Close();} catch(Exception) {}
-        try {port.Dispose();} catch(Exception) {}
+        try {
+            port.Close();
+        } catch (Exception) { }
+        try {
+            port.Dispose();
+        } catch (Exception) { }
         writer.Join(2000);
         toPort.Dispose();
     }
