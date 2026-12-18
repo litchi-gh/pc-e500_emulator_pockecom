@@ -10,7 +10,7 @@ namespace PokeCom;
 internal static class CaseArt
 {
     // The SHARP logotype, from six PC-E500-shaped cases; y is from the top of the H to its foot.
-    /// <summary>SHARP のロゴ。PC-E500 の形の 6 台の写真から（y は H の上端から下端まで）。</summary>
+    /// <summary>SHARP のロゴ。PC-E500 と同じ形のケース 6 台の写真から（y は H の上端から下端まで）。</summary>
     internal static readonly Geometry Sharp = Geometry.Parse("F0 " +
         "M4.1,15.4 1.9,19.6 0.4,25.4 2.1,34.2 5.8,41.2 14.2,48.2 25.8,53.3 36.6,56.7 93.1,67.0 99.3,70.5 100.9,72.5 101.5,75.0 100.4,78.3 96.7,81.1 89.5,82.8 " +
         "83.2,82.8 62.1,79.7 50.0,77.0 33.5,72.1 16.4,65.4 12.0,65.0 8.5,67.1 0.7,81.2 0.0,86.2 2.6,89.2 28.5,97.6 39.7,99.5 110.1,99.6 117.7,98.7 124.4,95.5 " +
@@ -210,7 +210,7 @@ internal static class CaseArt
     /// </remarks>
     /// <param name="g">描く先。</param>
     /// <param name="art">なぞった印（<see cref="Sharp"/>、<see cref="Coop"/> など）。</param>
-    /// <param name="width">印の幅（高さを 100 として。<see cref="SharpWidth"/> など、印と組の定数）。</param>
+    /// <param name="width">印の幅（高さを 100 として。<see cref="SharpWidth"/> など、印ごとに用意した定数）。</param>
     /// <param name="left">左端。</param>
     /// <param name="right">右端。</param>
     /// <param name="top">上端。</param>

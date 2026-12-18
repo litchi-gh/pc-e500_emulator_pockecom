@@ -13,8 +13,8 @@ namespace PokeCom;
 // up to 2% faster while too little does, until the queue sits at its target.
 // The sound keeps its pitch (it is made in the machine's own time); only the
 // machine's pace moves, by less than anyone can see, and nothing is cut.
-// 本体は音を再生と同じ速さで作るので、たまった分は減らない。起動直後のまとめ出しや遅れたコマで上限まで
-// たまると、そのあとはコマの長さのぶれごとに古いサンプルが数十個ずつ捨てられ、鳴り続ける音にプチッと乗った。
+// 本体は音を再生と同じ速さで作るので、たまった分は減らない。起動直後にまとめて出た音や遅れたコマで上限まで
+// たまると、そのあとはコマの長さのぶれごとに古いサンプルが数十個ずつ捨てられ、鳴り続ける音にプチッという雑音が乗った。
 // たまりすぎなら本体を最大 2% 遅く、足りなければ最大 2% 速く進め、目標の量に戻す（音の高さは変わらない）。
 /// <summary>音声のたまり具合から、本体を進める速さの倍率を決める。</summary>
 internal sealed class AudioPace
@@ -28,7 +28,7 @@ internal sealed class AudioPace
     // about 20 calls (0.1 to 0.3 s), so one frame does not swing the pace.
     /// <summary>たまった量をならす割合（1回の呼び出しで、今の量へ近づける割合）。</summary>
     const double Smooth = 0.05;
-    /// <summary>ならしたたまった量（サンプル数。負なら次の呼び出しの量から始める）。</summary>
+    /// <summary>たまった量をならした値（サンプル数。負なら次の呼び出しの量から始める）。</summary>
     double level = -1;
 
     /// <summary>倍率（1 ± 0.02）。たまっている量 buffered が目標 target より多ければ 1 より小さい。</summary>
@@ -42,6 +42,6 @@ internal sealed class AudioPace
         level = level < 0 ? buffered : level + (buffered - level) * Smooth;
         return 1 + Math.Clamp((target - level) / target * Gain, -Limit, Limit);
     }
-    /// <summary>なめらかにした量を忘れる（一時停止や ROM の切り替えで、たまった分を捨てたとき）。</summary>
+    /// <summary>ならした値を忘れる（一時停止や ROM の切り替えで、たまった分を捨てたとき）。</summary>
     internal void Reset() => level = -1;
 }

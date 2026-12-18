@@ -30,7 +30,7 @@ internal static partial class RamLayout
     static Color Rgb(int r, int g, int b) => System.Drawing.Color.FromArgb(r, g, b);
     // Widths: each region gets its share of the bar, but none less than a few
     // pixels; what the small ones are given comes out of the large ones.
-    /// <summary>区画ごとの幅（大きさの割合、細いものは下限まで広げ、その分を大きいものから引く）。</summary>
+    /// <summary>区画ごとの幅（大きさの割合で分け、細いものは下限まで広げ、その分を大きいものから引く）。</summary>
     /// <remarks>メモリ表示の帯を描くときに呼ぶ。下限に広げる区画の見直しは最大4回。</remarks>
     /// <param name="regions">並べる区画（左から順）。</param>
     /// <param name="total">帯の全体の幅（ピクセル）。</param>

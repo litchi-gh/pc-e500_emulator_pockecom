@@ -103,7 +103,7 @@ public:
     /// State がプリンタのありうる状態か（各項目の範囲と、項目どうしの整合）を確かめる。
     /// </summary>
     /// <param name="s">確かめる状態。</param>
-    /// <param name="now">読み込み先のサイクル数（待機中でなければ、lastActivity がこれより後なら不正）。</param>
+    /// <param name="now">読み込み先のサイクル数（待機中でないのに lastActivity がこれより後なら不正）。</param>
     /// <returns>ありうる状態なら true。</returns>
     static bool valid(const State &s, uint64_t now);
     // False, changing nothing, for a state valid refuses.

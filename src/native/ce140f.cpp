@@ -22,8 +22,8 @@ using Bytes = std::vector<uint8_t>;
 // It takes anything below 10h, and FFh, for success (EC26Fh): with FFh
 // for every error, OPEN of a file not there passed and LOAD waited forever.
 /// <summary>
-/// ROM がそれぞれの BASIC のエラーにする状態のバイト。10h 未満と FFh は成功とみなされる。
-/// （以前はどのエラーも FFh で、ないファイルの OPEN が通り、LOAD は待ち続けた。）
+/// エラーを表す状態のバイト。ROM がそれぞれを BASIC のエラーにする。10h 未満と FFh は成功とみなされる。
+/// （以前はどのエラーにも FFh を返していたので、ないファイルの OPEN が通り、LOAD は待ち続けた。）
 /// </summary>
 enum Status : uint8_t {
     /// <summary>使えないファイル名（8.3 形式でない、使えない文字、予約名、リンク）。</summary>
@@ -62,12 +62,12 @@ static constexpr size_t MaxFile = 1024 * 1024;
 // line), 1300 overran it.
 /// <summary>
 /// INPUT# の1回の応答で返す行の長さ（残りは次の応答）と、LOAD が返す行の長さ（残りは読み飛ばす）。
-/// ROM の行バッファは 255 文字。1100 文字は受け取って断り、1300 文字であふれた。
+/// ROM の行バッファは 255 文字。ROM は 1100 文字の行を受け取ってから断り、1300 文字の行ではあふれた。
 /// </summary>
 static constexpr size_t MaxLine = 256, MaxLoadLine = 512;
 // What differs between Windows and the others (Linux, macOS), in one place: links, the read-only
 // mark, and putting a finished file in the place of the old one.
-// Windows とほか（Linux・macOS）で違う所：リンクか、読み取り専用の印、書き終えたファイルの置き換え。
+// Windows とほか（Linux・macOS）で違う所：リンクの判定、読み取り専用の扱い、書き終えたファイルの置き換え。
 #ifdef _WIN32
 /// <summary>
 /// パスがシンボリックリンク・ジャンクションなど、別の場所を指すものか。
@@ -113,7 +113,7 @@ static bool setReadOnly(const fs::path &p, bool on) {
            SetFileAttributesW(p.c_str(), on ? a | FILE_ATTRIBUTE_READONLY : a & ~FILE_ATTRIBUTE_READONLY);
 }
 /// <summary>
-/// 書き終えたファイル from を、to の場所に置き換える（to があれば上書き。ディスクに書き終えてから戻る）。
+/// 書き終えたファイル from を to の場所に移す（to があれば上書きする。ディスクに書き終えてから戻る）。
 /// </summary>
 /// <param name="from">書き終えた一時ファイル。</param>
 /// <param name="to">置き換える先。</param>
@@ -155,7 +155,7 @@ static bool setReadOnly(const fs::path &p, bool on) {
     return !e;
 }
 /// <summary>
-/// 書き終えたファイル from をディスクに書き出し（fsync）、to の名前に置き換える（to があれば上書き）。
+/// 書き終えたファイル from をディスクに書き出し（fsync）、to の場所に移す（to があれば上書きする）。
 /// </summary>
 /// <param name="from">書き終えた一時ファイル。</param>
 /// <param name="to">置き換える先。</param>
@@ -234,7 +234,7 @@ static bool wildcard(const std::string &pattern, const std::string &name) {
     return true;
 }
 // Trimmed at a line's end, so the window never starts with half a line (or half a character).
-// 古い分を捨てるときは行の切れ目で（ウィンドウの先頭が行や文字の途中にならないように）。
+// 古い分は行の切れ目で捨てる（ウィンドウの先頭が行や文字の途中にならないように）。
 void Ce140f::note(const std::string &s) {
     log += s + "\n";
     if (log.size() > 16384) {
@@ -268,7 +268,7 @@ void Ce140f::resetBus() {
 // What PRINT# wrote is kept in memory and written once (CLOSE, a reset, a new
 // folder, the end): written on every line, a long file cost the square of its
 // size in disk writes, seconds of a stalled machine in a synced folder.
-// PRINT# の中身はメモリに持ち、CLOSE・リセット・フォルダの切り替え・終了のときに1回だけ書く。
+// PRINT# で書いた中身はメモリに持ち、CLOSE・リセット・フォルダの切り替え・終了のときに1回だけ書く。
 void Ce140f::flush(File &f) {
     if (f.mode >= 2 && f.dirty) {
         write(f.name, f.bytes);
@@ -424,7 +424,8 @@ fs::path Ce140f::safePath(const std::string &n) const {
 #ifndef _WIN32
     // A DOS disk has no small letters: prog.bas copied from a PC is PROG.BAS on
     // it. Windows finds the file itself; here the folder is looked through.
-    // ディスクの名前に大文字・小文字の区別はない（prog.bas は PROG.BAS）。Windows は自分で見つけるが、ここでは探す。
+    // ディスクの名前に大文字・小文字の区別はない（prog.bas は PROG.BAS）。
+    // Windows は区別せずにファイルを見つけるが、ほかの OS ではここでフォルダの中を探す。
     std::error_code gone;
     if (!fs::exists(fs::symlink_status(p, gone)))
         for (auto &e : fs::directory_iterator(root)) {
@@ -660,7 +661,7 @@ Bytes Ce140f::commandOpen(const Bytes &b) {
     // left the old file at 0 bytes. The new contents replace it when written
     // (1Ah at the end of a text SAVE, CLOSE), through a temporary file.
     // OUTPUT で開いた時点では空にしない（BRK で止めると元のファイルが 0 バイトになっていた）。
-    // 新しい中身は書くとき（テキストの SAVE の終わり、CLOSE）に一時ファイル経由で置き換える。
+    // 元のファイルは、書き出すとき（テキストの SAVE の終わり、CLOSE）に一時ファイル経由で新しい中身に置き換える。
     if (mode != 1) {
         requireWrite(name);
         if (mode == 3 && !fs::exists(safePath(name)))
@@ -813,7 +814,7 @@ Bytes Ce140f::commandLoadBody() {
     }
     // A body that ends on a whole block has had its checksum already; sent
     // again, the ROM took it for the status and left a byte unread.
-    // ちょうど 256 バイトの倍数で終わるときは、チェックサムはもう送ってある（重ねると ROM が1バイト読み残す）。
+    // ちょうど 256 バイトの倍数で終わるときは、チェックサムはもう送ってある（重ねて送ると ROM が1バイト読み残す）。
     if (count == 0 || count % 256 != 0)
         out.push_back(sum);
     out.push_back(0);
@@ -827,7 +828,7 @@ Bytes Ce140f::commandLoadBody() {
 // the ROM drops a line that runs into the closing 1Ah.
 // A file made on Linux, or by an editor that saves that way, ends its lines
 // with LF alone: each is taken for the CR the ROM wants.
-// 12h テキストファイルの LOAD：1行（CR まで）ずつ返す。ファイルの中の 1Ah で終わり、最後に 1Ah。
+// 12h テキストファイルの LOAD：1行（CR まで）ずつ返す。ファイルの中に 1Ah があればそこで終わりとし、最後に 1Ah を返す。
 // CR のない最後の行には CR を補う。LF だけの行末は CR にする
 Bytes Ce140f::commandLoadText() {
     Bytes out{0};
@@ -846,7 +847,7 @@ Bytes Ce140f::commandLoadText() {
         // a line of 1300 characters overran the ROM and damaged its RAM (and the
         // ROM does not take a line in parts).
         // BASIC の行になりえない長い行は MaxLoadLine で切り、残りは読み飛ばす（ROM は Line buffer overflow を出す）。
-        // まとめて返すと 1300 文字の行で ROM の RAM が壊れていた（ROM は行を分けて受け取れない）。
+        // 切らずに返すと、1300 文字の行で ROM が使う RAM の中身が壊れていた（ROM は行を分けて受け取れない）。
         if (out.size() > MaxLoadLine && v != 13 && !alone)
             continue;
         out.push_back(alone ? 13 : v);
@@ -904,7 +905,7 @@ Bytes Ce140f::commandSaveData(const Bytes &b) {
 // The 1Ah that ends the text is not written: a hardware CE-140F emulator
 // (ffxx68's) leaves it out too, and when its LOAD meets one in a file it
 // sends the end twice and the ROM fails, as this one did before.
-// テキストの SAVE のデータの続き。1Ah で終わり（1Ah はファイルに書かない。ハードの CE-140F エミュレータと同じ）
+// テキストの SAVE のデータの続き。1Ah で終わり（1Ah はファイルに書かない。ハードウェアの CE-140F エミュレータと同じ）
 Bytes Ce140f::commandSaveText(const Bytes &b) {
     if (b[0] == 0x1a) {
         write(transfer.name, transfer.bytes);
@@ -942,7 +943,7 @@ Bytes Ce140f::commandPrintData(Bytes b) {
     f.position = f.bytes.size();
     return {0};
 }
-// 13h・14h INPUT#・LINE INPUT#（1行）、20h（wholeRest）は残りすべて
+// 13h・14h（INPUT#・LINE INPUT#）は1行、20h（wholeRest）は残りすべて
 Bytes Ce140f::commandInput(const Bytes &b, bool wholeRest) {
     auto &f = openFile(b);
     if (f.mode != 1)
@@ -950,7 +951,7 @@ Bytes Ce140f::commandInput(const Bytes &b, bool wholeRest) {
     Bytes out{0};
     // A line ends at LF, or at a CR with no LF after it (a file with CR line ends).
     // A very long line comes in parts of MaxLine, as LOAD's do (whole, it overran the ROM).
-    // とても長い行は MaxLine ずつ返す（まとめると ROM があふれた）。
+    // とても長い行は MaxLine ずつ返す（まとめて返すと ROM の行バッファがあふれた）。
     while (f.position < f.bytes.size()) {
         if (!wholeRest && out.size() > MaxLine)
             break;
@@ -1013,9 +1014,9 @@ void Ce140f::tick(uint64_t now, bool xout, bool busy, uint8_t data) {
             // progress goes on, its ACK back where its own handshake has it. Receiving,
             // that is up while the ROM holds BUSY for a nibble and down once it has
             // dropped it; sending, it is where the tone found it.
-            // Back to receiving, the packet's 50 ms gap counts from the tone's end:
+            // Back to receiving, the packet's 67 ms gap counts from the tone's end:
             // the ROM sent nothing under it, and the half packet is not complete.
-            // 受信へ戻るときは、パケットの切れ目（50ms）を音の終わりから数え直す（音の間は何も来ていないため）。
+            // 受信へ戻るときは、パケットの切れ目（約 67 ms）を音の終わりから数え直す（音の間は何も来ていないため）。
             if (code.tone(phase, xout)) {
                 ack = phase == Receive ? busy : resumeAck;
                 if (phase == Receive)
@@ -1044,7 +1045,7 @@ void Ce140f::tick(uint64_t now, bool xout, bool busy, uint8_t data) {
             }
             break;
         case Selected:
-            // XOUT と BUSY が下がったら：41h なら受け付けを知らせ、ほかの機器なら転送を打ち切るか待機へ。
+            // XOUT と BUSY が下がったら：41h なら受け付けを知らせ、ほかの機器のコードなら転送を打ち切るか待機に戻る。
             if (!xout && !busy) {
                 if (code.value == 0x41) {
                     ack = true;
@@ -1144,7 +1145,7 @@ void Ce140f::tick(uint64_t now, bool xout, bool busy, uint8_t data) {
             break;
     }
     // 5秒バスが動かなければタイムアウトとしてエラーにする。ただし、待機から始まって
-    // 最初のビットを待つコードは、XOUT が High に保たれているだけなので、黙って待機に戻る。
+    // 最初のビットを待つコードは、XOUT が High に保たれているだけなので、エラーにせず待機に戻る。
     // XOUT held high from idle with no bit is no stalled transfer: it is let go
     // with no error (see BusCode::unanswered).
     if (phase != Idle && now - lastActivity > CpuHz * 5) {

@@ -2,7 +2,7 @@
 
 # Runs the program hidden and waits for it, but not for ever: a dialog it
 # should not show (an error) would wait unseen, and the build with it.
-# 隠したまま動かして終わりを待つ（見えないダイアログで止まったら、時間で打ち切る）。
+# プログラムを隠したまま動かして、終わるのを待つ（見えないダイアログで止まったら、制限時間で打ち切る）。
 function Invoke-Hidden([string[]]$Arguments, [int]$Seconds) {
     $process = Start-Process -FilePath (Join-Path $PSScriptRoot 'app/PC-E500.exe') -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if (-not $process.WaitForExit($Seconds * 1000)) { $process.Kill(); throw "PC-E500.exe $($Arguments[0]) did not finish within $Seconds s (a dialog waiting unseen?)." }

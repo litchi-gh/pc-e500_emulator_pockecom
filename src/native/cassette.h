@@ -108,7 +108,7 @@ public:
     /// <summary>記録して、まだ read されていない区間の数。</summary>
     /// <returns>区間の数。</returns>
     size_t captured() const { return output_.size(); }
-    /// <summary>テープが仕事の途中か。状態保存は、この間は断る。</summary>
+    /// <summary>テープを使っている途中か。その間は状態保存を断る。</summary>
     /// <returns>再生中か、録音中か、再生を待つ区間があれば true。</returns>
     bool busy() const { return playing_ || recording_ || !input_.empty(); }
 
@@ -166,7 +166,7 @@ public:
     /// リモートのモーターを回す・止める。あわせて、その時刻の CO のレベルを録音に伝える。
     /// </summary>
     /// <remarks>
-    /// 本体が命令ごと（Machine::peripherals）と、プリンタの接続を変えたとき（e500_printer_connect）に呼ぶ。
+    /// 本体が命令ごとに呼ぶ（Machine::peripherals）ほか、プリンタの接続を変えたときにも呼ぶ（e500_printer_connect）。
     /// モーターの状態は、CE-126P が受けたモーターのコード（10h で回す、00h で止める）で決まる。
     /// </remarks>
     /// <param name="running">モーターを回すなら true。</param>
@@ -347,7 +347,7 @@ public:
     /// </summary>
     /// <remarks>
     /// oldTime で録音を終え（最後の区間を記録する）、再生を待つ区間を捨て、時刻を newTime にする。
-    /// 記録した区間、つながり、リモートの設定とモーターは残す。
+    /// 記録した区間、デッキの接続、リモートの設定とモーターの状態は残す。
     /// </remarks>
     /// <param name="oldTime">変わる前の CPU のサイクル数。</param>
     /// <param name="newTime">変わったあとの CPU のサイクル数。</param>

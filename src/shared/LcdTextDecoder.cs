@@ -9,7 +9,7 @@ namespace PokeCom;
 /// </summary>
 internal sealed class LcdTextDecoder
 {
-    /// <summary>1文字の形（6 列×8 ビット＝48 ビット）の部分の目隠し。</summary>
+    /// <summary>1文字の形（6 列×8 ビット＝48 ビット）の部分だけを残すマスク。</summary>
     const ulong Mask48 = (1UL << 48) - 1;
     /// <summary>文字の形（列 x を x×8 ビット目から並べた 48 ビット）から文字を引く表。同じ形は先に加えた文字。</summary>
     readonly Dictionary<ulong, char> exact = [];

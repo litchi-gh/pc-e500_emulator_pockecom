@@ -156,10 +156,10 @@ extern "C" void e500_debug_watch_reads(Machine *, const uint32_t *, int, int);
 extern "C" int e500_debug_read_hit(Machine *);
 extern "C" int e500_debug_write_imem(Machine *, int, const BYTE *, int);
 /// <summary>
-/// LCD の点滅の灰色：ドットごとの点いていた時間の割合（e500_pixels_duty）。
+/// LCD の点滅で作る灰色：ドットごとに、点いていた時間の割合を出す（e500_pixels_duty）。
 /// </summary>
 /// <remarks>
-/// 何も点いていない画面、1/3 の時間点いたドット、点いたままのドット、開始行の移動、3コマに1コマ点滅する灰色のならし、
+/// 何も点いていない画面、1/3 の時間点いたドット、点いたままのドット、開始行の移動、3コマに1コマだけ点く灰色をならすこと、
 /// リセットのあとを確かめる。
 /// </remarks>
 void testGrayDuty() {
@@ -211,7 +211,7 @@ void testGrayDuty() {
     m->Set_8(0x2006, 0x00);
     // A grey blinking on in one frame of three (11500 cycles a frame), looked at every
     // 12800 cycles (a 60 Hz screen): smoothed, it stays near a third.
-    // 3コマに1コマ点く灰色を、画面のコマ（12800 サイクル）ごとに見ると、ならして 1/3 くらいで止まる。
+    // 3コマに1コマ点く灰色を、画面のコマ（12800 サイクル）ごとに見ると、ならした値は 1/3 くらいに落ち着く。
     uint64_t t0 = 700000, frame = 11500, look = 12800, next = t0 + look;
     int lo = 255, hi = 0;
     for (uint64_t t = t0, k = 0; t < t0 + CpuHz; t += frame, k++) {
@@ -235,7 +235,7 @@ void testGrayDuty() {
     check(out[0] == 0, "duty: reset");
 }
 /// <summary>
-/// 実機に近い残像：画面の更新の間が 4 フレームを超えても（4x の速さ）、すべての行を今の表示で数える。
+/// 実機に近い残像：画面の更新の間隔が 4 フレームを超えても（4x の速さ）、すべての行を今の表示で数える。
 /// </summary>
 /// <remarks>Machine::pixelsScan を 51200 サイクルおきに2回呼び、点いたドットが 255 で出ることを確かめる。</remarks>
 void testScanAfterLongGap() {
@@ -259,7 +259,7 @@ void testScanAfterLongGap() {
 }
 
 /// <summary>
-/// デバッガの API：ブレークポイント、呼び出しの記録、ステップアウト、1命令、レジスタの書き込み、呼び出し。
+/// デバッガの API：ブレークポイント、呼び出しの記録、ステップアウト、1命令の実行、レジスタの書き込み、呼び出し。
 /// </summary>
 /// <remarks>
 /// RAM に置いた小さなプログラム（CALL と RET、RETF）で、e500_debug_run の戻り値、e500_debug_call の CALL・CALLF、
@@ -410,7 +410,7 @@ void testCassetteRecorder() {
 }
 // Cassette: tone output edges are recorded at their exact cycle, even inside long peripheral steps.
 /// <summary>
-/// カセット：周辺機器を長く進めても、音の出力の切り替わりを正確な時刻で記録する。
+/// カセット：周辺機器を一度に長く進めても、音の出力の切り替わりを正確な時刻で記録する。
 /// </summary>
 /// <remarks>音のモード2（2kHz）を 255 サイクルずつ2回進め、192・192・126 サイクルの区間になることを確かめる。</remarks>
 void testCassetteToneCapture() {
@@ -460,7 +460,7 @@ void testCassetteStreaming() {
 /// </summary>
 /// <remarks>
 /// 8ビットそろったコード 10h・00h だけがモーターを変えること、止まったモーターが区間の途中で再生を止めること、
-/// プリンタの取り外し、状態の読み込みとリセットでモーターとリモートの設定が戻らないことを確かめる。
+/// プリンタを外すとモーターが止まること、状態の読み込みとリセットではモーターとリモートの設定が戻らないことを確かめる。
 /// </remarks>
 void testCassetteRemote() {
     auto remote = std::make_unique<Machine>();
@@ -600,7 +600,7 @@ void testUart() {
 }
 // ROM sizes and each model's memory map, RAM capacities, debugger writes and reads, a peek, and a run of prefixes.
 /// <summary>
-/// ROM の大きさと機種ごとのメモリの配置、RAM の容量、デバッガの書き込みと読み出し、バスの読み出し、続くプリフィクス。
+/// ROM の大きさと機種ごとのメモリの配置、RAM の容量、デバッガの書き込みと読み出し、バスの読み出し、連続するプリフィクス。
 /// </summary>
 /// <remarks>
 /// メーカーの ROM は使わず、決まった値で埋めた 256KB・384KB のイメージで e500_create・e500_create_config を確かめる。
@@ -732,7 +732,7 @@ std::vector<BYTE> fileCommand(BYTE cmd, std::string stem, std::string ext = "BAS
 }
 // The drive's fixes of the 2026-11 review, on a disk mounted at path.
 /// <summary>
-/// 2026-11 のレビューで直した CE-140F の動き（path のフォルダをディスクにして）。
+/// 2026-11 のレビューで直した CE-140F の動き（path のフォルダをディスクにして確かめる）。
 /// </summary>
 /// <remarks>
 /// APPEND・PRINT#・CLOSE、CR だけの行末、テキストの SAVE、256 バイトちょうどの LOAD、拡張子のない名前とデバイス名、
@@ -889,7 +889,7 @@ void testCe140fDisk() {
     {
         // FILES "X:" comes as ????????.???, padded to the 8.3 fields: a ?
         // stands for a space too, so short names are listed (they were not).
-        // FILES の ? は空白にも合う：短い名前も一覧に出る。* はその欄の残りすべて。
+        // FILES の ? は空白にも合う：短い名前も一覧に出る。* はその欄の残りすべてに合う。
         std::ofstream(path / "A.BAS") << "1";
         std::ofstream(path / "LONGNAME.TXT") << "1";
         check(disk.command(withChecksum(fileCommand(0x05, "????????", "???"))) == std::vector<BYTE>({0, 3, 3}),
@@ -1068,10 +1068,10 @@ struct PrinterBusTest {
 
     // Printer codes and lines go by the disk; the disk's own code and transfer, and BEEP.
     /// <summary>
-    /// プリンタのコードと行は CE-140F を素通りし、CE-140F は自分のコードだけを受ける。BEEP も。
+    /// プリンタのコードと行は CE-140F を素通りし、CE-140F は自分のコードだけを受ける。BEEP では、どちらの機器も選ばれない。
     /// </summary>
     /// <remarks>
-    /// 有無の確認と1行の印字、待機中のストローブ、41h による CE-140F の選択、転送に割り込む音、プリンタのコードで
+    /// プリンタの有無の確認と1行の印字、待機中のストローブ、41h による CE-140F の選択、転送に割り込む音、プリンタのコードで
     /// 打ち切られる転送、BEEP で状態保存が妨げられないことを確かめる。
     /// </remarks>
     void printerAndDiskShareTheBus() {
@@ -1150,7 +1150,7 @@ struct PrinterBusTest {
     }
     // The printer's snapshot mid-line, an abandoned line, and a full buffer.
     /// <summary>
-    /// 行の途中の CE-126P の状態保存、放り出された行、いっぱいになったバッファ。
+    /// 行の途中での CE-126P の状態保存、途中で打ち切られた行、いっぱいになったバッファ。
     /// </summary>
     /// <remarks>
     /// ありえない状態（範囲の外、項目どうしが合わない）を Ce126p::restore が断ること、行の途中から続きを印字すること、
@@ -1224,7 +1224,7 @@ struct PrinterBusTest {
               "CE126P full buffer drops the oldest lines");
     }
     /// <summary>
-    /// XOUT が High のまま、ストローブが来ない（音のモードや、シリアルの線）ときの両方の機器。
+    /// XOUT が High のまま、ストローブが来ない（音のモードや、シリアルの線）ときの、両方の機器の動き。
     /// </summary>
     /// <remarks>
     /// どちらもタイムアウトのあと、エラーにせず ACK を下げて待機に戻り、次のコードを普通に受けることを確かめる。
@@ -1276,7 +1276,7 @@ struct PrinterBusTest {
         }
     }
     /// <summary>
-    /// デバイスコードの途中の CE-140F の状態保存と、コードの途中での接続し直し。
+    /// デバイスコードの途中での CE-140F の状態保存と、コードの途中での接続し直し。
     /// </summary>
     /// <remarks>
     /// 41h の途中で接続し直しても、復元しても、残りのビットで選ばれること、最後のストローブの前に XOUT が下がった状態も
@@ -1451,7 +1451,7 @@ struct PrinterBusTest {
     /// </summary>
     /// <remarks>
     /// プリンタのコードで SAVE が終わって状態保存できるようになること、音のあとも行が続くこと、
-    /// サイクル数が戻ったあとの待機の状態が読み込めて時刻を持たないことを確かめる。
+    /// RESET でサイクル数が数え直しになったあとも、待機中のプリンタの状態を読み込めて、時刻を持たないことを確かめる。
     /// </remarks>
     void droppedSaveAndReset() {
         // A SAVE broken off between its packets (BREAK, then LPRINT) is over
@@ -1791,7 +1791,7 @@ void testMemoryCapacities(Machine *m, std::vector<BYTE> &state) {
 }
 // The tone output on XOUT as 48 kHz audio: 2 kHz, 4 kHz BEEP, and silence after it.
 /// <summary>
-/// XOUT の音を 48kHz の音声に：2kHz、4kHz の BEEP、その後の無音。
+/// XOUT の音を 48kHz の音声にする：2kHz、4kHz の BEEP、その後の無音。
 /// </summary>
 /// <remarks>4kHz の半周期が、長さの違う命令でもちょうど 6 サンプルになることも確かめる。</remarks>
 /// <param name="m">確かめる本体（電源を入れ、音のモードを書き換える）。</param>

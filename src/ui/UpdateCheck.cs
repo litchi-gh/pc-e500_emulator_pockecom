@@ -14,8 +14,8 @@ namespace PokeCom;
 /// <param name="Sha256">GitHub が示す SHA-256（16 進の小文字。なければ null）</param>
 internal sealed record ReleaseFile(string Name, string Url, long Size, string? Sha256);
 
-/// <summary>公開されている版（GitHub のリリース）。</summary>
-/// <param name="Version">版（v を除いた番号）</param>
+/// <summary>公開されているバージョン（GitHub のリリース）。</summary>
+/// <param name="Version">バージョン（v を除いた番号）</param>
 /// <param name="Tag">リリースのタグ（v0.0.4 など）</param>
 /// <param name="Name">リリースの名前</param>
 /// <param name="Url">リリースのページ</param>
@@ -29,7 +29,7 @@ internal sealed record Release(
     string Notes,
     IReadOnlyList<ReleaseFile>? Files = null)
 {
-    /// <summary>名前がこう終わるファイル（なければ null）。</summary>
+    /// <summary>名前が ending で終わるファイル（なければ null）。</summary>
     /// <param name="ending">名前の終わり（<see cref="UpdateCheck.WindowsSetup"/> など。大文字・小文字は区別しない）。</param>
     /// <returns>最初に見つかったファイル。<see cref="Files"/> が null か、見つからなければ null。</returns>
     internal ReleaseFile? File(string ending) =>
@@ -56,12 +56,12 @@ internal enum UpdateWay
 // release's install.sh over itself. Files come only from this repository's
 // releases and must match the SHA-256 GitHub gives for them. The zip copy and
 // the .deb are never touched: the page is opened, or the command shown.
-/// <summary>新しい版の確認と、頼まれたときの更新（このリポジトリのリリースのファイルだけを、SHA-256 を確かめて使う）。</summary>
+/// <summary>新しいバージョンの確認と、頼まれたときの更新（このリポジトリのリリースのファイルだけを、SHA-256 を確かめて使う）。</summary>
 internal static class UpdateCheck
 {
     /// <summary>GitHub のリポジトリ（所有者/名前）。</summary>
     const string Repository = "litchi-gh/pc-e500_emulator_pockecom";
-    /// <summary>リリースの一覧のページと、最新リリースを返す API。</summary>
+    /// <summary>リリースの一覧のページ。</summary>
     internal const string Releases = "https://github.com/" + Repository + "/releases";
     /// <summary>最新リリースを返す GitHub の API。</summary>
     const string Latest = "https://api.github.com/repos/" + Repository + "/releases/latest";
@@ -70,14 +70,14 @@ internal static class UpdateCheck
     /// <summary>.deb で入れたときの更新のコマンド（マニュアル 2 章と同じ）。</summary>
     internal const string DebCommand =
         "wget -qO- https://raw.githubusercontent.com/" + Repository + "/main/install.sh | sh -s -- --deb";
-    /// <summary>今動いている版（PcE500.Avalonia.csproj の Version）。</summary>
+    /// <summary>今動いているバージョン（PcE500.Avalonia.csproj の Version）。</summary>
     internal static Version Current =>
         Normalize(typeof(UpdateCheck).Assembly.GetName().Version ?? new Version(0, 0, 0));
-    /// <summary>比べられるよう、版を 3 つの数（major.minor.build）にそろえる。</summary>
-    /// <param name="version">版（2 つ〜4 つの数）。</param>
-    /// <returns>major.minor.build の版（build がなければ 0）。</returns>
+    /// <summary>比べられるよう、バージョンを 3 つの数（major.minor.build）にそろえる。</summary>
+    /// <param name="version">バージョン（2 つ〜4 つの数）。</param>
+    /// <returns>major.minor.build のバージョン（build がなければ 0）。</returns>
     static Version Normalize(Version version) => new(version.Major, version.Minor, Math.Max(0, version.Build));
-    /// <summary>API の答え（JSON）を読む。下書き・プレリリース・版として読めないタグなら null。</summary>
+    /// <summary>API の答え（JSON）を読む。下書き・プレリリース・バージョンとして読めないタグなら null。</summary>
     /// <param name="json">releases/latest の答え</param>
     /// <returns>
     /// 読んだリリース。ページのアドレスがこのリポジトリのリリースでなければリリースの一覧のページにし、
@@ -134,7 +134,7 @@ internal static class UpdateCheck
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? ""
             : "";
-    /// <summary>https の github.com で、正規化したパスがこう始まるアドレスなら、その正規化したもの。</summary>
+    /// <summary>https の github.com のアドレスで、正規化したパスが path で始まるなら、その正規化したアドレス。</summary>
     /// <param name="url">調べるアドレス。</param>
     /// <param name="path">パスの始まり（"/所有者/名前/releases/" など）。</param>
     /// <returns>正規化したアドレス。条件に合わなければ null。</returns>
@@ -145,12 +145,12 @@ internal static class UpdateCheck
         && uri.AbsolutePath.StartsWith(path, StringComparison.Ordinal)
             ? uri.AbsoluteUri
             : null;
-    /// <summary>今の版より新しいか。</summary>
+    /// <summary>今のバージョンより新しいか。</summary>
     /// <param name="release">比べるリリース。</param>
     /// <returns><see cref="Current"/> より新しければ <c>true</c>。</returns>
     internal static bool IsNewer(Release release) => release.Version > Current;
     /// <summary>最新リリースを問い合わせる（10 秒まで）。</summary>
-    /// <returns>最新のリリース。下書き・プレリリース・版として読めないタグなら null。</returns>
+    /// <returns>最新のリリース。下書き・プレリリース・バージョンとして読めないタグなら null。</returns>
     /// <exception cref="HttpRequestException">つながらない、または答えがおかしい</exception>
     /// <exception cref="TaskCanceledException">10 秒で答えがないとき。</exception>
     /// <exception cref="JsonException">答えが JSON として読めないとき。</exception>
@@ -159,7 +159,7 @@ internal static class UpdateCheck
         http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return Parse(await http.GetStringAsync(Latest));
     }
-    /// <summary>User-Agent に版を付けた HTTP のクライアントを作る。</summary>
+    /// <summary>User-Agent にバージョンを付けた HTTP のクライアントを作る。</summary>
     /// <param name="timeout">1回の問い合わせを待つ長さ。</param>
     /// <returns>新しいクライアント。呼んだ側が Dispose する。</returns>
     static HttpClient Client(TimeSpan timeout) {
@@ -173,13 +173,13 @@ internal static class UpdateCheck
 
     // --- Updating, when asked ---------------------------------------------------------------
     /// <summary>このコピーの更新のしかた。</summary>
-    /// <param name="release">新しい版</param>
+    /// <param name="release">新しいバージョン</param>
     /// <param name="programFolder">プログラムのフォルダ（AppFolders.Program()）</param>
     /// <param name="processFolder">動いている exe のフォルダ（開発中のビルドを見分ける。省くと今のプロセスのもの）</param>
     /// <returns>
     /// 2つのフォルダが違えば（開発中のビルド）<see cref="UpdateWay.Page"/>。Windows はインストール版でインストーラーがあれば
     /// <see cref="UpdateWay.Installer"/>。Linux はインストール版（.deb）なら <see cref="UpdateWay.DebCommand"/>、
-    /// install.sh で入れたもの（フォルダ名 Emulator、pokecom-e500 があり、書き込める）で tar.gz があれば <see cref="UpdateWay.Script"/>。
+    /// install.sh で入れたもの（フォルダ名が Emulator で、中に pokecom-e500 があり、書き込める）で tar.gz があれば <see cref="UpdateWay.Script"/>。
     /// ほかは <see cref="UpdateWay.Page"/>。
     /// </returns>
     internal static UpdateWay Way(Release release, string programFolder, string? processFolder = null) {
@@ -243,11 +243,11 @@ internal static class UpdateCheck
         return null;
     }
     /// <summary>リリースのファイルを落とし、大きさと SHA-256 を確かめて置く。</summary>
-    /// <param name="release">新しい版</param>
+    /// <param name="release">新しいバージョン</param>
     /// <param name="file">落とすファイル</param>
     /// <param name="folder">置くフォルダ（NewDownloadFolder で作ったもの）</param>
     /// <param name="progress">進み（0〜1）</param>
-    /// <param name="cancel">やめるとき</param>
+    /// <param name="cancel">やめるときの合図</param>
     /// <returns>置いたファイルのパス</returns>
     /// <exception cref="InvalidDataException">確かめる SHA-256 がない、または合わない</exception>
     /// <exception cref="HttpRequestException">ダウンロードできないとき。</exception>
@@ -270,13 +270,13 @@ internal static class UpdateCheck
         string target = Path.Combine(folder, Path.GetFileName(file.Name));
         return await SaveVerified(stream, file.Size, expected, target, progress, cancel);
     }
-    /// <summary>流れてくる中身をファイルに書き、大きさと SHA-256 が合ったときだけ残す。</summary>
+    /// <summary>ストリームの中身をファイルに書き、大きさと SHA-256 が合ったときだけ残す。</summary>
     /// <param name="source">中身</param>
     /// <param name="size">あるはずの大きさ（0 なら確かめない）</param>
     /// <param name="sha256">あるはずの SHA-256（16 進）</param>
     /// <param name="target">置くパス</param>
     /// <param name="progress">進み（0〜1）</param>
-    /// <param name="cancel">やめるとき</param>
+    /// <param name="cancel">やめるときの合図</param>
     /// <returns>置いたファイルのパス（<paramref name="target"/>）。</returns>
     /// <exception cref="InvalidDataException">大きさか SHA-256 が合わない（ファイルは残さない）</exception>
     /// <remarks>"target.part" に書いてから、合ったときだけ <paramref name="target"/> へ移す（同じ名前があれば上書き）。</remarks>
@@ -321,9 +321,9 @@ internal static class UpdateCheck
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { }
     }
     /// <summary>Windows：新しいインストーラーを落として、印を付けて起動する（利用者がいつもどおり進める）。</summary>
-    /// <param name="release">新しい版</param>
+    /// <param name="release">新しいバージョン</param>
     /// <param name="progress">ダウンロードの進み（0〜1）</param>
-    /// <param name="cancel">やめるとき</param>
+    /// <param name="cancel">やめるときの合図</param>
     /// <exception cref="InvalidOperationException">リリースにインストーラーがないとき。</exception>
     /// <exception cref="InvalidDataException">SHA-256 がない、または合わないとき。</exception>
     /// <exception cref="OperationCanceledException">やめたとき（落としたものは消す）。</exception>
@@ -334,7 +334,8 @@ internal static class UpdateCheck
             ?? throw new InvalidOperationException(L.T("このリリースにはインストーラーがありません。", "This release has no installer."));
         // The installers of earlier updates (this user's temp folder on Windows) go first;
         // this one stays, as it runs after the emulator has closed.
-        // 前の更新のインストーラー（Windows は利用者ごとの一時フォルダ）は消す。今回のものは、閉じたあとに動くので残す。
+        // 前の更新のインストーラー（Windows は利用者ごとの一時フォルダ）は消す。
+        // 今回のものは、エミュレータを閉じたあとに動くので残す。
         if (OperatingSystem.IsWindows())
             foreach (var old in Directory.EnumerateDirectories(Path.GetTempPath(), DownloadFolderPrefix + "*"))
                 DeleteFolder(old);
@@ -346,7 +347,7 @@ internal static class UpdateCheck
             throw;
         }
         // Closed just as the download ended: the installer is not started.
-        // ダウンロードが終わったところで閉じられたら、インストーラーは起動しない。
+        // ダウンロードが終わったところで更新のウィンドウが閉じられたら、インストーラーは起動しない。
         if (cancel.IsCancellationRequested) {
             DeleteFolder(folder);
             cancel.ThrowIfCancellationRequested();
@@ -355,10 +356,10 @@ internal static class UpdateCheck
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
     /// <summary>Linux：新しい tar.gz と、そのタグの install.sh を落として、今のフォルダに上書きで入れる。</summary>
-    /// <param name="release">新しい版</param>
+    /// <param name="release">新しいバージョン</param>
     /// <param name="programFolder">プログラムのフォルダ（～/pockecom/Emulator）</param>
     /// <param name="progress">ダウンロードの進み（0〜1）</param>
-    /// <param name="cancel">やめるとき（ダウンロードのあいだだけ）</param>
+    /// <param name="cancel">やめるときの合図（ダウンロードのあいだだけ使う）</param>
     /// <returns>install.sh の出力</returns>
     /// <exception cref="InvalidOperationException">install.sh が失敗した、またはリリースに Linux 用のファイルがない</exception>
     /// <exception cref="InvalidDataException">SHA-256 がない、または合わないとき。</exception>
@@ -406,10 +407,10 @@ internal static class UpdateCheck
             DeleteFolder(folder);
         }
     }
-    /// <summary>流れてくる行を、終わるまで output に足す（標準出力と標準エラーが同時に書くので lock する）。</summary>
-    /// <param name="reader">読む流れ（標準出力か標準エラー）。</param>
+    /// <summary>ストリームの行を、終わるまで output に足す（標準出力と標準エラーが同時に書くので lock する）。</summary>
+    /// <param name="reader">読むストリーム（標準出力か標準エラー）。</param>
     /// <param name="output">行を足す先。</param>
-    /// <returns>流れが終わると終わるタスク。</returns>
+    /// <returns>ストリームが終わると終わるタスク。</returns>
     static async Task CollectLines(StreamReader reader, StringBuilder output) {
         string? line;
         while ((line = await reader.ReadLineAsync()) != null)

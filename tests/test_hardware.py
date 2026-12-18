@@ -137,7 +137,7 @@ class HardwareTests(unittest.TestCase):
     # 結合した 384KB の PC-U6000 の ROM が、20000h〜3FFFFh と C0000h〜FFFFFh に見え、BASIC で計算できる。
     def test_pc_u6000_384k_rom_map_and_basic(self):
         # The merged 384KB image, named model(version).ROM or, as before, PC-U6000-full.rom.
-        # 結合した 384KB の PC-U6000 の ROM（「機種名(版).ROM」か、以前の名前の PC-U6000-full.rom）。
+        # 結合した 384KB の PC-U6000 の ROM（「機種名(バージョン).ROM」か、以前の名前の PC-U6000-full.rom）。
         rom_path = next(
             (
                 path
@@ -287,7 +287,7 @@ class HardwareTests(unittest.TestCase):
         def clicks(key, count):
             """新しいコアで key を押したままにし、キーのクリック音が鳴り始めた時刻と止んだ時刻を測る。
 
-            64 サイクルずつ進めて内部メモリ FDh を見る。鳴り始めと止みがそれぞれ count 回そろうか、
+            64 サイクルずつ進めて内部メモリ FDh を見る。鳴り始めた時刻と止んだ時刻がそれぞれ count 個そろうか、
             200000 回進めたら終わる。
 
             Args:
@@ -555,7 +555,7 @@ class HardwareTests(unittest.TestCase):
             finally:
                 e.close()
 
-    # CE-140F の順ファイルの読み書き（OPEN・PRINT #・INPUT #）と、COPY・NAME・SET・KILL。
+    # CE-140F のシーケンシャルファイルの読み書き（OPEN・PRINT #・INPUT #）と、COPY・NAME・SET・KILL。
     def test_ce140f_files_and_sequential_io(self):
         with tempfile.TemporaryDirectory(prefix='pce500-disk-test-') as folder:
             e = Emulator(disk=folder)
@@ -592,7 +592,7 @@ class HardwareTests(unittest.TestCase):
                 for path in pathlib.Path(folder).iterdir():
                     path.chmod(0o644)
 
-    # CE-126P への LPRINT・LLIST（24 桁での折り返し、カナと記号）、BEEP で印字しないこと、外したら印字しないこと。
+    # CE-126P への LPRINT・LLIST（24 桁での折り返し、カナと記号）、BEEP では印字しないこと、CE-126P を外したら印字しないこと。
     def test_ce126p_lprint_llist_and_disconnect(self):
         e = Emulator()
         try:

@@ -71,7 +71,7 @@ internal sealed class SettingsWindow : AppWindow
     internal Func<Func<HardwareSettings, HardwareSettings>, Task<bool>>? Apply;
     /// <summary>今、本体に装着しているカードのファイル（そのファイルには新しいカードを作らせない）。</summary>
     /// <remarks>
-    /// メインウィンドウが入れる。null、または null を返すなら確かめない。
+    /// メインウィンドウが入れる。この関数が null か、null を返すときは確かめない。
     /// </remarks>
     internal Func<string?>? InUse;
     /// <summary>本体の ROM が変わったときに、選べる内蔵 RAM の容量と説明を、その機種に合わせ直す。</summary>
@@ -179,7 +179,7 @@ internal sealed class SettingsWindow : AppWindow
             560)));
     /// <summary>「本体」の面：外観、内蔵 RAM、RAM カード（作成・装着・取り外し）。</summary>
     /// <remarks>
-    /// 装着・取り外しはカードの欄を書き換えるだけで、本体に効くのは「適用」のとき。
+    /// 装着・取り外しはカードの欄を書き換えるだけで、本体に反映するのは「適用」のとき。
     /// </remarks>
     /// <param name="cardFolder">カードのイメージを作る・選ぶときに、はじめに開くフォルダ。</param>
     /// <returns>作った面。</returns>
@@ -256,7 +256,7 @@ internal sealed class SettingsWindow : AppWindow
     }
     /// <summary>「音・電源・その他」の面。</summary>
     /// <remarks>
-    /// 音量と消音、自動電源 OFF、常に手前に表示、起動時の新しい版の確認。
+    /// 音量と消音、自動電源 OFF、常に手前に表示、起動時の新しいバージョンの確認。
     /// </remarks>
     /// <returns>作った面。</returns>
     Border SoundAndPowerCard() {
@@ -373,7 +373,7 @@ internal sealed class DisplayWindow : AppWindow
     /// 液晶の表示かコントラストを変えたときに呼ぶ処理（リアル表示か、コントラスト 0〜100）。メインウィンドウが入れる。
     /// </summary>
     internal Action<bool, int>? LcdChanged;
-    /// <summary>残像を変えたとき（使うか、実機に近いものか）。</summary>
+    /// <summary>残像を変えたときに呼ぶ処理（使うか、実機に近いものか）。</summary>
     internal Action<bool, bool>? AfterimageChanged;
     /// <summary>
     /// ウィンドウの表示を変えたときに呼ぶ処理。メインウィンドウが入れる。
@@ -746,24 +746,27 @@ internal sealed class MachineCodeWindow : AppWindow
     }
 }
 
-/// <summary>新しい版のお知らせ（変更点、ダウンロードのページ。install.sh で入れたものはここから更新でき、.deb は更新のコマンドを見せる）。</summary>
+/// <summary>
+/// 新しいバージョンのお知らせ（変更点、ダウンロードのページ。install.sh かインストーラーで入れたものはここから更新でき、
+/// .deb で入れたものには更新のコマンドを見せる）。
+/// </summary>
 internal sealed class UpdateWindow : AppWindow
 {
-    /// <summary>「この版は通知しない」を押したか。</summary>
+    /// <summary>「このバージョンは通知しない」を押したか。</summary>
     internal bool Skip {
         get; private set;
     }
-    /// <summary>新しい版を入れ終えたか（エミュレータを起動し直す）。</summary>
+    /// <summary>新しいバージョンを入れ終えたか（エミュレータを起動し直す）。</summary>
     internal bool Updated {
         get; private set;
     }
     /// <summary>新しいインストーラーを起動したか（Windows。エミュレータは状態を保存して終わる）。</summary>
-    /// <summary>
-    /// ダウンロード中のものを止める元（ダウンロードしていなければ null）。ウィンドウを閉じると止める。
-    /// </summary>
     internal bool Started {
         get; private set;
     }
+    /// <summary>
+    /// ダウンロードを止めるために使う（ダウンロードしていなければ null）。ウィンドウを閉じると止める。
+    /// </summary>
     CancellationTokenSource? download;
     /// <summary>
     /// 「インストール」の処理の最中か（二度押しを防ぐ）と、install.sh で入れている最中か（その間は閉じさせない）。
@@ -775,7 +778,7 @@ internal sealed class UpdateWindow : AppWindow
     /// <paramref name="way"/> が <see cref="UpdateWay.Script"/>・<see cref="UpdateWay.Installer"/> なら「インストール」、
     /// <see cref="UpdateWay.DebCommand"/> なら「コマンドをコピー」のボタンを足す。
     /// </remarks>
-    /// <param name="release">新しい版</param>
+    /// <param name="release">新しいバージョン</param>
     /// <param name="way">更新のしかた</param>
     /// <param name="programFolder">プログラムのフォルダ（Script のときに上書きする所）</param>
     internal UpdateWindow(Release release, UpdateWay way = UpdateWay.Page, string programFolder = "")
@@ -861,9 +864,9 @@ internal sealed class UpdateWindow : AppWindow
     /// <remarks>
     /// 押すと <see cref="UpdateCheck.RunInstallScriptAsync"/> を呼ぶ。その間はボタンに進み具合（%、入れている間は「入れています…」）を出し、
     /// ほかのボタンを押せなくする。終われば <see cref="Updated"/> を <c>true</c> にして閉じる。
-    /// 失敗したら理由を見せ、やめたら何も言わず、どちらもボタンを元に戻す。
+    /// 失敗したら理由を見せ、途中でやめたら何も表示せず、どちらのときもボタンを元に戻す。
     /// </remarks>
-    /// <param name="release">入れる版。</param>
+    /// <param name="release">入れるバージョン。</param>
     /// <param name="programFolder">上書きするプログラムのフォルダ。</param>
     /// <param name="open">「ダウンロードのページを開く」（処理の間は押せなくする）。</param>
     /// <param name="skip">「このバージョンは通知しない」（処理の間は押せなくする）。</param>
@@ -906,9 +909,9 @@ internal sealed class UpdateWindow : AppWindow
     /// <remarks>
     /// 押すと <see cref="UpdateCheck.StartInstallerAsync"/> を呼ぶ。その間はボタンにダウンロードの進み具合（%）を出し、
     /// ほかのボタンを押せなくする。起動できれば <see cref="Started"/> を <c>true</c> にして閉じる。
-    /// 失敗したら理由を見せ、やめたら何も言わず、どちらもボタンを元に戻す。
+    /// 失敗したら理由を見せ、途中でやめたら何も表示せず、どちらのときもボタンを元に戻す。
     /// </remarks>
-    /// <param name="release">入れる版。</param>
+    /// <param name="release">入れるバージョン。</param>
     /// <param name="open">「ダウンロードのページを開く」（処理の間は押せなくする）。</param>
     /// <param name="skip">「このバージョンは通知しない」（処理の間は押せなくする）。</param>
     /// <returns>作ったボタン（強調の色）。</returns>
@@ -1208,7 +1211,7 @@ internal sealed class MemoryBar : Control
         ToolTip.SetTip(this, tip);
     }
     /// <summary>
-    /// マウスが出たら、明るくしていた区画を元に戻す。
+    /// マウスがこのコントロールの外へ出たら、明るくしていた区画を元に戻す。
     /// </summary>
     /// <param name="e">マウスの出入り。</param>
     protected override void OnPointerExited(PointerEventArgs e) {
@@ -1219,7 +1222,7 @@ internal sealed class MemoryBar : Control
     /// <summary>
     /// 左ボタンを区画の上で離したら、<see cref="RegionClicked"/> でその区画を知らせる。
     /// </summary>
-    /// <param name="e">ボタンを離したこと。</param>
+    /// <param name="e">マウスのボタンを離したイベント。</param>
     protected override void OnPointerReleased(PointerReleasedEventArgs e) {
         base.OnPointerReleased(e);
         if (e.InitialPressMouseButton == MouseButton.Left && At(e.GetPosition(this)) is { } r)

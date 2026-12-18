@@ -291,7 +291,7 @@ internal static class Syntax
         return parts.ToArray();
     }
     /// <summary>
-    /// DB の文字列か文字定数を、バイトの並び（1文字＝1バイト）にする。書いたままの文字は 7 ビットのものだけ、ほかは \xNN で書く。
+    /// DB の文字列か文字定数を、バイトの並び（1文字＝1バイト）にする。そのまま書ける文字は 7 ビットのものだけで、ほかは \xNN で書く。
     /// </summary>
     /// <remarks>
     /// A string for DB or a character constant: the characters as written are 7-bit, others come as \xNN.
@@ -299,7 +299,7 @@ internal static class Syntax
     /// </remarks>
     /// <param name="s">引用符で囲んだ文字列。</param>
     /// <returns>エスケープを解いた文字列（各文字が 00h〜FFh）。</returns>
-    /// <exception cref="AssemblyException">7Fh を超える文字がある、または <see cref="String"/> の投げる誤り。</exception>
+    /// <exception cref="AssemblyException">7Fh を超える文字がある、または <see cref="String"/> が例外を投げる書き方の誤り。</exception>
     public static string Bytes(string s) {
         if (s.FirstOrDefault(c => c > 0x7f) is char bad && bad != '\0')
             throw new AssemblyException(

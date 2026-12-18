@@ -8,10 +8,10 @@ namespace PokeCom;
 // An MCP server on stdin and stdout: one JSON-RPC message a line. One machine,
 // started the first time a tool needs it and kept until the client goes. Every
 // operation of the table is a tool.
-/// <summary>MCP サーバー（標準入出力、1行に1つの JSON-RPC）。操作の表の全部がツールになる。</summary>
+/// <summary>MCP サーバー（標準入出力、1行に1つの JSON-RPC）。操作の表にあるものは、すべてツールになる。</summary>
 internal static class Mcp
 {
-    /// <summary>答えられる MCP のプロトコルの版（新しい順。initialize で知らない版を頼まれたら先頭を返す）。</summary>
+    /// <summary>答えられる MCP のプロトコルのバージョン（新しい順。initialize で知らないバージョンを頼まれたら先頭を返す）。</summary>
     static readonly string[] Versions = ["2025-06-18", "2025-03-26", "2024-11-05"];
     /// <summary>JSON を書くときの設定（日本語などを \u でエスケープしない）。</summary>
     static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -26,7 +26,7 @@ internal static class Mcp
     /// <remarks>
     /// 標準入力が閉じるまで続ける。<see cref="Ops.StandardInputTaken"/> を true にする（ファイル引数で - を読ませない）。
     /// 空の行と通知（id のないもの）には答えない。JSON として読めなければ -32700、オブジェクトでないか、答えを作る途中で
-    /// 壊れたら -32600 の誤りを返し、サーバーは止めない。
+    /// 例外が出たら -32600 のエラーを返し、サーバーは止めない。
     /// </remarks>
     /// <param name="ops">操作の表（ツールと、その本体）。</param>
     /// <returns>終了コード（いつも <c>0</c>）。</returns>
@@ -54,8 +54,8 @@ internal static class Mcp
             // A message the parser took but that breaks later (a key twice, half a
             // UTF-16 pair) is answered as invalid: the server, and the session it
             // saves on the way out, must not end over one bad line.
-            // 解析は通っても後で壊れる要求（キーの重複、対のないサロゲート）は不正な要求として答える
-            // （1行でサーバーと、終わるときに保存するセッションを失わない）。
+            // 解析は通っても後で例外になる要求（キーの重複、対のないサロゲート）には、不正な要求だと答える
+            // （1行のために、サーバーと、終わるときに保存するセッションを失わないようにする）。
             JsonObject answer;
             JsonNode? known = null;
             try {
@@ -63,7 +63,7 @@ internal static class Mcp
                 if (!o.TryGetPropertyValue("id", out var id) || id is null)
                     continue;
                 // The id is kept apart, so that an answer that breaks later still reaches its caller.
-                // id は先に取っておく（あとで壊れても、待っている呼び出し元に答える）。
+                // id は先に取っておく（あとで例外が出ても、待っている呼び出し元に答えられるように）。
                 known = id.DeepClone();
                 answer = Answer(ops, o, id.DeepClone());
                 answer.ToJsonString(Plain);
@@ -78,10 +78,10 @@ internal static class Mcp
     /// <param name="output">標準出力（AutoFlush、改行は LF）。</param>
     /// <param name="message">書くメッセージ。</param>
     static void Send(StreamWriter output, JsonObject message) => output.WriteLine(message.ToJsonString(Plain));
-    /// <summary>JSON-RPC の誤りの答えを作る。</summary>
+    /// <summary>JSON-RPC のエラーの答えを作る。</summary>
     /// <param name="id">要求の id（分からなければ null）。</param>
-    /// <param name="code">JSON-RPC の誤りの番号（-32700 読めない、-32600 不正な要求、-32601 知らないメソッド、-32602 知らないツール）。</param>
-    /// <param name="text">誤りの説明（英語）。</param>
+    /// <param name="code">JSON-RPC のエラー番号（-32700 読めない、-32600 不正な要求、-32601 知らないメソッド、-32602 知らないツール）。</param>
+    /// <param name="text">エラーの説明（英語）。</param>
     /// <returns>jsonrpc・id・error を持つオブジェクト。</returns>
     static JsonObject Error(JsonNode? id, int code, string text) => new() {
         ["jsonrpc"] = "2.0",
@@ -110,7 +110,7 @@ internal static class Mcp
     /// <param name="ops">操作の表。</param>
     /// <param name="o">要求（method と params を見る）。</param>
     /// <param name="id">答えに付ける要求の id。</param>
-    /// <returns>JSON-RPC の答え（知らないメソッドは -32601、知らないツールは -32602 の誤り）。</returns>
+    /// <returns>JSON-RPC の答え（知らないメソッドは -32601、知らないツールは -32602 のエラー）。</returns>
     static JsonObject Answer(Ops ops, JsonObject o, JsonNode id) {
         string method = Text(o["method"]) ?? "";
         var p = o["params"] as JsonObject ?? [];
@@ -183,7 +183,7 @@ internal static class Mcp
         }
         return new Values(op, list);
     }
-    /// <summary>操作の結果を、tools/call の result にする。</summary>
+    /// <summary>操作の結果を tools/call の result にする。</summary>
     /// <remarks>画面を見せる結果なら、説明のあとに「Screen:」と画面、「Symbols:」と表示シンボルを足す。PNG があれば image として足す。</remarks>
     /// <param name="ops">操作の表（画面を読む本体）。</param>
     /// <param name="r">操作の結果。</param>

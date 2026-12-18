@@ -6,7 +6,7 @@ using Avalonia.Threading;
 using Avalonia.Themes.Fluent;
 namespace PokeCom;
 
-/// <summary>Avalonia 版（Windows・Ubuntu 向け）の入口。</summary>
+/// <summary>Avalonia 版（Windows・Ubuntu 向け）のエントリーポイント。</summary>
 internal static class Program
 {
     /// <summary>
@@ -19,7 +19,7 @@ internal static class Program
     // WinForms 版と同じく、試験と --shot はライト、マニュアルの画像は指定したテーマ（省けばライト）で描く。--script は保存したテーマのまま。
     /// <summary>試験の起動のテーマ（"Light" か "Dark"。試験でなければ null）。</summary>
     /// <remarks>
-    /// <see cref="App"/> の Initialize が、保存したテーマより先に見る。<c>--manual-shots</c> は5番目の引数が
+    /// <see cref="App"/> の Initialize が、保存したテーマより先にこの値を見る。<c>--manual-shots</c> は5番目の引数が
     /// Dark（大文字・小文字を区別しない）なら "Dark"、ほかは "Light"。<c>--smoke-test</c> と <c>--shot</c> は "Light"。
     /// <c>--script</c> は保存したテーマのままにするので null。
     /// </remarks>
@@ -33,7 +33,7 @@ internal static class Program
         return null;
     }
     // As MainWindow reads them: --shot and --script count only with the file after them.
-    // MainWindow と同じ読み方：--shot と --script は、後ろにファイルがあるときだけ数える。
+    // MainWindow と同じ読み方：--shot と --script は、後ろにファイルがあるときだけ有効とみなす。
     /// <summary>name の後ろに値が続くか。</summary>
     /// <param name="name">探すオプション（<c>--shot</c> など）。</param>
     /// <returns><see cref="Args"/> に <paramref name="name"/> があり、その後ろにもう1つ引数があれば <c>true</c>。</returns>
@@ -41,21 +41,21 @@ internal static class Program
         int i = Array.IndexOf(Args, name);
         return i >= 0 && i + 1 < Args.Length;
     }
-    /// <summary>試験の起動か（--shot・--script・--smoke-test・--manual-shots。設定と自動保存を書かない）。</summary>
+    /// <summary>試験の起動か（--shot・--script・--smoke-test・--manual-shots。設定と自動保存のファイルを書かない）。</summary>
     internal static bool Testing =>
         Given("--shot") || Given("--script") || Args.Length > 2 && Args[0] is "--smoke-test" or "--manual-shots";
-    /// <summary>データのフォルダを使う権利（もう動いているものがあれば null。テストの起動では取らない）。</summary>
+    /// <summary>データのフォルダを使う権利（同じフォルダでもう動いているエミュレータがあれば null。試験の起動では取らない）。</summary>
     internal static IDisposable? Hold;
-    /// <summary>ほかのものが同じデータのフォルダで動いている。</summary>
+    /// <summary>ほかのエミュレータが同じデータのフォルダで動いている。</summary>
     internal static bool Busy;
-    /// <summary>起動の前に起きて、窓で見せるわけ（なければ null）。</summary>
+    /// <summary>アプリケーションを動かす前に起きた失敗の理由（ウィンドウで見せる。なければ null）。</summary>
     internal static string? Failure;
     /// <summary>
-    /// プログラムの入口。データのフォルダを押さえ、Avalonia のアプリケーションを動かす。
+    /// プログラムのエントリーポイント。データのフォルダを押さえ、Avalonia のアプリケーションを動かす。
     /// </summary>
     /// <remarks>
     /// <c>--open-folder</c> ならデータのフォルダを開くだけで終わる（開けなければ <see cref="Failure"/> に理由を入れて
-    /// 窓で見せる）。試験の起動でなければ <see cref="AppFolders.Hold"/> でデータのフォルダを押さえ、ほかのものが
+    /// ウィンドウで見せる）。試験の起動でなければ <see cref="AppFolders.Hold"/> でデータのフォルダを押さえ、ほかのエミュレータが
     /// 使っていれば <see cref="Busy"/> にする。押さえた権利は終わるときに手放す。
     /// </remarks>
     /// <param name="args">起動の引数（<see cref="Args"/> に入れる）。</param>
@@ -72,7 +72,7 @@ internal static class Program
                     return 0;
                 } catch (Exception ex) {
                     // The window that tells it is shown by App, below.
-                    // 知らせる窓は、このあと App が出す。
+                    // 知らせるウィンドウは、このあと App が出す。
                     L.Set(L.Default);
                     Failure = L.T(
                         "データのフォルダを開けませんでした。\n",
@@ -111,8 +111,8 @@ internal sealed class App : Application
         };
     }
     /// <summary>
-    /// メインウィンドウを開く。起動できないとき（データのフォルダを開けない、ほかのものが動いている、
-    /// ウィンドウを作れない）は、理由だけを見せる窓を開く。
+    /// メインウィンドウを開く。起動できないとき（データのフォルダを開けない、ほかのエミュレータが動いている、
+    /// メインウィンドウを作れない）は、理由だけを見せるウィンドウを開く。
     /// </summary>
     /// <remarks>
     /// UI スレッドで受け止められなかった例外は、試験でなければ知らせて動かし続ける（知らせは一度に1つ）。
@@ -125,7 +125,7 @@ internal sealed class App : Application
             // An error no command caught is shown, and the emulator goes on, as the WinForms program's dialog let it;
             // a test stops on it. One message at a time: an error that keeps coming back is not stacked up.
             // どのコマンドも受け止めなかった例外は見せて、そのまま動かし続ける（WinForms 版のダイアログと同じ）。試験はそこで止める。
-            // 知らせは一度に1つ（くり返し起きる例外で窓を積み上げない）。
+            // 知らせは一度に1つ（くり返し起きる例外でウィンドウを積み上げない）。
             bool telling = false;
             Dispatcher.UIThread.UnhandledException += async (_, e) => {
                 Console.Error.WriteLine(e.Exception);
@@ -143,7 +143,7 @@ internal sealed class App : Application
             Avalonia.Controls.Window? main = null;
             if (notice is null)
                 // Anything that stops the start is shown: a program built as a window has no console to print it on.
-                // 起動できないときはわけを見せる（ウィンドウのプログラムには、書き出すコンソールがない）。
+                // 起動できないときは理由を見せる（ウィンドウのプログラムには、書き出すコンソールがない）。
                 try {
                     main = new MainWindow(Program.Args);
                 } catch (Exception ex) {
@@ -167,9 +167,9 @@ internal sealed class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    /// <summary>メインウィンドウの代わりに、起動できないわけだけを見せる窓。</summary>
+    /// <summary>メインウィンドウの代わりに、起動できない理由だけを見せるウィンドウ。</summary>
     /// <param name="notice">見せる文（null なら何も書かない）。</param>
-    /// <returns>作った窓（まだ開いていない）。</returns>
+    /// <returns>作ったウィンドウ（まだ開いていない）。</returns>
     static Avalonia.Controls.Window NoticeWindow(string? notice) => new() {
         Title = "PC-E500",
         SizeToContent = Avalonia.Controls.SizeToContent.WidthAndHeight,

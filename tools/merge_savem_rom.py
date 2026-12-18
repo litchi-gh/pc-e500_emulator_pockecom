@@ -109,7 +109,7 @@ def gaps(covered, regions):
         end = base + size
         run_start = None
         # One step past the end, so that a gap reaching the end is closed too.
-        # 末尾まで続く穴も閉じるよう、終わりの 1 つ先まで見る。
+        # 末尾まで続く未取得の範囲も記録されるよう、終わりの 1 つ先まで見る。
         for address in range(base, end + 1):
             inside = address < end
             filled = inside and covered.get(address, False)
@@ -233,7 +233,7 @@ def main():
     # A file whose first 16 bytes are no SAVEM header is no dump: stripping it
     # cut 16 bytes off a ROM (a second --strip did that to a stripped one), and
     # merging it placed the data at an address read from the ROM's own bytes.
-    # SAVEM のヘッダでないファイルはダンプではない（2回目の --strip で ROM の先頭16バイトを失い、
+    # SAVEM のヘッダで始まらないファイルはダンプではない（2回目の --strip で ROM の先頭16バイトを失い、
     # 結合では ROM の中身から読んだアドレスに置いてしまった）。--force がなければ止める。
     odd = [f for f in files if f["warn"]]
     if odd and not args.force:

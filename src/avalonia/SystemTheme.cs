@@ -10,7 +10,7 @@ namespace PokeCom;
 /// start-up: until then it says Light, and the window's own colours, chosen
 /// once, stayed light while the theme's text turned dark-mode white.
 /// デスクトップのライト・ダークを、最初のウィンドウを作る前に読む。Linux では
-/// Avalonia がポータルから知るのが起動の少しあとになり、それまではライトとして
+/// Avalonia がどちらかをポータルから知るのが起動の少しあとになり、それまではライトとして
 /// 扱われる。そのため一度だけ決めるウィンドウの色はライトのまま、テーマの文字
 /// だけがダークの白になっていた。
 /// </summary>
@@ -65,7 +65,7 @@ internal static class SystemTheme
 
     /// <summary>
     /// Whether a setting's value names a dark theme (in any case).
-    /// 設定の値が、ダークのテーマを指しているか（大文字・小文字を区別せず "dark" を含むか）を返す。
+    /// 設定の値がダークのテーマを指しているか（大文字・小文字を区別せず "dark" を含むか）を返す。
     /// </summary>
     /// <param name="value">gsettings が書き出した値。</param>
     /// <returns>"dark" を含めば <c>true</c>。</returns>

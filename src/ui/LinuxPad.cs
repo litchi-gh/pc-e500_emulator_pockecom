@@ -60,7 +60,7 @@ internal static partial class GamePad
     static readonly Dictionary<string, OpenPad> pads = [];
     /// <summary><see cref="pads"/> を守るロック。</summary>
     static readonly object gate = new();
-    /// <summary>ジョイスティックの番号のファイルのパス。</summary>
+    /// <summary>番号で指したジョイスティックのファイルのパス。</summary>
     /// <param name="index">js の番号。</param>
     /// <returns>"/dev/input/js番号"。</returns>
     static string Path(int index) => $"/dev/input/js{index}";

@@ -30,7 +30,7 @@ namespace PokeCom;
 // the bytes alone cannot tell apart. tests/entry_bench measures it.
 // 機械語の入口（CALL する番地）を中身だけから推定する。全部の番地を入口として命令の流れを追い、
 // 途中でおかしくなる（アセンブラが書かない形、ROM 以外の外への分岐、命令の重なり、終わりの先へ進む）ものを落とす。
-// 残りから、RETF に届く・初めに値を入れる前のレジスタを読まない・コードを多く通るものを選ぶ。
+// 残りから、RETF に届く、値を入れる前のレジスタを読まない、コードを多く通る、の順に優先して選ぶ。
 // ブロックの先頭がきれいな入口なら先頭を選ぶ。古い手書きのコードの書き方（PRE 32、即値の中に命令を隠す、
 // CALL の後ろの文字列、戻らない CALL の後ろの FF）は認める。tests/entry_bench で測る。
 /// <summary>機械語の入口の推定。</summary>
@@ -38,7 +38,8 @@ internal static class EntryFinder
 {
     /// <summary>推定の確かさ。High は入口がブロックの先頭か、その前がコードの読むデータのとき。</summary>
     /// <remarks>
-    /// 対抗は、通るコードの半分以上が 1 位と別の、ほかの入口（上位 200 個まで見る）。その重みを 1 位の重みとの比で比べる。
+    /// 対抗は、通る命令の半分より多くが 1 位の通る命令と重ならない、ほかの入口（2 位から 200 個まで見る）。
+    /// その重みを 1 位の重みとの比で比べる。
     /// Low：RETF に届かない、値を入れる前のレジスタを読む、または対抗が 0.6 倍以上。
     /// Mid：対抗が 0.6 倍未満で High に当たらない。High：対抗が 0.3 倍未満で、入口がブロックの先頭か、その前がコードの読むデータ。
     /// </remarks>
@@ -60,9 +61,9 @@ internal static class EntryFinder
         0x56,0x57,0x58,0x59,0x5A,0x5D,0x5E,0x67,0x73,0x77,0x7F,0x87,0x98,0x99,0x9B,0x9D,
         0x9E,0xA7,0xAE,0xAF,0xB8,0xB9,0xBA,0xBB,0xBD,0xBE,0xBF,0xC0,0xC1,0xC2,0xC6,0xC7,
         0xCE,0xD2,0xD3,0xD8,0xD9,0xDA,0xE4,0xF0,0xF1,0xF2,0xF3,0xF8,0xF9,0xFA,0xFB,0xFE];
-    /// <summary>アセンブラならほかの形で書く命令の重み（CPU は動かすが、データのほうがよく出る）。</summary>
+    /// <summary>アセンブラならほかの形で書く命令の重み（CPU は実行するが、コードよりデータによく出る）。</summary>
     const double OddWeight = -1;
-    /// <summary>ブロックの先頭を優先する最小の重み（数命令のデータが偶然きれいに読めるのを除く）。</summary>
+    /// <summary>ブロックの先頭を優先する最小の重み（数命令分のデータが偶然コードとして読めただけのものを除く）。</summary>
     const double MinStart = 8;
     /// <summary>
     /// 命令1つの重み（NOP・RETI・HALT・OFF・RESET はコードにまず出ないので -2、
@@ -85,7 +86,7 @@ internal static class EntryFinder
     /// <param name="core">本体（BASIC のプログラムを読む）</param>
     /// <param name="file">ヘッダー付きのファイル</param>
     /// <param name="start">書き込む番地</param>
-    /// <param name="length">本体の長さ</param>
+    /// <param name="length">ヘッダーを除いた中身の長さ</param>
     /// <returns>見つかった番地と出どころ。ヘッダーにも BASIC にもなく、中身からも候補が出なければ null。</returns>
     /// <remarks><paramref name="file"/> には SAVEM ヘッダーがあること（推定はヘッダーの後ろの中身で行う）。</remarks>
     internal static Entry? Locate(Core core, byte[] file, int start, int length) {
@@ -145,7 +146,7 @@ internal static class EntryFinder
         internal string Garbage = "";
     }
 
-    /// <summary>1つのブロックの入口を推定する本体。ブロックの全部の位置を一度だけ逆アセンブルして持つ。</summary>
+    /// <summary>1つのブロックの入口を推定するクラス。ブロックの全部の位置を一度だけ逆アセンブルして持つ。</summary>
     sealed class Finder
     {
         // Kinds: 0 goes on, 1 jumps, 2 branches (both ways), 3 calls (there, then on), 4 stops, 5 RETF.
@@ -161,7 +162,7 @@ internal static class EntryFinder
         /// <param name="Key">命令の先頭バイト（PRE があれば PRE）。</param>
         /// <param name="DataRef">[番地] で読み書きするブロックの中の位置（なければ -1）。</param>
         /// <param name="DataWidth">その読み書きの幅（バイト）。</param>
-        /// <param name="Odd">CPU は動かすが、アセンブラならほかの形で書く命令。</param>
+        /// <param name="Odd">CPU は実行するが、アセンブラならほかの形で書く命令。</param>
         /// <param name="Wild">ROM 以外の、ブロックの外への分岐。</param>
         /// <param name="Table">MV X/Y で指す表のブロックの中の位置（なければ -1）。</param>
         readonly record struct Inst(
@@ -183,7 +184,7 @@ internal static class EntryFinder
         readonly int origin;
         /// <summary>ブロックの長さ（バイト数）。</summary>
         readonly int n;
-        /// <summary>各位置から読んだ命令と、逆アセンブルした行（読めなければ null）。</summary>
+        /// <summary>各位置から読んだ命令（読めなければ Bad が true）。</summary>
         readonly Inst[] at;
         /// <summary>各位置から逆アセンブルした行（読めなければ null）。</summary>
         readonly DecodedLine?[] lines;
@@ -234,7 +235,8 @@ internal static class EntryFinder
         /// <param name="o">命令のブロックの中の位置。</param>
         /// <param name="line">その位置から逆アセンブルした行（読めなければ null）。</param>
         /// <returns>
-        /// 命令。読めない、RESET なら Bad。ROM・RAM の上端（BFBF0h〜、CALL のとき）以外のブロックの外への分岐は Wild。
+        /// 命令。読めないか、RESET なら Bad。ブロックの外への分岐は、行き先が ROM のときと、CALL で RAM の上端（BFBF0h〜）へ
+        /// 行くときを除いて Wild。
         /// ROM への JPF は RETF と同じ種類（5）にする。Odd はここでは false（呼び出し側が入れる）。
         /// </returns>
         Inst Decode(int o, DecodedLine? line) {
@@ -259,7 +261,7 @@ internal static class EntryFinder
                 // writes the address there itself before it gets there (Trace sees to that).
                 // A call to the top of RAM (BFBF0h-, the hooks of resident drivers and the
                 // system's work area) goes there as a call to the ROM does.
-                // RAM の上端（常駐ドライバの呼び口やシステムの作業域）への CALL は、ROM への CALL と同じに扱う。
+                // RAM の上端（常駐ドライバのフックやシステムの作業域）への CALL は、ROM への CALL と同じに扱う。
                 else if (t < 0xc0000 && !(kind == 3 && t >= 0xbfbf0))
                     return new(len, kind, -1, false, key, -1, 0, Wild: true);
                 // JPF into the ROM (JPF FFFE8h, IOCS) ends with the ROM's RETF: back to BASIC.
@@ -336,10 +338,10 @@ internal static class EntryFinder
         /// o を入口として命令の流れを追う（分岐は両方、CALL の先とその次、ジャンプの先）。途中でおかしくなれば null。
         /// </summary>
         /// <param name="o">入口のブロックの中の位置。</param>
-        /// <param name="keep">null でなければ、通った命令の位置を加える。null のときは、先頭がコードの読むデータの入口も落とす。</param>
+        /// <param name="keep">null でなければ、通った命令の位置を加える。null のときは、入口の位置をコードがデータとして読み書きするものも落とす。</param>
         /// <param name="hard">null を返したとき、o へ来るほかの入口もだめになるなら true（<see cref="knownBad"/> に使う）。</param>
         /// <param name="tablesTo">null でなければ、番地の表の行き先のうち、ここにあるものも追う。</param>
-        /// <returns>候補。読めない命令、命令の重なり、ブロックの終わりの先へ進む、書き換えない外への分岐などがあれば null。</returns>
+        /// <returns>候補。読めない命令、命令の重なり、ブロックの終わりの先へ進む、番地をコードが書き換えない外への分岐などがあれば null。</returns>
         Candidate? Trace(int o, HashSet<int>? keep, out bool hard, HashSet<int>? tablesTo = null) {
             stamp++;
             stack.Clear();
@@ -371,7 +373,7 @@ internal static class EntryFinder
                 bytes += ins.Len;
                 score += ins.Odd ? OddWeight : Weight(ins.Key);
                 // A JP at the start whose bytes the code rewrites is a vector it patches, still code.
-                // 先頭の JP をコードが書き換えるのは飛び先の差し替えで、コードのまま。
+                // 先頭の JP をコードが書き換えるのは飛び先の差し替えなので、その JP はデータではなくコードとして扱う。
                 if (ins.DataRef >= 0) {
                     refs.Add((ins.DataRef, ins.DataWidth));
                     if (o >= ins.DataRef && o < ins.DataRef + ins.DataWidth && at[o].Kind != 1)
@@ -398,11 +400,11 @@ internal static class EntryFinder
                     // FF (RESET) after a CALL or a branch: the routine does not come back
                     // (an error exit) or the branch is always taken; the FF is data. A branch
                     // to FF on an error (JRC to RESET) is not followed either.
-                    // CALL や分岐の直後の FF は、戻らないルーチンか必ず飛ぶ分岐の後ろのデータ。
+                    // CALL や分岐の直後の FF は、戻らないルーチンへの CALL か、必ず飛ぶ分岐の後ろに置かれたデータ。
                     // エラーで FF（RESET）へ飛ぶ分岐も、その先は追わない。
                     // A routine that takes its return address off the stack reads what follows
                     // the CALL (a message, as PARO's does) and goes on after it: not code.
-                    // 戻り番地をスタックから取るルーチンは CALL の後ろ（文字列など）を読む。そこはコードとしない。
+                    // 戻り番地をスタックから取るルーチンは CALL の後ろ（文字列など）を読む。そこはコードとして追わない。
                     case 2:
                     case 3:
                         if (ins.Target >= 0 && !(ins.Kind == 2 && data[ins.Target] == 0xff))
@@ -436,7 +438,7 @@ internal static class EntryFinder
         // before it reads them (saving with PUSHU/PUSHS is fine) and pops nothing it
         // has not pushed. Checks the run from o (along jumps and into calls) for a
         // dozen instructions; "" when it is clean.
-        // BASIC から CALL された直後の A・B・I・X・Y・フラグ・BP からの内部 RAM は不定。入れる前に読む入口は怪しい。
+        // BASIC から CALL された直後の A・B・I・X・Y・フラグ・BP からの内部 RAM は不定。値を入れる前にこれらを読む入口は怪しい。
         /// <summary>o から入ったとき、値を入れる前のレジスタ・フラグ・内部 RAM を読む命令がないかを見る（最大 12 命令）。</summary>
         /// <param name="o">入口のブロックの中の位置。</param>
         /// <returns>
@@ -567,13 +569,13 @@ internal static class EntryFinder
                         continue;
                     case "JP" or "JR" or "JPF" or "CALL" or "CALLF" or "RET" or "RETF" or "RETI":
                         return "";
-                    // Code is not entered on a NOP; zeros before code are. NOP から始まる入口はない（0 で埋めた所）。
+                    // Code is not entered on a NOP; zeros before code are. NOP から始まる入口はない（コードの前を 0 で埋めた所）。
                     case "NOP" when k == 0:
                         return "NOP at entry";
                     case "NOP" or "TCL":
                         break;
                     // A clock waits for the next tick with HALT: nothing more to check. Not as
-                    // the first instruction (DEh in data). 時計は HALT で次の割り込みを待つ（最初の命令は除く）。
+                    // the first instruction (DEh in data). 時計のプログラムは HALT で次の割り込みを待つ（最初の命令は除く）。
                     case "HALT" when k > 0:
                         return "";
                     default:
@@ -587,10 +589,10 @@ internal static class EntryFinder
         // Whether the routine at t takes its return address off the system stack in its
         // first few instructions (MV I,[S++] or POPS before any push to S), in a straight
         // line; calls on the way come back and leave S as it was.
-        // t のルーチンが初めの数命令で戻り番地を S から取るか（途中の CALL は S を元に戻すので越える）。
+        // t のルーチンが初めの数命令で戻り番地を S から取るか（途中の CALL は、戻ると S が元に戻っているので、その次の命令も見る）。
         /// <summary>CALL の先のルーチンが、戻り番地をスタックから取る（CALL の後ろを読む）か。</summary>
         /// <param name="t">ルーチンのブロックの中の位置。</param>
-        /// <returns>初めの 8 命令までに POPS か MV …,[S++] があれば true。先に S へ積む、直線上で先へ進まない命令があれば false。</returns>
+        /// <returns>初めの 8 命令までに POPS か MV …,[S++] があれば true。その前に、S へ積む命令か、直線上で先へ進まない命令があれば false。</returns>
         bool TakesReturn(int t) {
             for (int k = 0, s = t; k < 8 && s < n && lines[s] is { } l; k++, s += l.Bytes.Length) {
                 bool popsReturn = l.Mnemonic == "POPS"
@@ -606,12 +608,12 @@ internal static class EntryFinder
         // Whether a skips b: an immediate load or compare whose operand bytes are whole
         // instructions, b one of them (MV IL,48h then 0A 09 47: MV BA,4709h jumps over
         // MV IL,47h), a trick to have two ways in that share the rest.
-        // a の即値が命令そのもので b がその1つ（0A で次の MV IL,47h を飛ばす）なら、重なってもよい。
+        // a の即値のバイトがそのまま命令の並びになっていて、b がその1つ（0A で次の MV IL,47h を飛ばす）なら、重なってもよい。
         /// <summary>命令 a の即値の中に命令 b が隠れている（重なってもよい）か。</summary>
         /// <param name="a">即値を持つ命令の位置。</param>
         /// <param name="b">a の中に重なる命令の位置。</param>
         /// <returns>
-        /// a がレジスタだけを変える、2つ目のオペランドが即値の命令（PRE なし）で、その後ろのバイトがちょうど a の終わりまで命令の並びになり、
+        /// a がレジスタだけを変える、2つ目のオペランドが即値の命令（PRE なし）で、先頭の1バイトの後ろがちょうど a の終わりまで命令の並びになり、
         /// b がその1つなら true。
         /// </returns>
         bool Skips(int a, int b) {
@@ -631,14 +633,14 @@ internal static class EntryFinder
 
         // Whether the next few instructions from s, in a straight line, push reg back -
         // not at once (POPU r, PUSHU r does nothing: a data byte running into code).
-        // すぐ次で積み直すもの（何もしない組）は、コードの前のデータとみなす。
+        // 取り出したすぐ次の命令で積み直す組（何もしないのと同じ）は、コードの前のデータとみなす。
         /// <summary>取り出したレジスタを、少し先で積み直すか（BASIC が積んだ値を見ているだけか）。</summary>
         /// <param name="s">POPU・POPS の次の命令の位置。</param>
         /// <param name="push">積み直す命令（PUSHU か PUSHS）。</param>
         /// <param name="reg">取り出したレジスタ（X・Y・BA・A・I のときだけ見る）。</param>
         /// <returns>
         /// 12 命令までの直線上で、2つ目以降の命令が <paramref name="push"/> <paramref name="reg"/> なら true。
-        /// すぐ次がそれ、先へ進まない命令か POPU・POPS が先に来る、見つからないなら false。
+        /// すぐ次の命令がそれのとき、先へ進まない命令か POPU・POPS が先に来るとき、見つからないときは false。
         /// </returns>
         bool PushedBack(int s, string push, string reg) {
             if (reg is not ("X" or "Y" or "BA" or "A" or "I"))
@@ -653,7 +655,7 @@ internal static class EntryFinder
         }
         // Whether the next instruction in a straight line is still run after l: so after
         // a CALL (it comes back) or a conditional branch (not taken), not after JP or RET.
-        // l のあと直線上の次の命令も実行されるか（CALL と条件分岐はそう、JP や RET は違う）。
+        // l のあと直線上の次の命令も実行されるか（CALL と条件分岐のあとは実行され、JP や RET のあとは実行されない）。
         /// <summary>命令 l のあと、直線上の次の命令も実行されるか。</summary>
         /// <param name="l">逆アセンブルした行。</param>
         /// <returns>JP・JPF・JR・RET・RETF・RETI・HALT・OFF・RESET でなければ true。</returns>
@@ -757,7 +759,8 @@ internal static class EntryFinder
             // Registers set before the entry and never read - data reading as MV X,... and
             // running into the code: move past them while the code after reads nothing unset.
             // Not at the start of the block, where MV X,message then CALL is how programs begin.
-            // ブロックの先頭では行わない（MV X,文字列 のあと CALL で始まるプログラムが多い）。
+            // レジスタだけを変える命令を越えるこの処理は、1 位がブロックの先頭なら行わない
+            // （MV X,文字列 のあと CALL で始まるプログラムが多い）。
             if (ranked[0].Offset != 0) {
                 var top = ranked[0];
                 int p = top.Offset, steps = 0;

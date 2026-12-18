@@ -13,14 +13,14 @@ namespace PokeCom;
 internal sealed class LinePrinter : IPrintOut
 {
     /// <summary>
-    /// 印字が止まってから紙を送り・仕事を出すまでの時間（ミリ秒）、1つの仕事にまとめる最大の行数と、最初の行からの最大の秒数。
+    /// 印字が止まってから紙を送るか印刷ジョブを出すまでの時間（ミリ秒）、1つのジョブにまとめる最大の行数と、最初の行からの最大の秒数。
     /// </summary>
     const int IdleMs = 3000, JobLines = 60, JobSeconds = 30;
     /// <summary>送り出しのスレッドにさせる仕事の待ち行列。</summary>
     readonly BlockingCollection<Action> queue = new();
     /// <summary>送り出しのスレッド（<see cref="Run"/>）。</summary>
     readonly Thread worker;
-    /// <summary>窓が選んだ送り先（どのスレッドからも読む）。</summary>
+    /// <summary>ウィンドウで選んだ送り先（どのスレッドからも読む）。</summary>
     volatile PrintTarget? target;
     /// <inheritdoc/>
     public PrintTarget? Target => target;
@@ -32,11 +32,11 @@ internal sealed class LinePrinter : IPrintOut
     FileStream? device;
     /// <summary>USB プリンタに印字したあと、まだ紙を送っていないか。</summary>
     bool unfed;
-    /// <summary>CUPS のプリンタへ1つの仕事として出す、たまった行。</summary>
+    /// <summary>CUPS のプリンタへ1つの印刷ジョブとして出す、たまった行。</summary>
     readonly List<byte[]> job = [];
     /// <summary>たまった行を描くフォント。</summary>
     byte[] jobFont = [];
-    /// <summary>最後に行を受けた時刻と、たまった仕事の最初の行の時刻（UTC）。</summary>
+    /// <summary>最後に行を受けた時刻と、たまったジョブの最初の行の時刻（UTC）。</summary>
     DateTime last, jobStarted;
     /// <summary>今までに送った行数（状態の表示に使う）。</summary>
     int sent;
@@ -120,7 +120,7 @@ internal sealed class LinePrinter : IPrintOut
                 Settle();
             });
     }
-    /// <summary>たまった分をすぐに出し、終わるまで待つ（終了のため）。</summary>
+    /// <summary>たまった分をすぐに出し、終わるまで待つ（プログラムの終了時に使う）。</summary>
     /// <param name="timeout">待つ長さの上限（ミリ秒）。</param>
     /// <returns>出し終えたか、送り先がなければ <c>true</c>。時間切れか閉じたあとなら <c>false</c>。</returns>
     public bool Flush(int timeout) {
@@ -132,7 +132,10 @@ internal sealed class LinePrinter : IPrintOut
             done.Set();
         }) && done.Wait(timeout);
     }
-    /// <summary>送り出しのスレッドの本体：仕事を順にこなし、止まって <see cref="IdleMs"/> たつか仕事が大きくなったら出し切る。</summary>
+    /// <summary>
+    /// 送り出しのスレッドの本体：仕事を順にこなし、印字が止まって <see cref="IdleMs"/> たつか、
+    /// たまったジョブが行数か時間の上限に達したら出し切る。
+    /// </summary>
     void Run() {
         try {
             while (!queue.IsCompleted) {
@@ -147,7 +150,7 @@ internal sealed class LinePrinter : IPrintOut
         } catch (InvalidOperationException) { }
         Settle();
     }
-    /// <summary>行を今の送り先へ送る：USB ならすぐ書き、CUPS なら仕事にためる。</summary>
+    /// <summary>行を今の送り先へ送る：USB ならすぐ書き、CUPS ならジョブにためる。</summary>
     /// <remarks>送り出しのスレッドから呼ぶ。USB に書けなければ状態に理由を入れ、プリンタを手放す。</remarks>
     /// <param name="lines">送る行。</param>
     /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
@@ -187,7 +190,7 @@ internal sealed class LinePrinter : IPrintOut
         } catch (Exception) { }
         device = null;
     }
-    /// <summary>USB のプリンタは紙を送って手放し、CUPS のプリンタにはたまった行を1つの仕事として出す。</summary>
+    /// <summary>USB のプリンタは紙を送って手放し、CUPS のプリンタにはたまった行を1つのジョブとして出す。</summary>
     void Settle() {
         FeedAndRelease();
         PrintJob();
@@ -206,7 +209,7 @@ internal sealed class LinePrinter : IPrintOut
             Drop();
         }
     }
-    /// <summary>たまった行を PBM の絵（横 384 ドット、203 dpi）にし、<c>lp</c> で CUPS のプリンタへ1つの仕事として出す。</summary>
+    /// <summary>たまった行を PBM の絵（横 384 ドット、203 dpi）にし、<c>lp</c> で CUPS のプリンタへ1つのジョブとして出す。</summary>
     /// <remarks>lp が失敗すれば状態に理由を入れる。一時ファイルは出したあと消す。</remarks>
     void PrintJob() {
         if (job.Count == 0 || current is not { Kind: PrintTarget.Windows } printer)
@@ -240,7 +243,7 @@ internal sealed class LinePrinter : IPrintOut
             } catch (Exception) { }
         }
     }
-    /// <summary>状態を「印刷できません」と理由にする。</summary>
+    /// <summary>状態を「印刷できません」に理由を続けた文にする。</summary>
     /// <param name="ex">起きた例外。</param>
     void Fail(Exception ex) => Status = L.T("印刷できません: ", "Could not print: ") + ex.Message;
     /// <summary>仕事の受け付けを終え、残りを出し切るのを最大5秒待つ。</summary>

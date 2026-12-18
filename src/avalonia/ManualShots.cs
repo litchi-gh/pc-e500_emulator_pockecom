@@ -255,7 +255,7 @@ internal static class ManualShots
         /// <exception cref="InvalidOperationException">メニューがポップアップとして開かなかったとき。</exception>
         async Task ContextMenu() {
             // The right-click menu, opened over the case: a window of its own (a popup).
-            // 右クリックのメニュー（本体の上に開く）。それだけのウィンドウ（ポップアップ）になる。
+            // 右クリックのメニュー（本体の上に開く）。メインウィンドウとは別のウィンドウ（ポップアップ）になる。
             var menu = form.TestOpenMenu();
             await Task.Delay(300);
             if (TopLevel.GetTopLevel(menu) is not { } popup || popup == form)
@@ -299,12 +299,12 @@ internal static class ManualShots
             await Settle();
         }
         /// <summary>
-        /// 新しい版のお知らせ（今の版の次の版、インストーラーで更新する形）を撮る。
+        /// 新しいバージョンのお知らせ（今のバージョンの次のバージョン、インストーラーで更新する形）を撮る。
         /// </summary>
         /// <returns>撮り終えると完了するタスク。</returns>
         async Task UpdateNotice() {
             // The new-version notice, for a release one past this one, as most see it: the installed copy, with Install.
-            // 新しい版のお知らせ（今の版の次の版）。多くの人が見るインストール版の形（「インストール」あり）。
+            // 新しいバージョンのお知らせ（今のバージョンの次のバージョン）。多くの人が見るインストール版の形（「インストール」あり）。
             var next = new Version(UpdateCheck.Current.Major, UpdateCheck.Current.Minor, UpdateCheck.Current.Build + 1);
             var sample = new Release(
                 next,

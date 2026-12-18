@@ -102,7 +102,7 @@ internal static partial class RamLayout
     /// <param name="bottom">スロットの下端の番地（見出しは +18h まで）。</param>
     /// <param name="limit">ブロックが越えてはいけない番地。</param>
     /// <param name="regions">区画を足す先。ブロックの使っている部分と、空き（あれば）を足す。</param>
-    /// <returns>読めた最後のブロックの終わりの次の番地（FBh で始まらない、大きさが合わない所、64 個目で止める）。</returns>
+    /// <returns>読めた最後のブロックの終わりの次の番地（FBh で始まらない所か大きさが合わない所、または 64 個で止める）。</returns>
     static int Chain(Core core, int bottom, int limit, List<Region> regions) {
         regions.Add(new(bottom, bottom + 0x18, RegionKind.Header, L.T("スロットの見出し", "Slot header")));
         int at = bottom + 0x18;
@@ -185,7 +185,7 @@ internal static partial class RamLayout
         RegionKind.System => L.T("システム", "System"),
         _ => L.T("見出しなど", "Headers")
     };
-    /// <summary>大きさを読みやすく（1KB 以上は KB、小数1桁まで）。</summary>
+    /// <summary>大きさを読みやすい文字列にする（1KB 以上は KB、小数1桁まで）。</summary>
     /// <param name="n">大きさ（バイト）。</param>
     /// <returns>例：<c>512B</c>、<c>32KB</c>、<c>1.5KB</c>。</returns>
     internal static string Size(int n) {

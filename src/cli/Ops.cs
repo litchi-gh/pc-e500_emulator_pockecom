@@ -11,7 +11,7 @@ namespace PokeCom;
 /// <item><description><c>Number</c>：0 以上の実数（MCP では number）。</description></item>
 /// <item><description><c>Integer</c>：0 以上の整数（MCP では integer）。</description></item>
 /// <item><description><c>Flag</c>：真偽。コマンドラインでは --名前 だけで true（MCP では boolean）。</description></item>
-/// <item><description><c>List</c>：文字列のリスト。コマンドラインでは空白区切りか、名前なしの引数を残り全部（MCP では文字列の array）。</description></item>
+/// <item><description><c>List</c>：文字列のリスト。コマンドラインでは、空白で区切った1つの値か、名前なしの引数の残り全部（MCP では文字列の array）。</description></item>
 /// <item><description><c>Address</c>：16進で書く番地・大きさ・値（0x・&amp;H・&amp;・$ を前に付けてもよい。MCP では string）。</description></item>
 /// </list>
 /// </remarks>
@@ -24,7 +24,7 @@ internal enum Kind
 /// <param name="Kind">種類。</param>
 /// <param name="About">説明（英語。ヘルプと MCP の description にそのまま出す）。</param>
 /// <param name="Required">省けないか。</param>
-/// <param name="Place">コマンドラインで名前なしに書けるか（書く順。0 なら --名前 だけ）</param>
+/// <param name="Place">コマンドラインで名前なしに書くときの順（0 なら --名前 だけ）</param>
 internal sealed record Field(string Name, Kind Kind, string About, bool Required = false, int Place = 0);
 /// <summary>操作の結果。</summary>
 /// <param name="Text">説明（画面のほかに伝えること。なければ空）</param>
@@ -43,7 +43,7 @@ internal sealed record Op(string Name, string About, Field[] Fields, Func<Values
 /// <summary>操作に渡された値（名前から引く）。種類と範囲は、取り出すときに確かめる。</summary>
 /// <remarks>
 /// 値は、コマンドラインからは文字列（Flag は true か文字列、List は文字列の配列）、MCP からは
-/// 文字列・bool・double・文字列の配列で入る。取り出すメソッドが、どちらの形でも読む。
+/// 文字列・bool・double・文字列の配列で入る。取り出すメソッドがどちらの形でも読む。
 /// </remarks>
 internal sealed class Values
 {
@@ -157,7 +157,7 @@ internal sealed class Values
         }
         throw Wrong(name, $"an address in hex, up to {max:X}");
     }
-    /// <summary>16進のバイト列（空白は読み飛ばす）。</summary>
+    /// <summary>16進のバイト列の値を取り出す（空白は読み飛ばす）。</summary>
     /// <param name="name">引数の名前（省けない）。</param>
     /// <returns>バイト列（空の文字列なら空の配列）。</returns>
     /// <exception cref="ArgumentException">渡されていない、または2桁ずつの16進として読めない。</exception>
@@ -182,8 +182,8 @@ internal sealed class Values
 // programs, and the help shows them as they are.
 /// <summary>操作の表。</summary>
 /// <remarks>
-/// 本体（<see cref="Session"/>）を1つ持ち、最初に要る操作のときに起動する。コマンドラインは1回、
-/// script と mcp は終わるまで同じものを使う。使い終わったら <see cref="Dispose"/> する。
+/// 本体（<see cref="Session"/>）を1つ持ち、本体の要る最初の操作のときに起動する。コマンドラインでは1回だけ使い、
+/// script と mcp では終わるまで同じ本体を使う。使い終わったら <see cref="Dispose"/> する。
 /// </remarks>
 internal sealed class Ops : IDisposable
 {
@@ -374,7 +374,7 @@ internal sealed class Ops : IDisposable
             throw new ArgumentException(L.T("ファイル名だけを指定してください。", "Give a file name alone."));
         return Path.Combine(Machine.DriveFolder, name);
     }
-    /// <summary>16バイトずつの行の16進ダンプ（行頭は at からの番地を format で）。</summary>
+    /// <summary>16バイトを1行にした16進ダンプを作る（行頭に、at から数えた番地を format の書式で付ける）。</summary>
     /// <param name="data">ダンプするバイト列。</param>
     /// <param name="at">先頭のバイトの番地。</param>
     /// <param name="format">番地の書式（例：<c>"X5"</c>）。</param>
@@ -773,7 +773,7 @@ internal sealed class Ops : IDisposable
     /// card の <c>none</c> か空はカードを外す。disk の <c>none</c> は CE-140F を外し、<c>temporary</c> か空は一時フォルダにする。
     /// </remarks>
     /// <param name="v">ram・card・disk・disk_read_only・printer・auto_power_off（省いたものは今のまま）。</param>
-    /// <returns>電源を入れ直したかの知らせと info の中身。画面は入れ直したときだけ見せる。</returns>
+    /// <returns>info の中身（電源を入れ直したときは、その知らせも）。画面は入れ直したときだけ見せる。</returns>
     /// <exception cref="ArgumentException">ram が 8・16・32・64・128・256 のどれでもない、または値の形が違う。</exception>
     Reply ConfigureMachine(Values v) {
         var s = Machine;
@@ -884,7 +884,7 @@ internal sealed class Ops : IDisposable
         return Ended(done, said + ran + "\n" + Since(s, from));
     }
     /// <summary>load：プログラムを読み込むだけで、実行はしない。</summary>
-    /// <param name="v">file か program、no_reserve（BIN の外の機械語エリアを確保しない）。</param>
+    /// <param name="v">file か program、no_reserve（BIN が機械語エリアの外にあっても、エリアを確保しない）。</param>
     /// <returns>読み込みの説明（BIN なら CALL する番地の知らせも）。</returns>
     Reply LoadProgram(Values v) {
         var (data, bin) = Program(v);
@@ -919,7 +919,7 @@ internal sealed class Ops : IDisposable
         bool ended = s.Exec(v.Need("line"), v.Number("seconds", 60, 36000));
         return Ended(ended, Since(s, before));
     }
-    /// <summary>key：キーを順に押して離す（押すごとに 0.1 秒動かす）。</summary>
+    /// <summary>key：キーを順に押して離す（1つ離すごとに 0.1 秒動かす）。</summary>
     /// <remarks>押す前に全部の名前を確かめるので、1つでも違えば何も押さない。</remarks>
     /// <param name="v">keys（1〜1000 個）、hold（押している秒数、600 まで）、seconds（最後に動かす秒数、既定 0.3）。</param>
     /// <returns>画面を見せる結果。</returns>
@@ -980,7 +980,7 @@ internal sealed class Ops : IDisposable
         return new(Picture: v.Flag("picture") == true ? png : null);
     }
     /// <summary>record：本体を動かしながら音を録り、WAV に書く。</summary>
-    /// <remarks>line があれば、RUN の表示にしてから、録音を始めて打つ。録音は終わりに（例外でも）止める。</remarks>
+    /// <remarks>line があれば、RUN の表示にしてから録音を始め、line を打つ。録音は終わりに（例外でも）止める。</remarks>
     /// <param name="v">to（WAV ファイル）、line（先に実行する BASIC の1行）、seconds（録る秒数、600 まで、既定 3）。</param>
     /// <returns>録音したファイルの知らせ（画面も見せる）。</returns>
     Reply RecordSound(Values v) {
@@ -1190,9 +1190,9 @@ internal sealed class Ops : IDisposable
             Machine.Hold(k, down);
         return new();
     }
-    /// <summary>ある時から後に CE-126P が印字した行を、結果の説明にする。</summary>
+    /// <summary>ある時点より後に CE-126P が印字した行を、結果の説明にする。</summary>
     /// <param name="s">本体。</param>
-    /// <param name="before">その時の <see cref="PrinterPaper.Dropped"/> と <see cref="PrinterPaper.Count"/> の和（それまでの行数）。</param>
+    /// <param name="before">その時点の <see cref="PrinterPaper.Dropped"/> と <see cref="PrinterPaper.Count"/> の和（それまでの行数）。</param>
     /// <returns>「印字:」の行に続けた印字の行。なければ空。</returns>
     static string Since(Session s, long before) {
         int skip = (int)Math.Max(0, before - s.Paper.Dropped);
@@ -1203,7 +1203,7 @@ internal sealed class Ops : IDisposable
     /// <param name="line">紙の1行（本体の文字コード）。</param>
     /// <returns>Unicode のテキスト。</returns>
     static string LineText(byte[] line) => new string(line.Select(PrinterPaper.ToChar).ToArray()).TrimEnd();
-    /// <summary>RAM の容量が、内蔵 RAM と RAM カードにある大きさかを確かめる。</summary>
+    /// <summary>RAM の容量が内蔵 RAM と RAM カードにある大きさかを確かめる。</summary>
     /// <param name="kb">容量（KB）。</param>
     /// <exception cref="ArgumentException">8・16・32・64・128・256 のどれでもない。</exception>
     internal static void CheckRam(int kb) {

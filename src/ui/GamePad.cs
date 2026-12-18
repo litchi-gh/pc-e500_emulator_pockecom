@@ -28,7 +28,7 @@ internal sealed record PadDevice(
     bool Pov = false,
     (int Min, int Max)?[]? Axes = null);
 
-/// <summary>コントローラーの操作の名前と、状態の読み方の共通の部分（探す・読むのは、システムごとの部分が行う）。</summary>
+/// <summary>コントローラーの操作の名前と、状態の読み方のうち共通の部分（探す処理と読む処理は、システムごとの部分が行う）。</summary>
 internal static partial class GamePad
 {
     // ---- Control names: one set for both kinds where they mean the same thing.
@@ -165,7 +165,7 @@ internal static partial class GamePad
     /// <summary>XInput の並びのスティックの量を、半分より倒した向きの操作にする。</summary>
     /// <param name="x">横の量（-32768〜32767、右が正）。</param>
     /// <param name="y">縦の量（-32768〜32767、上が正）。</param>
-    /// <param name="name">操作の名前の頭（"LStick" か "RStick"）。</param>
+    /// <param name="name">操作の名前の先頭部分（"LStick" か "RStick"）。</param>
     /// <param name="pressed">倒した向きの操作（name + "Left" など）を足す。</param>
     static void Stick(short x, short y, string name, HashSet<string> pressed) {
         if (x <= -StickThreshold)

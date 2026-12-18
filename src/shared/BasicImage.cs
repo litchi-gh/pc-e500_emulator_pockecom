@@ -24,16 +24,18 @@ namespace PokeCom;
 // another kind, a file with a password, lines that do not add up - is left to
 // LOAD.
 // 本体が保存した形（中間コード）の BASIC を、LOAD を打たず CE-140F も使わずに RAM へ直接入れる。
-// RAM は内蔵 RAM の下端 +18h からの名前付きの区画の並び（DATA・TEXT・FUNCKEY・AER など）。各区画は FBh・8.3 の名前・
-// +11h に区画の大きさ・+16h に使っている大きさ・+19h にもう一度大きさ。空きを持つ区画は1つ（ふつうは変数）で、
-// プログラムは次の区画の前に詰めて置かれる（PRO で行を打つ間は、ROM がプログラムを下へ移して空きを持たせる）。
-// プログラムの区画の +22h からは、保存したファイルと同じバイト。ROM は区画の場所を内部 RAM の CBh〜CDh にも持つ。
-// ここでは LOAD と同じに、プログラムを次の区画の前に詰めて置き、前の区画に残りを持たせ、CBh を直す。
+// RAM には、内蔵 RAM の下端 +18h から名前付きの区画（DATA・TEXT・FUNCKEY・AER など）が並ぶ。各区画は FBh と
+// 8.3 の名前で始まり、+11h に区画の大きさ、+16h に使っている大きさ、+19h にもう一度区画の大きさを持つ。
+// 空きを持つ区画は1つ（ふつうは変数）で、プログラムは次の区画の前に詰めて置かれる（PRO で行を打つ間は、
+// ROM がプログラムを下へ移し、プログラムの区画に空きを持たせる）。プログラムの区画の +22h から後ろは
+// 保存したファイルと同じバイト。ROM はこの区画の番地を内部 RAM の CBh〜CDh にも持つ。
+// ここでは LOAD と同じように、プログラムを次の区画の前に詰めて置き、残りの空きを前の区画に持たせ、
+// CBh〜CDh をプログラムの区画の新しい番地に直す。
 /// <summary>本体が保存した形の BASIC のプログラムを、RAM に直接入れる。</summary>
 internal static class BasicImage
 {
     /// <summary>
-    /// BlockHeader：区画の頭の大きさ（この後ろが保存したファイルと同じバイト）。ProgramAt：区画の先頭からプログラムの行までの位置
+    /// BlockHeader：区画のヘッダーの大きさ（この後ろが保存したファイルと同じバイト）。ProgramAt：区画の先頭からプログラムの行までの位置
     /// （保存したファイルの +12h）。ChainStart：内蔵 RAM の下端から区画の並びまでの位置。
     /// </summary>
     const int BlockHeader = 0x22, ProgramAt = 0x34, ChainStart = 0x18;
@@ -41,7 +43,7 @@ internal static class BasicImage
     const int InternalRamEnd = 0xc0000;
     /// <summary>プログラムの区画の名前（+1 からの 12 バイト、8.3 の形）。</summary>
     static readonly byte[] TextName = "TEXT    BAS "u8.ToArray();
-    /// <summary>空きに残しておく大きさ（ROM が使う作業の分。LOAD より厳しめ）。</summary>
+    /// <summary>プログラムを入れても空きとして残す大きさ（ROM が作業に使う分。LOAD より厳しめ）。</summary>
     const int Margin = 0x100;
     /// <summary>下位から並んだ3バイトを数にする。</summary>
     /// <param name="bytes">3 バイト以上の並び（先頭の3バイトを読む）。</param>
@@ -64,7 +66,7 @@ internal static class BasicImage
     /// <summary>本体が保存した形のプログラムか（パスワードなし、行の並びが正しい）。</summary>
     /// <param name="file">ファイルの中身。</param>
     /// <returns>
-    /// 頭の形、パスワードなし、行番号が昇順（1〜65279）、各行の長さと 0Dh、最後の FFh がすべて正しければ true。
+    /// 先頭の形、パスワードなし、行番号が昇順（1〜65279）、各行の長さと 0Dh、最後の FFh がすべて正しければ true。
     /// </returns>
     internal static bool IsSaved(byte[] file) {
         if (file.Length < 0x14 || file[0] != 0xff || file[1] != 0 || file[2] != 0 || file[3] != 0)
@@ -100,7 +102,7 @@ internal static class BasicImage
     readonly record struct Block(int At, int Size, int Used, bool Text);
     /// <summary>区画の並びを読む（形が違えば null）。</summary>
     /// <param name="core">本体。</param>
-    /// <returns>内蔵 RAM の下端 +18h からの区画（最大 64 個）。FBh で始まらない所で終わる。大きさの合わない区画がある、1つもないなら null。</returns>
+    /// <returns>内蔵 RAM の下端 +18h からの区画（最大 64 個）。FBh で始まらない所で終わる。大きさの合わない区画があるか、区画が1つもなければ null。</returns>
     static List<Block>? Chain(Core core) {
         int bottom = InternalRamEnd - core.InternalKB * 1024, at = bottom + ChainStart;
         var blocks = new List<Block>();
@@ -127,7 +129,7 @@ internal static class BasicImage
         var found = new List<int>();
         int at = Le3(core.InternalMemory().AsSpan(0xcb));
         // A text block too short to hold a program (RAM not as the ROM leaves it) has no CALL.
-        // プログラムが入らないほど短い区画（RAM が ROM の残す形でない）には CALL はない。
+        // プログラムが入らないほど短い区画（RAM の中身が、ROM の残す形になっていないとき）には CALL はない。
         if (Chain(core)?.Find(b => b.At == at && b.Text) is not { Text: true } text || text.Used <= ProgramAt)
             return found;
         byte[] program = core.Dump(text.At + ProgramAt, text.Used - ProgramAt);
@@ -171,10 +173,11 @@ internal static class BasicImage
     /// <summary>プログラムを RAM に入れる。</summary>
     /// <param name="core">本体</param>
     /// <param name="file">本体が保存した形のファイル（IsSaved が true のもの）</param>
-    /// <returns>入れたか（RAM の作りが知っているものでなければ false。何も変えていない）</returns>
+    /// <returns>入れたら true。RAM の区画の並びが想定した形でなければ、何も変えずに false</returns>
     /// <exception cref="InvalidOperationException">空きが足りない</exception>
     /// <remarks>
-    /// 今は状態保存できない（<see cref="Core.CanSnapshot"/> が false）とき、プログラムの区画が1つでない、CBh が区画を指していないときも false。
+    /// 今は状態保存できない（<see cref="Core.CanSnapshot"/> が false）とき、プログラムの区画が1つでないとき、
+    /// CBh〜CDh がプログラムの区画を指していないときも false。
     /// 内部 RAM（CBh）を先に書き、次に区画を書く。
     /// </remarks>
     internal static bool Load(Core core, byte[] file) {

@@ -32,7 +32,7 @@ internal sealed partial class PrinterPaper
     internal long Dropped {
         get; private set;
     }
-    /// <summary>今ある行数と、行の一覧（古い順）。</summary>
+    /// <summary>今ある行数。</summary>
     internal int Count => lines.Count;
     /// <summary>行の一覧（古い順。各行は改行を除いた PC-E500 の文字コード）。</summary>
     internal IReadOnlyList<byte[]> Lines => lines;
@@ -71,7 +71,7 @@ internal sealed partial class PrinterPaper
     /// <param name="capacity">持てる最大の行数。</param>
     sealed class Roll(int capacity) : IReadOnlyList<byte[]>
     {
-        /// <summary>行を入れる輪（<c>capacity</c> 個）。</summary>
+        /// <summary>行を入れるリングバッファの配列（<c>capacity</c> 個）。</summary>
         readonly byte[][] slots = new byte[capacity][];
         /// <summary>一番古い行のある <see cref="slots"/> の位置。</summary>
         int start;

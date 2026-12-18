@@ -37,7 +37,7 @@ public:
     /// フォルダをドライブとして接続する。
     /// </summary>
     /// <remarks>
-    /// 接続し直し（フォルダや書き込み禁止の変更）の場合は、通り過ぎているデバイスコードの
+    /// 接続し直すとき（フォルダや書き込み禁止の変更）は、受け取っている途中のデバイスコードの
     /// 受信状態を保つ。開いていたファイルと転送は閉じる。
     /// 開けないフォルダなら何も変えない（それまでのフォルダ・ファイル・転送のまま）。
     /// path は Windows では UTF-16、Linux では UTF-8。フォルダがなければ作る。リンク（ジャンクションを含む）は断る。
@@ -69,7 +69,7 @@ public:
         if (!mounted)
             return 0;
         // A code going by counts as the phase it cut into.
-        // 通り過ぎているコードの間は、割り込まれた段階で数える。
+        // デバイスコードを受け取っている間は、割り込まれた段階（resume）で判定する。
         Phase at = phase == Device || phase == Selected ? code.resume : phase;
         bool busy = at >= SelectedAck;
         return 1 | (readOnly ? 2 : 0) | (busy ? 4 : 0) | (error ? 8 : 0) | (!canSnapshot() ? 16 : 0);
@@ -83,7 +83,7 @@ public:
     int trace(char *out, int length);
     /// <summary>
     /// 今、状態保存してよいか。転送中・ファイルを開いている間は不可。
-    /// ほかの機器のコードが通り過ぎているだけなら可（その状態は saveCode で保存する）。
+    /// デバイスコードを受け取っているだけなら、41h を受け取り終えるまでは可（その状態は saveCode で保存する）。
     /// </summary>
     /// <returns>保存してよければ true。</returns>
     bool canSnapshot() const;
@@ -178,7 +178,7 @@ private:
     /// </summary>
     bool mounted = false, readOnly = false, error = false, oldBusy = false, oldXout = false, resumeAck = false;
     /// <summary>
-    /// deadline：応答の待ち時間の期限。lastByte：最後にバイトを受け取った時刻。
+    /// deadline：SelectedAck と TransmitGap を終える時刻。lastByte：最後にバイトを受け取った時刻。
     /// lastActivity：最後にバスが動いた時刻（5秒動かなければタイムアウト）。
     /// </summary>
     uint64_t deadline = 0, lastByte = 0, lastActivity = 0;
@@ -224,7 +224,7 @@ private:
     /// <exception cref="DiskError">名前が使えないか、リンクなら（状態 31h）。</exception>
     std::filesystem::path safePath(const std::string &name) const;
     /// <summary>
-    /// パケットの offset から12バイトのファイル名を取り出す（空白を除き大文字に）。
+    /// パケットの offset から12バイトのファイル名を取り出す（名前と拡張子の後ろの空白を除き、大文字にする）。
     /// </summary>
     /// <param name="data">チェックサムを除いたパケット。</param>
     /// <param name="offset">ファイル名の先頭の位置。</param>
@@ -263,7 +263,7 @@ private:
     /// <param name="text">書く行（改行は付けなくてよい）。</param>
     void note(const std::string &text);
     /// <summary>
-    /// 書きかけのファイルをファイルに書き出す（失敗は例外）。
+    /// 書きかけの中身をファイルに書き出す（失敗は例外）。
     /// </summary>
     /// <remarks>書き込みか追記で開いていて、まだ書き出していない分があるときだけ書く。</remarks>
     /// <param name="file">書き出すファイル。</param>
@@ -273,7 +273,7 @@ private:
     /// </summary>
     void flushAll();
     /// <summary>
-    /// フォルダ内の、ディスクの 8.3 形式の名前になるファイルの名前（大文字、フォルダの順）。
+    /// フォルダ内のファイルのうち、ディスクの 8.3 形式の名前になるものの名前（大文字、フォルダの順）。
     /// </summary>
     /// <returns>名前の一覧。読めない項目、リンク、フォルダは入れない。</returns>
     std::vector<std::string> diskNames() const;
@@ -342,7 +342,7 @@ private:
     /// <summary>
     /// 0Bh NAME（名前の変更）・0Dh COPY。
     /// </summary>
-    /// <remarks>NAME は、使えない新しい名前と、もうある名前を NAME のエラー（35h）にする。</remarks>
+    /// <remarks>NAME では、新しい名前が使えないか、その名前のファイルがもうあれば、NAME のエラー（35h）にする。</remarks>
     /// <param name="data">チェックサムを除いたパケット。4〜15 バイト目が元の名前、18〜29 バイト目が新しい名前。</param>
     /// <param name="rename">0Bh NAME なら true、0Dh COPY なら false。</param>
     /// <returns>成功の応答（0 の1バイト）。</returns>
@@ -370,7 +370,7 @@ private:
     /// </returns>
     std::vector<uint8_t> commandLoadBody();
     /// <summary>
-    /// 12h テキストファイルの LOAD：1行（CR まで）ずつ返す。ファイルの中の 1Ah で終わり、最後に 1Ah。
+    /// 12h テキストファイルの LOAD：1行（CR まで）ずつ返す。ファイルの中に 1Ah があればそこで終わりとし、最後に 1Ah を返す。
     /// </summary>
     /// <remarks>CR のない最後の行には CR を補い、LF だけの行末は CR にする。MaxLoadLine を超える行の残りは読み飛ばす。</remarks>
     /// <returns>0、1行（CR で終わる）か終わりの 1Ah、チェックサム、0。</returns>
@@ -418,9 +418,9 @@ private:
     /// <exception cref="DiskError">書き込みで開いていない（3Eh）か、1MB を超えた（34h）とき。</exception>
     std::vector<uint8_t> commandPrintData(std::vector<uint8_t> data);
     /// <summary>
-    /// 13h・14h INPUT#・LINE INPUT#（1行）、20h（wholeRest）は残りすべてを返す。
+    /// 13h・14h（INPUT#・LINE INPUT#）は1行を、20h（wholeRest）は残りすべてを返す。
     /// </summary>
-    /// <remarks>行は LF か、後ろに LF のない CR で終わる。長い行は MaxLine ほどずつ返す。</remarks>
+    /// <remarks>行は LF か、後ろに LF のない CR で終わる。長い行は MaxLine バイトずつ返す。</remarks>
     /// <param name="data">チェックサムを除いたパケット。2 バイト目がファイル番号。</param>
     /// <param name="wholeRest">20h（残りすべて）なら true。</param>
     /// <returns>0、読んだバイト、0、チェックサム、0。</returns>

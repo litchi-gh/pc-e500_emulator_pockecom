@@ -12,7 +12,7 @@ internal static class L
     internal static bool En {
         get; private set;
     }
-    /// <summary>今の言語のコード（ja か en）と、選べる言語。</summary>
+    /// <summary>今の言語のコード（ja か en）。</summary>
     internal static string Code => En ? "en" : "ja";
     /// <summary>選べる言語のコード（ja、en の順）。</summary>
     internal static readonly string[] Codes = ["ja", "en"];

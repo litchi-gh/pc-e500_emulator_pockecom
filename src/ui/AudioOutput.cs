@@ -27,7 +27,7 @@ internal sealed class AudioOutput : IDisposable
         public IntPtr data;
         /// <summary>サンプルのバイト数と、録音で使うバイト数（再生では使わない）。</summary>
         public uint length, recorded;
-        /// <summary>使う側の自由な値（使わない）。</summary>
+        /// <summary>呼び出し側が自由に使える値（ここでは使わない）。</summary>
         public UIntPtr user;
         /// <summary>WHDR_ のフラグ（再生し終えると <see cref="WHDR_DONE"/>）と、繰り返す回数（使わない）。</summary>
         public uint flags, loops;
@@ -40,8 +40,8 @@ internal sealed class AudioOutput : IDisposable
     /// <param name="handle">開いたデバイスのハンドル。</param>
     /// <param name="device">デバイスの番号（<see cref="uint.MaxValue"/> は WAVE_MAPPER、既定のデバイス）。</param>
     /// <param name="format">音の形式。</param>
-    /// <param name="callback">知らせの受け先（使わないので <see cref="IntPtr.Zero"/>）。</param>
-    /// <param name="instance">知らせに付ける値（<see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="callback">通知を受けるコールバック（使わないので <see cref="IntPtr.Zero"/>）。</param>
+    /// <param name="instance">通知に付ける値（<see cref="IntPtr.Zero"/>）。</param>
     /// <param name="flags">開き方のフラグ（<c>0</c>）。</param>
     /// <returns>MMRESULT（成功なら <c>0</c>）。</returns>
     [DllImport("winmm.dll")]
@@ -128,7 +128,7 @@ internal sealed class AudioOutput : IDisposable
     double previous, filtered;
     /// <summary>デバイスに最初の分（<see cref="Cushion"/> チャンク）を渡し始めたか。</summary>
     bool primed;
-    /// <summary>書き込み用のスレッドを続けるか、デバイスを止めてやり直すか。</summary>
+    /// <summary>書き込み用のスレッドを続けるかどうかと、デバイスを止めてやり直すかどうか。</summary>
     volatile bool running = true, resetWanted;
     /// <summary>デバイスが持っているバッファの数。</summary>
     volatile int outstanding;
@@ -342,7 +342,8 @@ internal sealed class AudioOutput : IDisposable
     // worker waits on, which threw on that thread and took the process down as it
     // closed. A worker that does not end in time is left the device: the process
     // is exiting, and Windows closes it then.
-    // デバイスとバッファは、書き込み用のスレッドが終わるまでそのスレッドのもの。終わらなければ片付けずに任せる。
+    // デバイスとバッファは、書き込み用のスレッドが終わるまでそのスレッドのもの。時間内に終わらなければ
+    // ここでは片付けず、プロセスの終了時に Windows が閉じるのに任せる。
     public void Dispose() {
         running = false;
         work.Set();

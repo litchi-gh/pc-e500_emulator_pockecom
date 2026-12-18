@@ -30,13 +30,13 @@ internal sealed class RealLcd
     readonly byte[] realPixels = new byte[240 * 32];
     /// <summary>絵を作ったときの大きさ・色・隙間の有無（変わったら全体を作り直す）。</summary>
     (int Width, int Height, int Lit, int Unlit, bool Gaps) realFor;
-    /// <summary>描いた絵で滑っていたドット（その行を描き直すため）と、滑っているドットか。</summary>
+    /// <summary>前に描いた絵で滑っていたドット（その行を描き直すために残す）。</summary>
     readonly List<(int Index, float X, float Y)> realSlides = [];
     /// <summary>ドットごとの、滑っているか（滑っているドットは自分のセルに描かない）。</summary>
     readonly bool[] realSliding = new bool[240 * 32];
-    /// <summary>画面のピクセルごとの、滑っているドットが覆う割合と、計算し直す画面の行。</summary>
+    /// <summary>画面のピクセルごとの、滑っているドットが覆う割合。</summary>
     float[] realMotion = [];
-    /// <summary>画面の行ごとの、このたび計算し直すか。</summary>
+    /// <summary>画面の行ごとの、今回計算し直すかどうか。</summary>
     bool[] realRedo = [];
     /// <summary>画面の列・行ごとの、覆うドットの列・行（最大2つ）と割合（<see cref="Spans"/>）。</summary>
     (int Cell0, float Weight0, int Cell1, float Weight1)[] realColumns = [], realRows = [];

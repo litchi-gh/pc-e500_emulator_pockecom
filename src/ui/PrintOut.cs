@@ -4,8 +4,9 @@ namespace PokeCom;
 // One way in for the window, with the system's own part behind it: on Windows a USB
 // printer written to directly and the Windows printers (PrintOutput.cs), on Linux
 // /dev/usb/lp* and CUPS (LinuxPrint.cs). The rules are the same on both.
-// 窓からは1つの口で使う。後ろはシステムごと：Windows は USB プリンタへの直接の書き込みと Windows のプリンタ（PrintOutput.cs）、
-// Linux は /dev/usb/lp* と CUPS（LinuxPrint.cs）。決まりはどちらも同じ。
+// ウィンドウからはこの1つのインターフェイスで使う。実際に送る部分はシステムごとに分かれる：
+// Windows は USB プリンタへの直接の書き込みと Windows のプリンタ（PrintOutput.cs）、
+// Linux は /dev/usb/lp* と CUPS（LinuxPrint.cs）。送り方の決まりはどちらも同じ。
 /// <summary>CE-126P の印字を、選んだプリンタへ送る役。</summary>
 internal interface IPrintOut : IDisposable
 {
@@ -17,7 +18,7 @@ internal interface IPrintOut : IDisposable
     string Status {
         get;
     }
-    /// <summary>USB の送り先が、別の差し込み口（別のパス）で見つかったとき（設定に残すため。送り出しのスレッドから呼ぶ）。</summary>
+    /// <summary>USB の送り先が別の差し込み口（別のパス）で見つかったとき（設定に残すため。送り出しのスレッドから呼ぶ）。</summary>
     event Action<PrintTarget>? Moved;
     /// <summary>送り先を変える（前の送り先にたまった分は先に出す）。</summary>
     /// <param name="next">新しい送り先。null なら送るのをやめる。</param>
@@ -30,7 +31,7 @@ internal interface IPrintOut : IDisposable
     /// <param name="lines">紙の行（古い順、PC-E500 の文字コード）。</param>
     /// <param name="font">ROM の文字フォント（20h から、1文字6バイト）。</param>
     void Sheet(IReadOnlyList<byte[]> lines, byte[] font);
-    /// <summary>たまった分をすぐに出し、終わるまで待つ（テストと終了のため）。</summary>
+    /// <summary>たまった分をすぐに出し、終わるまで待つ（テストと、プログラムの終了時に使う）。</summary>
     /// <param name="timeout">待つ長さの上限（ミリ秒）。</param>
     /// <returns>出し終えたか、送り先がなければ <c>true</c>。時間切れか、閉じたあとなら <c>false</c>。</returns>
     bool Flush(int timeout);

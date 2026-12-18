@@ -127,7 +127,7 @@ class WhereTheRomIs(Folder):
             return next(line for line in result.stdout.splitlines() if line.startswith('ROM:'))
 
         def put(folder, *names):
-            """folder を作り、試験の ROM を names の名前で写す。"""
+            """folder を作り、テストの ROM を names の名前で写す。"""
             folder.mkdir(parents=True, exist_ok=True)
             for name in names:
                 shutil.copy(ROM, folder / name)
@@ -235,7 +235,7 @@ class CommandLine(Folder):
         self.assertEqual(code, 0)
         self.assertIn('a!#$%&\'()<>?@[]^_{}ｱｲｳ', out)
 
-    # type でキーから打った記号が、すべて画面に出る。
+    # type でキーから打った記号がすべて画面に出る。
     def test_type_every_sign(self):
         signs = '!"#$%&\'()*+,-./:;<=>?@[]^_{}~'
         code, out, _ = cli('type', signs)
@@ -254,7 +254,8 @@ class CommandLine(Folder):
         self.assertEqual(code, 3)
         self.assertIn('did not end', err)
 
-    # BASIC のエラーは終了コード 4 で、メッセージと行番号を出す。プログラムが表示した同じ文字や ON ERROR はエラーにしない。
+    # BASIC のエラーは終了コード 4 で、メッセージと行番号を出す。プログラムが表示したエラーと同じ文字や、
+    # ON ERROR で処理したエラーは、エラーにしない。
     def test_basic_errors_have_a_code(self):
         for text, word in [
             ('10 GOTO 99\n', 'Undefined line in 10'),
@@ -382,7 +383,7 @@ class CommandLine(Folder):
         counts = dict((colour, count) for count, colour in Image.open(png).convert('RGB').getcolors())
         self.assertGreater(counts[(53, 75, 48)], 100)
 
-    # app/rom のすべての ROM で、32KB と 256KB の RAM でプログラムを実行でき、エラー、機械語の領域、オールリセットも働く。
+    # app/rom のすべての ROM で、32KB と 256KB の RAM でプログラムを実行でき、エラー、機械語エリア、オールリセットも働く。
     def test_every_rom_and_ram(self):
         for rom in ROMS:
             for ram in ('32', '256'):
@@ -404,7 +405,7 @@ class CommandLine(Folder):
 class Scripts(Folder):
     """script で 1 台の本体に続けて送るコマンド。"""
 
-    # スクリプトのコメント・空行・引用符、知らないコマンドや閉じない引用符の行番号、BASIC のエラーでの打ち切り。
+    # スクリプトのコメント・空行・引用符、知らないコマンドの行番号、閉じていない引用符のエラー、BASIC のエラーでの打ち切り。
     def test_words_and_comments(self):
         out = self.script('# a comment\n\nexec "PRINT 1+1"   # another\n  wait 0.5\n')
         self.assertIn('2', out.split())
@@ -463,7 +464,7 @@ class Scripts(Folder):
         self.assertIn('20 PRINT "HELLO"', out)
         self.assertIn('no program', self.script('program\n'))
 
-    # 機械語の BIN の読み込み（領域の確保、使用中や RAM のない番地の拒否）、load-bin と save-bin。
+    # 機械語の BIN の読み込み（機械語エリアの確保、使用中や RAM のない番地の拒否）、load-bin と save-bin。
     def test_machine_code(self):
         # MV A,5 / MV [BE100],A / RETF at BE000.
         code = bytes([0x08, 0x05, 0xA8, 0x00, 0xE1, 0x0B, 0x07])
@@ -671,7 +672,7 @@ class Scripts(Folder):
             changes = sum(before != after for before, after in zip(samples, samples[1:]))
             self.assertEqual(changes > 500, sounding, f'{name}: {changes}')
 
-    # リセット、オールリセット（no・yes・問い合わせ）、OFF キー、オートパワーオフ。
+    # リセット、オールリセット（no・yes・問い合わせ）、OFF キー、自動電源 OFF。
     def test_resets_and_power(self):
         out = self.script(
             'exec "A=5"\nreset\nkey BASIC\nexec "PRINT A"\n'
@@ -702,7 +703,7 @@ class Client:
     """pokecom-e500 mcp を起動し、標準入出力で JSON-RPC の 1 行ずつのやりとりをする MCP のクライアント。"""
 
     def __init__(self):
-        """試験の ROM で MCP サーバーを起動する（終わったら close() を呼ぶ）。"""
+        """テストの ROM で MCP サーバーを起動する（終わったら close() を呼ぶ）。"""
         self.process = subprocess.Popen(
             [str(EXE), 'mcp', '--rom', str(ROM), '--lang', 'en'],
             stdin=subprocess.PIPE,
@@ -792,7 +793,7 @@ class McpServer(Folder):
         self.assertEqual(self.client.close(), 0)
 
     def text(self, result):
-        """ツールの答えが失敗でないことを確かめ、最初の文字を返す。
+        """ツールの答えが失敗でないことを確かめ、最初のテキストを返す。
 
         Args:
             result (dict): Client.call の答え。
@@ -803,7 +804,7 @@ class McpServer(Folder):
         self.assertFalse(result.get('isError'), result)
         return result['content'][0]['text']
 
-    # initialize の版の取り決め、通知、ping、知らないメソッド・ツール、壊れた JSON への JSON-RPC のエラー。
+    # initialize でのプロトコルのバージョンの取り決め、通知、ping、知らないメソッド・ツール、壊れた JSON への JSON-RPC のエラー。
     def test_handshake_and_errors(self):
         result = self.client.ask(
             'initialize', protocolVersion='2025-03-26', capabilities={}, clientInfo={'name': 't', 'version': '1'}

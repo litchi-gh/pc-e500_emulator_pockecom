@@ -127,7 +127,7 @@ static constexpr uint64_t SecTimerCycles = CpuHz / 2, MsecTimerCycles = CpuHz / 
 // Snapshots taken while the core ran at 1.024 MHz counted the timers up to these;
 // they still load, with the counts folded into the periods above.
 /// <summary>
-/// 1.024 MHz で動いていたころの状態は、タイマーをこの値まで数えていた（読み込みでは今の周期に畳む）。
+/// CPU が 1.024 MHz で動いていたころに保存した状態は、タイマーをこの値まで数えていた（読み込むときに今の周期で割った余りにする）。
 /// </summary>
 static constexpr uint64_t OldSecTimerCycles = 512000, OldMsecTimerCycles = 16000;
 /// <summary>
@@ -268,10 +268,10 @@ void Machine::step(uint64_t budget) {
         cpu.step();
     // Keys change only between runs (e500_key) and the strobe only by an
     // instruction, so one scan after the step sees both; reading KI scans too.
-    // キーが変わるのは実行の合間、行の選択が変わるのは命令だけなので、走査は命令のあとの1回でよい。
+    // キーは実行の合間にだけ、行の選択は命令によってだけ変わるので、走査は命令のあとの1回でよい。
     scanKeys();
     // An instruction and its prefix are one: no interrupt between them.
-    // プリフィクスと次の命令は1つの命令：その間には割り込まない。
+    // プリフィクスと次の命令は1つの命令として扱い、その間には割り込まない。
     if (cpu.prefixed)
         return;
     // 割り込み要因（ISR）があれば HALT を解き、IMR で許可されていれば割り込む。
@@ -321,7 +321,7 @@ void Machine::debugStep(uint64_t budget) {
 }
 /// <summary>
 /// LCD のドット：左右の端（0-63・176-239）はコントローラ2、中央はコントローラ1。
-/// 右半分は桁の向きが逆で、表示開始行（start）だけ上下にずらして読む。
+/// 右半分は桁の向きが逆になる。行は、左右とも表示開始行（start）の分だけ上下にずらして読む。
 /// </summary>
 struct DotSource {
     /// <summary>controller：コントローラ（0 = コントローラ1、1 = コントローラ2）。column：その桁（0〜63）。</summary>
@@ -406,8 +406,8 @@ void Machine::dotsResync() {
 // four times within BlinkSeconds is blinking: its share is smoothed over
 // SmoothSeconds, as the slow glass does. Other dots show their share at once,
 // so text stays sharp and a thing passing by leaves no trail.
-// 1つ前に見てからの割合だけでは、3コマ以上かけて点滅する灰色が明るく・暗く揺れる。
-// 速く点滅しているドット（BlinkSeconds の間に4回切り替わった）だけ、SmoothSeconds でならす。
+// 前に見てからの割合だけで描くと、3コマ以上かけて点滅する灰色は、見るたびに明るくなったり暗くなったりする。
+// 速く点滅しているドット（BlinkSeconds の間に4回切り替わった）だけ、割合を SmoothSeconds の時間でならす。
 // 通り過ぎるもの（2回の切り替え）は尾を引かない。
 void Machine::duty(BYTE *out) {
     constexpr double BlinkSeconds = 0.2, SmoothSeconds = 0.05;
@@ -442,9 +442,10 @@ void Machine::duty(BYTE *out) {
 // with the frame proves it), so a change in the middle of a frame shows from the
 // next one; the dots and the display on/off are read as the row is selected.
 // 液晶の走査：1 フレームで 64 本の行（左半分の 32 行、続いて右半分の 32 行）を順に選び、選ばれたときの点・消を数える。
-// 表示開始ラインはフレームの頭で取り込む（開始ラインの点滅とフレームのうなりで確かめた）。ドットと表示の ON/OFF は選んだときに読む。
+// 表示開始ラインはフレームの先頭で取り込む（開始ラインを点滅させたときに出る、フレームとのうなりで確かめた）。
+// ドットと表示の ON/OFF は選んだときに読む。
 void Machine::scanUntil(uint64_t cyc) {
-    if (cyc < scanFrame) { // 状態の読み込みなどで時間が戻ったら、そこから
+    if (cyc < scanFrame) { // 状態の読み込みなどで時間が戻ったら、そこから走査をやり直す
         scanFrame = scanNext = cyc;
         scanRow = 0;
     } else if (cyc > scanNext + 4 * scanCycles) {
@@ -511,14 +512,14 @@ void Machine::pixelsScan(BYTE *out) {
 static constexpr int MaxRunCycles = 10240000;
 // The breakpoints and the read watch keep a bit for every address of the 1MB space.
 /// <summary>
-/// ブレークポイントと読み出しウォッチは、1MB の番地ごとに1ビットを持つ（バイト数）。
+/// ブレークポイントと読み出しウォッチの表の大きさ（バイト）。1MB の番地ごとに1ビットを持つ。
 /// </summary>
 static constexpr size_t AddressBitsSize = 0x100000 / 8;
 /// <summary>
 /// 本体を作る。rom：ROM イメージ、size：256KB（PC-E500）か 384KB（PC-E500S・E650・U6000）。失敗したら null。
 /// </summary>
 /// <remarks>
-/// ROM を写し、CPU をリセットする（P はリセットベクタ FFFFDh の番地）。内蔵 RAM は機種の標準（PC-E500・E500S は 32KB、
+/// ROM を写し、CPU をリセットする（P はリセットベクタ FFFFDh が指す番地）。内蔵 RAM は機種の標準（PC-E500・E500S は 32KB、
 /// PC-E650・U6000 は 64KB）、RAM カードはなし。RAM の中身は FFh。
 /// 384KB のイメージは、先頭 128KB を 20000〜3FFFF に、残りの 256KB を C0000〜FFFFF に置き、機種コード（FFFF1h）で
 /// 標準の内蔵 RAM を決める。容量を指定するなら <see cref="e500_create_config"/> を使う。
@@ -896,7 +897,7 @@ API int e500_tape_remote(Machine *m, int on) {
 /// <param name="levels">区間のレベル（0 か 1）。count 個。</param>
 /// <param name="count">区間の数（0〜1048576）。0 なら durations と levels は null でよい。</param>
 /// <param name="append">true なら後ろに足し、false なら置き換える。</param>
-/// <returns>1：成功。0：引数が正しくない、置き換え・足すことができない、メモリが足りない（どれも何も変えない）。</returns>
+/// <returns>1：成功。0：引数が正しくない、置き換えや追加ができない、メモリが足りない（どれも何も変えない）。</returns>
 static int tapePulses(Machine *m, const uint32_t *durations, const BYTE *levels, int count, bool append) {
     if (!m || count < 0 || count > 1024 * 1024 || (count && (!durations || !levels)))
         return 0;
@@ -1094,7 +1095,7 @@ API void e500_pixels(Machine *m, BYTE *out) {
 /// <summary>
 /// LCD の 240×32 ドットの、前に呼んでから点いていた時間の割合（0〜255）。点滅で出す灰色もこの濃さになる。
 /// </summary>
-/// <remarks>呼ぶたびに数え直す。速く点滅しているドットは、液晶の遅い反応のように時間でならす。</remarks>
+/// <remarks>呼ぶたびに数え直す。速く点滅しているドットの濃さは、液晶の遅い反応のように時間でならす。</remarks>
 /// <param name="m">本体。null なら何もしない。</param>
 /// <param name="out">7680 バイトの書き込み先（y * 240 + x の順）。null なら何もしない。</param>
 API void e500_pixels_duty(Machine *m, BYTE *out) {
@@ -1102,7 +1103,7 @@ API void e500_pixels_duty(Machine *m, BYTE *out) {
         m->duty(out);
 }
 /// <summary>
-/// LCD の 240×32 ドットの、前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255。Machine::pixelsScan）。
+/// LCD の 240×32 ドットが、前に呼んでから、液晶の走査で行が選ばれたときに点いていた割合（0〜255。Machine::pixelsScan）。
 /// </summary>
 /// <remarks>呼ぶたびに数え直す。実機に近い残像の表示に使う。</remarks>
 /// <param name="m">本体。null なら何もしない。</param>
@@ -1149,7 +1150,7 @@ API int e500_symbols(Machine *m, int index) {
 /// デバッガのウォッチ：アドレスを指定し、読まれた回数を数える。
 /// </summary>
 /// <remarks>
-/// CPU の読み出し（命令の取り出しを含む）がミラーに変換する前の番地で比べる。回数は 0 に戻す。
+/// CPU の読み出し（命令の取り出しを含む）を、ミラーを実際の格納先に変換する前の番地で比べる。回数は 0 に戻す。
 /// <see cref="e500_peek"/>・<see cref="e500_dump"/> の読み出しは数えない。
 /// </remarks>
 /// <param name="m">本体。null なら何もしない。</param>
@@ -1282,7 +1283,7 @@ API uint64_t e500_cycles(Machine *m) {
 /// <summary>
 /// レジスタを書く（id は REGNAME。P・S などは 20 ビット、BA・I は 16 ビット、A・IL・F は 8 ビット）。
 /// </summary>
-/// <remarks>値はレジスタの幅に切る。CLI（Session.cs）とデバッグサーバー e500dbg が使う。</remarks>
+/// <remarks>値はレジスタの幅に切り詰める。CLI（Session.cs）とデバッグサーバー e500dbg が使う。</remarks>
 /// <param name="m">本体。null なら何もしない。</param>
 /// <param name="id">
 /// レジスタ：0 A、1 IL、2 BA、3 I、4 X、5 Y、7 U、8 S、9 P、10 F。6（PC）と範囲の外は何もしない。
@@ -1339,7 +1340,7 @@ API void e500_debug_breakpoints(Machine *m, const uint32_t *list, int count) {
 // 2 at a breakpoint (not yet run), 3 returned to the depth, 4 an instruction read
 // a watched byte (it has run; e500_debug_read_hit says which), -1 bad arguments.
 /// <summary>
-/// e500_run と同じに実行し、命令の前ごとにブレークポイントを見る（flags の bit0：最初の命令では見ない）。
+/// e500_run と同じように実行し、命令ごとにその前でブレークポイントを見る（flags の bit0：最初の命令では見ない）。
 /// depth が 0 以上なら、呼び出しの記録がそれより少なくなったら止まる（ステップアウト、CALL のステップオーバー）。
 /// </summary>
 /// <remarks>
@@ -1351,7 +1352,8 @@ API void e500_debug_breakpoints(Machine *m, const uint32_t *list, int count) {
 /// <param name="flags">ビット0：最初の命令ではブレークポイントを見ない（ブレークポイントで止まったところから進めるとき）。</param>
 /// <param name="depth">0 以上なら、呼び出しの記録がこの数より少なくなったら止まる。負なら見ない。</param>
 /// <returns>
-/// 戻り値 0：サイクルを実行した、1：未定義命令、2：ブレークポイント（その命令はまだ）、3：depth に戻った、
+/// 戻り値 0：サイクルを実行した、1：未定義命令、2：ブレークポイント（その命令はまだ実行していない）、
+/// 3：呼び出しの記録が depth より少なくなった、
 /// 4：命令が読み出しウォッチの番地を読んだ（その命令は実行済み。番地は e500_debug_read_hit）、-1：引数が違う。
 /// </returns>
 API int e500_debug_run(Machine *m, int cycles, int flags, int depth) {
@@ -1461,7 +1463,7 @@ API void e500_debug_clear_frames(Machine *m) {
         m->frames.clear();
 }
 /// <summary>
-/// 読み出しウォッチを list の count 個の番地にする（0 個で全部外す）。番地はミラーを含めた実際の格納先で覚える。
+/// 読み出しウォッチを list の count 個の番地にする（0 個で全部外す）。番地は、ミラーを実際の格納先に変換して覚える。
 /// after が 0 以上なら、読んだ命令のあとの P がその番地のときだけ止まる（BASIC の行の始まりだけを捕まえる）。
 /// </summary>
 /// <remarks>
@@ -1496,7 +1498,8 @@ API int e500_debug_read_hit(Machine *m) {
 // Debugger writes to the internal RAM: 00h-EEh, the plain bytes and BP, PX, PY. The
 // AMC (EFh) and the I/O from F0h act when written, so they are refused.
 /// <summary>
-/// デバッガの内部メモリの書き込み：00h〜EEh（普通の所と BP・PX・PY）だけ。AMC（EFh）と F0h からの I/O は、書くと働くので断る。
+/// デバッガから内部メモリに書く：00h〜EEh（普通の所と BP・PX・PY）だけ。
+/// AMC（EFh）と F0h からの I/O は、書くとすぐに動作に反映されるので断る。
 /// 範囲の外を含めば何も書かずに 0。
 /// </summary>
 /// <remarks>値をそのまま書くだけで、UART などには伝えない。CLI（Session.cs）が使う。</remarks>
@@ -1522,7 +1525,7 @@ API void e500_debug_halt(Machine *m, int on) {
 }
 
 // ---- 状態保存（スナップショット） ----
-// 固定長のバイナリ。形式は先頭8バイトの magic（E500ST01・02・04）で区別する。
+// 固定長のバイナリ。形式は先頭8バイトの magic（E500ST01・02・04・05）で区別する。
 // Fixed-layout snapshot, local little-endian Windows x64 format v1.
 /// <summary>
 /// 形式1（magic は E500ST01）：32KB の内蔵 RAM だけを持つ、最初の形式。読み込みだけに使う。
@@ -1585,7 +1588,7 @@ API int e500_state_size() {
 // knows nothing of the layouts: -1 for data in no layout this build reads.
 /// <summary>
 /// 状態のデータに記録された RAM カードの容量（KB、なしは 0）。知らない形式なら -1。
-/// 形式の知識をここだけに置き、デスクトップ側は持たない。
+/// 形式ごとのデータの配置はここだけで扱い、デスクトップ側には持たせない。
 /// </summary>
 /// <remarks>
 /// 形式は大きさと magic で決める（E500ST01・02・04・05）。デスクトップ側は、読み込む前にカードのイメージを用意するのに使う。
@@ -1776,7 +1779,7 @@ static bool readSnapshot(const Machine *m, const BYTE *data, int size, SnapshotV
 static bool snapshotFits(const Machine *m, const SnapshotV5 &s) {
     // Between steps the addressing is normal unless a prefix's instruction is
     // still to run; any other value would send every later access astray.
-    // 状態は、プリフィクスの途中でなければアドレッシングは通常（1）。ほかの値ならあとの読み書きがずれる。
+    // プリフィクスの途中の状態でなければ、アドレッシングは通常（1）。ほかの値なら、あとの読み書きの番地がずれる。
     bool prefixOk =
             s.prefixed ? (s.prefixed == 1 && s.pre1 <= 3 && s.pre2 <= 3 && !s.halt) : (s.pre1 == 1 && s.pre2 == 1);
     if (memcmp(s.magic, "E500ST05", 8) || s.romKB != uint32_t(m->romKB) || s.romSum != m->romSum || !prefixOk ||
@@ -1847,7 +1850,7 @@ static void restoreSnapshot(Machine *m, SnapshotV5 &s, bool hasLineLevels) {
     m->dotsResync();
 }
 /// <summary>
-/// 状態を読み込む。古い形式（ST01・ST02）は今の形式に直してから読む。
+/// 状態を読み込む。古い形式（ST01・ST02・ST04）は今の形式に直してから読む。
 /// すべて検査してから書き換えるので、不正なデータなら何も変えずに 0 を返す。
 /// </summary>
 /// <remarks>

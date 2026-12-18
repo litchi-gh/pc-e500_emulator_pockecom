@@ -5,7 +5,7 @@ namespace PokeCom;
 
 // Pictures and sound written by hand: two colours and one channel need no
 // graphics or audio library, so they are the same on every system.
-/// <summary>LCD と CE-126P の紙を PNG に、音を WAV にする（画像・音声の部品を使わない）。</summary>
+/// <summary>LCD と CE-126P の紙を PNG に、音を WAV にする（画像・音声のライブラリを使わない）。</summary>
 internal static class Png
 {
     /// <summary>240×32 のドットを、1ドット scale ピクセルの PNG にする（点灯は濃い色、消灯は液晶の緑）。</summary>
@@ -14,9 +14,9 @@ internal static class Png
     /// <returns>PNG ファイルの中身（幅 240×<paramref name="scale"/>、高さ 32×<paramref name="scale"/>）。</returns>
     internal static byte[] Lcd(byte[] pixels, int scale = 4) =>
         Encode(240 * scale, 32 * scale, (x, y) => pixels[y / scale * 240 + x / scale] != 0, [181, 202, 125, 53, 75, 48]);
-    /// <summary>紙の全体（白地に黒）。</summary>
+    /// <summary>紙の全体を PNG にする（白地に黒）。</summary>
     /// <remarks>
-    /// 紙の行を、<paramref name="font"/> の文字で描く。1文字は <see cref="PrinterPaper.CellWidth"/> ドットの幅で、
+    /// 紙の行を <paramref name="font"/> の文字で描く。1文字は <see cref="PrinterPaper.CellWidth"/> ドットの幅で、
     /// フォントの1バイトが縦1列（ビット 0 が上、8 ドット）。フォントにない文字コードは空白にする。
     /// </remarks>
     /// <param name="paper">CE-126P の紙。</param>
@@ -48,7 +48,7 @@ internal static class Png
     /// <param name="width">幅（ピクセル）。</param>
     /// <param name="height">高さ（ピクセル）。</param>
     /// <param name="on">ピクセル (x, y) を on の色にするか。</param>
-    /// <param name="palette">地の色と、on の所の色（RGB を3バイトずつ）</param>
+    /// <param name="palette">地の色と、on が true の所の色（RGB を3バイトずつ）</param>
     /// <returns>PNG ファイルの中身。</returns>
     static byte[] Encode(int width, int height, Func<int, int, bool> on, byte[] palette) {
         var raw = new byte[height * (width + 1)];

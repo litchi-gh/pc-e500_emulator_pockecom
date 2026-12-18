@@ -10,7 +10,7 @@ namespace PokeCom;
 /// <param name="driveFolder">CE-140F のフォルダ</param>
 /// <param name="notify">メッセージを知らせる</param>
 /// <param name="refreshed">メモリを書き換えたあと、画面を更新する</param>
-/// <param name="ask">はい・いいえを聞く（題、質問、取り消しも選べるか）</param>
+/// <param name="ask">はい・いいえを聞く（タイトル、質問、取り消しも選べるか）</param>
 /// <remarks>
 /// MainWindow が1つ持ち、UI のスレッドから使う。読み込みは1つずつ：機械語エリアの確保を待つ BIN は
 /// <see cref="Finish"/>（コマごとに呼ぶ）が確保のあとで書き込む。
@@ -45,9 +45,9 @@ internal sealed class ProgramLoader(
     const int SystemBytesStart = 0xbfc00;
     /// <summary>RAM カードの始まり。</summary>
     const int CardStart = 0x40000;
-    /// <summary>機械語エリアについての質問の題。</summary>
+    /// <summary>機械語エリアについての質問のタイトル。</summary>
     internal static string MachineCodeTitle => L.T("機械語エリア", "Machine-code area");
-    /// <summary>実行アドレスについての質問の題。</summary>
+    /// <summary>実行アドレスについての質問のタイトル。</summary>
     internal static string RunAddressTitle => L.T("実行アドレス", "Run address");
     /// <summary>読み込みをやめたときのメッセージ。</summary>
     static string Cancelled => L.T("読み込みをやめました。", "Loading was cancelled.");
@@ -132,7 +132,7 @@ internal sealed class ProgramLoader(
     // not wholly into the area as it is; the area is taken from the BIN's start
     // up. Yes reserves (at BASIC's prompt) and loads once that is done; No loads
     // as before; Cancel loads nothing.
-    /// <summary>機械語エリアの外に書く BIN なら、確保してから読み込むかを聞く。確保するなら始めたことのメッセージ、
+    /// <summary>機械語エリアの外に書く BIN なら、確保してから読み込むかを聞く。確保するなら確保を始めたことを知らせるメッセージを、
     /// このまま読み込むなら null を返す（やめたら例外）。</summary>
     /// <param name="core">本体。</param>
     /// <param name="name">ファイル名（質問とメッセージに使う）。</param>
@@ -159,7 +159,8 @@ internal sealed class ProgramLoader(
         // What is in use there (the program, the variables, the stacks, the work
         // areas, the system bytes) is not written over as it is: only a reservation,
         // which moves it out of the way first, can make the room.
-        // 使用中の所（プログラム、変数、スタック、作業域、システム）にはそのまま書かない。確保（先にそれらをずらす）だけができる。
+        // 使用中の所（プログラム、変数、スタック、作業域、システム）にはそのまま書かない。
+        // 書けるのは、機械語エリアを確保して、先にそれらをずらしたときだけ。
         var regions = inInternal ? RamLayout.Internal(core) : RamLayout.Card(core);
         bool clobbers = regions.Any(r =>
             r.Kind is not (RegionKind.Free or RegionKind.MachineCode) && r.Start < end && start < r.End);
@@ -260,8 +261,8 @@ internal sealed class ProgramLoader(
             notify(wrote);
         } catch (Exception ex) { notify(ex.Message); }
     }
-    /// <summary>機械語エリアを size バイトにする（ROM の確保の処理を打ち込み、メインメニューから BASIC に戻す）。</summary>
-    /// <param name="size">機械語エリアの大きさ（バイト。0 なら返す）。</param>
+    /// <summary>機械語エリアを size バイトにする（ROM の確保の処理を呼ぶ命令を打ち込み、メインメニューから BASIC に戻す）。</summary>
+    /// <param name="size">機械語エリアの大きさ（バイト。0 なら、確保してある分を BASIC に返す）。</param>
     /// <returns>結果のメッセージ</returns>
     /// <exception cref="InvalidOperationException">
     /// 本体がない、一時停止中、機械語エリアが読めない、大きすぎる（または負）、プログラムの実行中、BASIC の入力待ちでないとき。
