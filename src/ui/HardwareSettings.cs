@@ -19,12 +19,12 @@ internal enum WindowView
 /// <param name="Kind">種類（Usb か Windows）</param>
 /// <param name="Id">USB なら機器のパス、Windows ならプリンタの名前</param>
 /// <param name="Name">表示する名前</param>
-internal sealed partial record PrintTarget(string Kind,string Id,string Name)
+internal sealed partial record PrintTarget(string Kind, string Id, string Name)
 {
-    internal const string Usb="usb",Windows="windows";
+    internal const string Usb = "usb", Windows = "windows";
     /// <summary>一覧に出す名前。</summary>
-    internal string Label=>Kind==Usb?L.T($"USB サーマルプリンタ: {Name}",$"USB thermal printer: {Name}"):L.T($"プリンタ: {Name}",$"Printer: {Name}");
-    public override string ToString()=>Label;
+    internal string Label => Kind == Usb ? L.T($"USB サーマルプリンタ: {Name}", $"USB thermal printer: {Name}") : L.T($"プリンタ: {Name}", $"Printer: {Name}");
+    public override string ToString() => Label;
 }
 
 // CardPath names the RAM card image file in the slot ("" for an empty slot).
@@ -57,50 +57,88 @@ internal sealed partial record PrintTarget(string Kind,string Id,string Name)
 /// <param name="Theme">見た目のテーマ（System は Windows に合わせる、Light、Dark）</param>
 /// <param name="TopMost">メインウィンドウを常にほかのウィンドウより手前に出すか</param>
 /// <param name="LcdAfterimageReal">残像を、見やすい残像（フレーム補完）ではなく、実機に近い残像にするか</param>
-internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",bool DiskEnabled=true,bool DiskReadOnly=false,string DiskFolder="",bool Muted=false,int Volume=50,bool LcdDotLines=false,string Appearance=HardwareSettings.Auto,string Language="",bool PrinterConnected=true,int LcdContrast=LcdGlass.DefaultContrast,
-    WindowView View=WindowView.Normal,float ViewZoom=0,int ViewLeft=0,int ViewTop=0,
-    bool CheckUpdates=true,DateTime UpdateCheckedAt=default,string SkippedUpdate="",PrintTarget? PrintTo=null,string RomFile="",bool AutoPowerOff=true,bool LcdAfterimage=true,bool LoadRun=false,string Theme="System",bool TopMost=false,bool LcdAfterimageReal=false)
+internal sealed record HardwareSettings(int InternalKB = 32, string CardPath = "", bool DiskEnabled = true, bool DiskReadOnly = false, string DiskFolder = "", bool Muted = false, int Volume = 50, bool LcdDotLines = false, string Appearance = HardwareSettings.Auto, string Language = "", bool PrinterConnected = true, int LcdContrast = LcdGlass.DefaultContrast,
+    WindowView View = WindowView.Normal, float ViewZoom = 0, int ViewLeft = 0, int ViewTop = 0,
+    bool CheckUpdates = true, DateTime UpdateCheckedAt = default, string SkippedUpdate = "", PrintTarget? PrintTo = null, string RomFile = "", bool AutoPowerOff = true, bool LcdAfterimage = true, bool LoadRun = false, string Theme = "System", bool TopMost = false, bool LcdAfterimageReal = false)
 {
     /// <summary>選べる RAM の容量（KB）。機種ごとの一覧と直し方は RamSizes。</summary>
-    internal static int[] Sizes=>RamSizes.Sizes;
-    internal static int[] InternalSizes(int standardKB)=>RamSizes.InternalSizes(standardKB);
-    internal static int CoerceInternal(int standardKB,int kb)=>RamSizes.CoerceInternal(standardKB,kb);
+    internal static int[] Sizes => RamSizes.Sizes;
+    internal static int[] InternalSizes(int standardKB) => RamSizes.InternalSizes(standardKB);
+    internal static int CoerceInternal(int standardKB, int kb) => RamSizes.CoerceInternal(standardKB, kb);
     /// <summary>外観を開いた ROM に合わせる設定値。</summary>
-    internal const string Auto="Auto";
+    internal const string Auto = "Auto";
     /// <summary>選べる外観（型番）。</summary>
-    internal static readonly string[] Appearances=PocketLayout.Looks.Select(l=>l.Model).ToArray();
+    internal static readonly string[] Appearances = PocketLayout.Looks.Select(l => l.Model).ToArray();
     /// <summary>選べるテーマ：システムに合わせる・ライト・ダーク。</summary>
-    internal static readonly string[] Themes=["System","Light","Dark"];
+    internal static readonly string[] Themes = ["System", "Light", "Dark"];
     /// <summary>設定ファイルを読む（なければ既定の設定）。古い値や受け付けない値は直し、JSON として読めなければ例外。</summary>
     /// <param name="path">設定ファイル</param>
     // With no file yet (the first start) the language is Windows' own, as with a stored one this build does not know.
     // 初めての起動（ファイルなし）では、表示言語を Windows の言語にする。
     internal static HardwareSettings Load(string path) {
-        if(!File.Exists(path))return Defaults;
-        var s=JsonSerializer.Deserialize<HardwareSettings>(File.ReadAllText(path))??throw new InvalidDataException(L.T("設定ファイルが不正です。","The settings file is invalid."));
-        if(string.IsNullOrWhiteSpace(s.Appearance))s=s with{Appearance=Auto};
+        if (!File.Exists(path))
+            return Defaults;
+        var s = JsonSerializer.Deserialize<HardwareSettings>(File.ReadAllText(path)) ?? throw new InvalidDataException(L.T("設定ファイルが不正です。", "The settings file is invalid."));
+        if (string.IsNullOrWhiteSpace(s.Appearance))
+            s = s with {
+                Appearance = Auto
+            };
         // The PC-E500PJ is called by its model number now, PC-E500BL(PJ).
         // PC-E500PJ は型番の PC-E500BL(PJ) に名前を変えた。
-        if(s.Appearance=="PC-E500PJ")s=s with{Appearance="PC-E500BL(PJ)"};
-        if(string.IsNullOrWhiteSpace(s.CardPath))s=s with{CardPath=""};
-        if(string.IsNullOrWhiteSpace(s.RomFile))s=s with{RomFile=""};
-        if(!L.Codes.Contains(s.Language))s=s with{Language=L.Default};
+        if (s.Appearance == "PC-E500PJ")
+            s = s with {
+                Appearance = "PC-E500BL(PJ)"
+            };
+        if (string.IsNullOrWhiteSpace(s.CardPath))
+            s = s with {
+                CardPath = ""
+            };
+        if (string.IsNullOrWhiteSpace(s.RomFile))
+            s = s with {
+                RomFile = ""
+            };
+        if (!L.Codes.Contains(s.Language))
+            s = s with {
+                Language = L.Default
+            };
         // A file from before the contrast setting takes the parameter's default; one out of range, the same.
         // コントラストのない古い設定ファイルは既定値になる。範囲外の値も既定値にする。
-        if(s.LcdContrast<0||s.LcdContrast>100)s=s with{LcdContrast=LcdGlass.DefaultContrast};
+        if (s.LcdContrast < 0 || s.LcdContrast > 100)
+            s = s with {
+                LcdContrast = LcdGlass.DefaultContrast
+            };
         // A check time in the future (a clock once set wrong) would hold off the daily check until then.
         // 未来の確認時刻（一度だけ時計がずれていたなど）は、その時まで毎日の確認を止めてしまうので捨てる。
-        if(s.UpdateCheckedAt>DateTime.UtcNow.AddDays(1))s=s with{UpdateCheckedAt=default};
+        if (s.UpdateCheckedAt > DateTime.UtcNow.AddDays(1))
+            s = s with {
+                UpdateCheckedAt = default
+            };
         // A view this build does not know, or a zoom that is no number, starts normal.
         // 知らない表示や、数でない拡大率は、通常の表示から始める。
-        if(!Enum.IsDefined(s.View)||!float.IsFinite(s.ViewZoom)||s.ViewZoom<0)s=s with{View=WindowView.Normal,ViewZoom=0};
+        if (!Enum.IsDefined(s.View) || !float.IsFinite(s.ViewZoom) || s.ViewZoom < 0)
+            s = s with {
+                View = WindowView.Normal,
+                ViewZoom = 0
+            };
         // A value this build does not take (one a newer build wrote, or one edited by
         // hand) goes back to its default alone; the rest of the file is kept.
         // この版で受け付けない値（新しい版や手で書いたもの）は、その項目だけ既定値にする（ほかの項目は残す）。
-        if(!Sizes.Contains(s.InternalKB))s=s with{InternalKB=32};
-        if(s.Volume<0||s.Volume>100)s=s with{Volume=50};
-        if(s.Appearance!=Auto && !Appearances.Contains(s.Appearance))s=s with{Appearance=Auto};
-        if(!Themes.Contains(s.Theme))s=s with{Theme="System"};
+        if (!Sizes.Contains(s.InternalKB))
+            s = s with {
+                InternalKB = 32
+            };
+        if (s.Volume < 0 || s.Volume > 100)
+            s = s with {
+                Volume = 50
+            };
+        if (s.Appearance != Auto && !Appearances.Contains(s.Appearance))
+            s = s with {
+                Appearance = Auto
+            };
+        if (!Themes.Contains(s.Theme))
+            s = s with {
+                Theme = "System"
+            };
         return s;
     }
     // A settings file that cannot be read stopped the program at every start until
@@ -113,20 +151,24 @@ internal sealed record HardwareSettings(int InternalKB=32,string CardPath="",boo
     /// <param name="path">設定ファイル</param>
     /// <param name="problem">中身が壊れていたときの理由（なければ null）</param>
     /// <param name="kept">壊れたファイルを残した名前（残せなかった、または壊れていなければ null）</param>
-    internal static HardwareSettings LoadOrReset(string path,out string? problem,out string? kept) {
-        problem=kept=null;
-        try {return Load(path);}
-        catch(Exception ex) when (ex is JsonException or InvalidDataException or NotSupportedException) {
-            problem=ex.Message;
-            string aside=path+".bad-"+DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            try {File.Move(path,aside,true);kept=aside;} catch(Exception) {}
+    internal static HardwareSettings LoadOrReset(string path, out string? problem, out string? kept) {
+        problem = kept = null;
+        try {
+            return Load(path);
+        } catch (Exception ex) when (ex is JsonException or InvalidDataException or NotSupportedException) {
+            problem = ex.Message;
+            string aside = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            try {
+                File.Move(path, aside, true);
+                kept = aside;
+            } catch (Exception) { }
             return Defaults;
         }
     }
     /// <summary>既定の設定（表示言語は Windows の言語）。</summary>
-    internal static HardwareSettings Defaults=>new(){Language=L.Default};
+    internal static HardwareSettings Defaults => new() { Language = L.Default };
     // One options object: a new one each time rebuilt the serializer's metadata on every save.
-    static readonly JsonSerializerOptions Indented=new(){WriteIndented=true};
+    static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
     /// <summary>設定ファイルに書く。</summary>
-    internal void Save(string path)=>AtomicFile.Write(path,JsonSerializer.SerializeToUtf8Bytes(this,Indented));
+    internal void Save(string path) => AtomicFile.Write(path, JsonSerializer.SerializeToUtf8Bytes(this, Indented));
 }

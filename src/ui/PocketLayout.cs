@@ -21,7 +21,7 @@ internal static class PocketLayout
     /// <param name="Style">形と色の種類（0 文字キー、1 PF キー、2 SHIFT・2ndF、3 緑のキー、4 ENTER、5 C・CE、6 数字キー、7 RESET 穴、8 機能のキー、9 関数キー）</param>
     /// <param name="Lower">キーの右下の印字（かなの句読点）</param>
     /// <param name="Minor">キートップの主な文字の右に小さく添える BASIC の文字（÷ の / など）</param>
-    internal readonly record struct Key(string Id,string Label,RectangleF Bounds,string Shift="",string Extra="",int Style=0,string Lower="",string Minor="");
+    internal readonly record struct Key(string Id, string Label, RectangleF Bounds, string Shift = "", string Extra = "", int Style = 0, string Lower = "", string Minor = "");
 
     /// <summary>機種ごとの見た目：ケースの形、色、刻印、印字の違い。</summary>
     /// <param name="Model">型番（外観の名前）</param>
@@ -49,14 +49,14 @@ internal static class PocketLayout
     /// <param name="Green">MENU・BASIC のキーの色（ColouredKeys のとき）</param>
     /// <param name="Gold">SHIFT・2ndF のキーの色（ColouredKeys のとき）</param>
     /// <param name="Red">C・CE のキーの色（ColouredKeys のとき）</param>
-    internal sealed record Look(string Model,bool Wide,Color Body,Color BodyLow,Color Bezel,Color BezelLines,
-        Color Letter,Color Pf,Color Small,Color Fn,Color Num,Color Name,Color Legend,Color Function,Color PfLabel,Color NumLegend,Color Marks,
-        bool ColouredKeys,string[] Functions,bool Timer,bool English,Color Science,Color Green,Color Gold,Color Red);
+    internal sealed record Look(string Model, bool Wide, Color Body, Color BodyLow, Color Bezel, Color BezelLines,
+        Color Letter, Color Pf, Color Small, Color Fn, Color Num, Color Name, Color Legend, Color Function, Color PfLabel, Color NumLegend, Color Marks,
+        bool ColouredKeys, string[] Functions, bool Timer, bool English, Color Science, Color Green, Color Gold, Color Red);
 
-    static Color C(int r,int g,int b)=>Color.FromArgb(r,g,b);
-    static readonly string[] Japanese=["BASIC","電卓","行列","統計","エンジニア ソフトウェア"],Graph=["BASIC","電卓","行列","統計","グラフ"],English=["BASIC","CAL","MATRIX","STAT","ENG"];
+    static Color C(int r, int g, int b) => Color.FromArgb(r, g, b);
+    static readonly string[] Japanese = ["BASIC", "電卓", "行列", "統計", "エンジニア ソフトウェア"], Graph = ["BASIC", "電卓", "行列", "統計", "グラフ"], English = ["BASIC", "CAL", "MATRIX", "STAT", "ENG"];
     /// <summary>選べる外観（型番）と、その見た目。</summary>
-    internal static readonly Look[] Looks=[
+    internal static readonly Look[] Looks = [
         new("PC-E500",false,C(109,113,119),C(97,100,105),C(100,97,98),C(165,170,176),
             C(36,41,51),C(92,102,118),C(76,91,114),C(35,41,46),C(32,34,39),C(240,242,244),C(246,236,209),C(225,211,193),C(190,255,239),C(141,161,192),C(228,228,224),
             true,Japanese,false,false,C(242,231,199),C(90,184,188),C(229,218,188),C(233,126,132)),
@@ -87,18 +87,18 @@ internal static class PocketLayout
             false,Graph,true,false,C(210,193,170),C(92,180,169),C(238,218,186),C(225,120,127))
     ];
     /// <summary>型番の見た目（知らない型番なら PC-E500）。</summary>
-    internal static Look LookOf(string model)=>Looks.FirstOrDefault(l=>l.Model==model)??Looks[0];
+    internal static Look LookOf(string model) => Looks.FirstOrDefault(l => l.Model == model) ?? Looks[0];
     /// <summary>外観の型番が ROM のファイル名に現れるときの書き方（PC- を除いたもの。PC-E500BL(PJ) は E500BL と E500PJ）。</summary>
-    internal static string[] FileNamesOf(string model)=>model=="PC-E500BL(PJ)"?["E500BL","E500PJ"]:[model.StartsWith("PC-",StringComparison.Ordinal)?model[3..]:model];
+    internal static string[] FileNamesOf(string model) => model == "PC-E500BL(PJ)" ? ["E500BL", "E500PJ"] : [model.StartsWith("PC-", StringComparison.Ordinal) ? model[3..] : model];
     /// <summary>ファイル名（拡張子なし）が、その書き方の型番を名乗っているか（後ろに英数字が続けば別の型番：E500 は E500S ではない）。</summary>
-    internal static bool Names(string fileName,string written) {
-        int at=fileName.IndexOf(written,StringComparison.OrdinalIgnoreCase);
-        return at>=0 && (at+written.Length==fileName.Length || !char.IsLetterOrDigit(fileName[at+written.Length]));
+    internal static bool Names(string fileName, string written) {
+        int at = fileName.IndexOf(written, StringComparison.OrdinalIgnoreCase);
+        return at >= 0 && (at + written.Length == fileName.Length || !char.IsLetterOrDigit(fileName[at + written.Length]));
     }
     // The ROMs at hand, by version (pc-e500_tools docs/analysis 27, the table of models):
     // the upper digit is the revision, the lower one the model code.
     // 手元の ROM の版と機種（解析資料 27 章の機種の一覧。上の桁が改訂、下の桁が機種コード）。
-    static readonly (string Version,string Model)[] KnownRoms=[("2.1","PC-1480U"),("2.2","PC-E500"),("3.2","PC-E500"),("7.2","PC-E500"),("6.2","PC-E500BL(PJ)"),
+    static readonly (string Version, string Model)[] KnownRoms = [("2.1","PC-1480U"),("2.2","PC-E500"),("3.2","PC-E500"),("7.2","PC-E500"),("6.2","PC-E500BL(PJ)"),
         ("5.3","PC-E500"),("6.3","PC-E500"),("7.3","PC-E500"),("8.3","PC-E500S"),("6.4","PC-1490UII"),("8.4","PC-U6000"),("7.5","PC-E550"),("8.5","PC-E650")];
     /// <summary>ROM に合う外観。ROM の大きさと機種コードで候補を絞り、ファイル名がその中の型番を名乗ればそれ、
     /// なければ版から、知らない版なら機種コードから決める。</summary>
@@ -106,129 +106,168 @@ internal static class PocketLayout
     /// <param name="romKB">ROM の容量（256 か 384）</param>
     /// <param name="code">機種コード（版の下の桁）</param>
     /// <param name="version">版（「7.2」など）</param>
-    internal static string LookOfRom(string fileName,int romKB,int code,string version) {
+    internal static string LookOfRom(string fileName, int romKB, int code, string version) {
         // The PC-1490U's ROM is not at hand: a model code 4 one is taken for the PC-1490UII
         // unless its file is named PC-1490U.
         // PC-1490U の ROM は手元にない。機種コード 4 は、ファイル名が PC-1490U でなければ PC-1490UII にする。
-        string[] family=(romKB==384,code) switch {
-            (true,3)=>["PC-E500S"],(true,4)=>["PC-U6000"],(true,_)=>["PC-E650"],
-            (false,1)=>["PC-1480U"],(false,2)=>["PC-E500","PC-E500BL(PJ)"],(false,4)=>["PC-1490UII","PC-1490U"],(false,5)=>["PC-E550"],
-            _=>["PC-E500"]};
-        foreach(string model in family)if(FileNamesOf(model).Any(w=>Names(fileName,w)))return model;
-        foreach(var (v,model) in KnownRoms)if(v==version && family.Contains(model))return model;
+        string[] family = (romKB == 384, code) switch {
+            (true, 3) => ["PC-E500S"],
+            (true, 4) => ["PC-U6000"],
+            (true, _) => ["PC-E650"],
+            (false, 1) => ["PC-1480U"],
+            (false, 2) => ["PC-E500", "PC-E500BL(PJ)"],
+            (false, 4) => ["PC-1490UII", "PC-1490U"],
+            (false, 5) => ["PC-E550"],
+            _ => ["PC-E500"]
+        };
+        foreach (string model in family)
+            if (FileNamesOf(model).Any(w => Names(fileName, w)))
+                return model;
+        foreach (var (v, model) in KnownRoms)
+            if (v == version && family.Contains(model))
+                return model;
         return family[0];
     }
     /// <summary>本体の絵の幅（仮想の座標）。</summary>
-    internal static float CanvasWidth(bool wide)=>wide?809:775;
+    internal static float CanvasWidth(bool wide) => wide ? 809 : 775;
     // The PC-E650 case's keys were measured on a PC-E500S whose lid was put under it, standing
     // out at the sides and the bottom: the case itself (as on the PC-E650 and PC-U6000 with no lid)
     // is narrower, so its picture starts right of and above the origin of those measures.
     /// <summary>本体の絵の左上（仮想の座標）。</summary>
-    internal static PointF CanvasOrigin(bool wide)=>wide?new(14.5f,-9):new(0,0);
+    internal static PointF CanvasOrigin(bool wide) => wide ? new(14.5f, -9) : new(0, 0);
     /// <summary>ケースの外形（仮想の座標。ふたは含まない）。</summary>
-    internal static RectangleF Outline(bool wide)=>wide?new(22.5f,3,793,376):new(8,13,759,374);
+    internal static RectangleF Outline(bool wide) => wide ? new(22.5f, 3, 793, 376) : new(8, 13, 759, 374);
     /// <summary>外観のキーの一覧を作る。</summary>
     /// <param name="model">外観（型番）</param>
     internal static List<Key> KeysOf(string model) {
-        var look=LookOf(model);var builder=new Builder(look);
-        if(look.Wide)builder.Wide();else builder.E500();
+        var look = LookOf(model);
+        var builder = new Builder(look);
+        if (look.Wide)
+            builder.Wide();
+        else
+            builder.E500();
         return builder.Keys;
     }
     /// <summary>キーの絵が届く範囲：上の印字、押したときのずれと影、右下の句読点まで。</summary>
-    internal static RectangleF KeyArea(Key k)=>new(k.Bounds.X-12,k.Bounds.Y-17,k.Bounds.Width+24,k.Bounds.Height+23);
+    internal static RectangleF KeyArea(Key k) => new(k.Bounds.X - 12, k.Bounds.Y - 17, k.Bounds.Width + 24, k.Bounds.Height + 23);
     /// <summary>LCD と表示シンボルの範囲（仮想の座標）。</summary>
-    internal static RectangleF LcdRegion(bool wide)=>wide?new(91.5f,82.7f,402.5f,96.3f):new(72,89,381,95);
+    internal static RectangleF LcdRegion(bool wide) => wide ? new(91.5f, 82.7f, 402.5f, 96.3f) : new(72, 89, 381, 95);
     /// <summary>LCD の 240×32 ドットの範囲（仮想の座標）。</summary>
-    internal static RectangleF DotRegion(bool wide)=>wide?new(98,100.5f,392,65):new(79.3f,112.5f,367.7f,67);
+    internal static RectangleF DotRegion(bool wide) => wide ? new(98, 100.5f, 392, 65) : new(79.3f, 112.5f, 367.7f, 67);
     /// <summary>LCD のガラス（緑の面）の範囲と、上端・下端の色。</summary>
-    internal static (RectangleF Rect,Color Top,Color Bottom) GlassPanel(bool wide)=>(LcdRegion(wide),Color.FromArgb(185,211,164),Color.FromArgb(158,186,146));
+    internal static (RectangleF Rect, Color Top, Color Bottom) GlassPanel(bool wide) => (LcdRegion(wide), Color.FromArgb(185, 211, 164), Color.FromArgb(158, 186, 146));
     /// <summary>LCD の枠（黒い縁）の範囲。</summary>
-    internal static RectangleF Bezel(bool wide)=>wide?new(52,70.4f,488.4f,117):new(33,77,456,118);
+    internal static RectangleF Bezel(bool wide) => wide ? new(52, 70.4f, 488.4f, 117) : new(33, 77, 456, 118);
     /// <summary>◀ ▶ キーを囲む「PLAY BACK」の枠（上の辺は文字の高さの中ほど）。</summary>
-    internal static RectangleF TransportFrame(bool wide)=>wide?new(416,330,78,29):new(373.4f,348,71,29);
+    internal static RectangleF TransportFrame(bool wide) => wide ? new(416, 330, 78, 29) : new(373.4f, 348, 71, 29);
     // Printed beside a key the same on every case, by key: the kana punctuation
     // off the lower right corner, and the BASIC character small beside ÷ and ×.
     /// <summary>どの外観でも同じ、キーに添える印字（右下のかなの句読点と、÷ × に添える BASIC の文字）。</summary>
-    static readonly Dictionary<string,(string Lower,string Minor)> Marks=new() {
-        ["("]=("「",""),[")"]=("」",""),[","]=("、",""),["."]=("。",""),["+"]=("・",""),
-        ["/"]=("","/"),["*"]=("","*")
+    static readonly Dictionary<string, (string Lower, string Minor)> Marks = new() {
+        ["("] = ("「", ""), [")"] = ("」", ""), [","] = ("、", ""), ["."] = ("。", ""), ["+"] = ("・", ""),
+        ["/"] = ("", "/"), ["*"] = ("", "*")
     };
     /// <summary>キーを並べる役。</summary>
-    sealed class Builder(Look look) {
-        internal readonly List<Key> Keys=[];
+    sealed class Builder(Look look)
+    {
+        internal readonly List<Key> Keys = [];
         /// <summary>キーを1つ一覧に加える（引数は Key と同じ。右下の印字と2文字目は Marks から決まる）。</summary>
-        void Add(string id,string label,float x,float y,float w,float h,string shift="",string extra="",int style=0) {
-            var (lower,minor)=Marks.GetValueOrDefault(id,("",""));
-            if(look.English)lower="";
-            Keys.Add(new(id,label,new(x,y,w,h),shift,extra,style,lower,minor));
+        void Add(string id, string label, float x, float y, float w, float h, string shift = "", string extra = "", int style = 0) {
+            var (lower, minor) = Marks.GetValueOrDefault(id, ("", ""));
+            if (look.English)
+                lower = "";
+            Keys.Add(new(id, label, new(x, y, w, h), shift, extra, style, lower, minor));
         }
-        static readonly string[] Shifts=["!","\"","#","$","%","&","'","<",">","@"];
+        static readonly string[] Shifts = ["!", "\"", "#", "$", "%", "&", "'", "<", ">", "@"];
         // M carries no shifted legend on the real cases, though SHIFT+M types ` by the
         // ROM's table, which text input follows (Keyboard.Shifted).
-        static readonly string[] ZRow=["Z","X","C","V","B","N","M",",",";"];
-        string[] AShifts=>["[","]","{","}",look.English?"\\":"¥","¦","~","_","^"];
-        static readonly string[][] Scientific=[["HYP","SIN","COS","TAN","FSE","C-CE"],["HEX","DEG","LN","LOG","1/x","STAT"],["EXP","^","SQRT","x²","(",")"]];
-        static readonly string[][] SciLabels=[["hyp","sin","cos","tan","FSE","C·CE"],["→HEX","→DEG","ln","log","1/x","↕"],["EXP","yˣ","√","x²","(",")"]];
-        static readonly string[][] SciLegends=[["archyp","sin⁻¹","cos⁻¹","tan⁻¹","TAB","CA"],["→DEC","→D.MS","eˣ","10ˣ","→rθ","TITLE"],["π","x√y","³√","%","→xy","n!"]];
-        static readonly string[][] Numeric=[["7","8","9","/","DEL"],["4","5","6","*","BS"],["1","2","3","-","INS"],["0","+/-",".","+","="]];
-        static readonly string[][] NumLabels=[["7","8","9","÷","DEL"],["4","5","6","×","BS"],["1","2","3","−","INS"],["0","+/−","•","+","="]];
-        static readonly string[] Memory=["x→M","RM","M+",""];
+        static readonly string[] ZRow = ["Z", "X", "C", "V", "B", "N", "M", ",", ";"];
+        string[] AShifts => ["[", "]", "{", "}", look.English ? "\\" : "¥", "¦", "~", "_", "^"];
+        static readonly string[][] Scientific = [["HYP", "SIN", "COS", "TAN", "FSE", "C-CE"], ["HEX", "DEG", "LN", "LOG", "1/x", "STAT"], ["EXP", "^", "SQRT", "x²", "(", ")"]];
+        static readonly string[][] SciLabels = [["hyp", "sin", "cos", "tan", "FSE", "C·CE"], ["→HEX", "→DEG", "ln", "log", "1/x", "↕"], ["EXP", "yˣ", "√", "x²", "(", ")"]];
+        static readonly string[][] SciLegends = [["archyp", "sin⁻¹", "cos⁻¹", "tan⁻¹", "TAB", "CA"], ["→DEC", "→D.MS", "eˣ", "10ˣ", "→rθ", "TITLE"], ["π", "x√y", "³√", "%", "→xy", "n!"]];
+        static readonly string[][] Numeric = [["7", "8", "9", "/", "DEL"], ["4", "5", "6", "*", "BS"], ["1", "2", "3", "-", "INS"], ["0", "+/-", ".", "+", "="]];
+        static readonly string[][] NumLabels = [["7", "8", "9", "÷", "DEL"], ["4", "5", "6", "×", "BS"], ["1", "2", "3", "−", "INS"], ["0", "+/−", "•", "+", "="]];
+        static readonly string[] Memory = ["x→M", "RM", "M+", ""];
         /// <summary>機種で違う、左下の段（CTRL・CAPS・カナか ANS）。</summary>
-        void LowerRow(float y,float h,float ctrl,float ctrlW,float caps,float kana,float w) {
-            Add("CTRL","CTRL",ctrl,y,ctrlW,h,shift:look.Timer?"タイマー":"",style:8);
-            Add("CAPS","CAPS",caps,y,w,h,shift:look.English?"":"小文字",style:8);
+        void LowerRow(float y, float h, float ctrl, float ctrlW, float caps, float kana, float w) {
+            Add("CTRL", "CTRL", ctrl, y, ctrlW, h, shift: look.Timer ? "タイマー" : "", style: 8);
+            Add("CAPS", "CAPS", caps, y, w, h, shift: look.English ? "" : "小文字", style: 8);
             // The PC-E500S has no kana: the key in its place types ANS.
-            if(look.English)Add("KANA","ANS",kana,y,w,h,style:8);else Add("KANA","カナ",kana,y,w,h,shift:"ー",style:8);
+            if (look.English)
+                Add("KANA", "ANS", kana, y, w, h, style: 8);
+            else
+                Add("KANA", "カナ", kana, y, w, h, shift: "ー", style: 8);
         }
-        string[] Functions=>look.Functions.Length==5?look.Functions:["","","","",""];
+        string[] Functions => look.Functions.Length == 5 ? look.Functions : ["", "", "", "", ""];
         /// <summary>PC-E500 の形のケースのキーを並べる（位置は PC-E550 の写真で測った値）。</summary>
         internal void E500() {
-            Add("TEXT","↕",25,216,27.5f,17,style:8);
-            for(int i=0;i<5;i++)Add("F"+(i+1),"PF"+(i+1),73.4f+i*77.65f,216,65.5f,16.5f,extra:Functions[i],style:1);
-            Add("2ndF","2ndF",462.5f,214.5f,27,17.5f,style:2);
-            Add("MENU","MENU",25,250.5f,27.5f,18,shift:"CAL",style:3);
-            Add("BASIC","BASIC",25,285.5f,27.5f,18.5f,shift:"AER",style:3);
-            Add("RESET","",64,288.4f,12.6f,12,style:7);
-            Add("OFF","OFF",26.6f,320,28,20,style:8);
-            Add("ON/BRK","ON",67,320,26,20,shift:"BREAK",style:8);
-            Add("SHIFT","SHIFT",27.5f,356,36.5f,19.6f,style:2);
+            Add("TEXT", "↕", 25, 216, 27.5f, 17, style: 8);
+            for (int i = 0; i < 5; i++)
+                Add("F" + (i + 1), "PF" + (i + 1), 73.4f + i * 77.65f, 216, 65.5f, 16.5f, extra: Functions[i], style: 1);
+            Add("2ndF", "2ndF", 462.5f, 214.5f, 27, 17.5f, style: 2);
+            Add("MENU", "MENU", 25, 250.5f, 27.5f, 18, shift: "CAL", style: 3);
+            Add("BASIC", "BASIC", 25, 285.5f, 27.5f, 18.5f, shift: "AER", style: 3);
+            Add("RESET", "", 64, 288.4f, 12.6f, 12, style: 7);
+            Add("OFF", "OFF", 26.6f, 320, 28, 20, style: 8);
+            Add("ON/BRK", "ON", 67, 320, 26, 20, shift: "BREAK", style: 8);
+            Add("SHIFT", "SHIFT", 27.5f, 356, 36.5f, 19.6f, style: 2);
             // The three letter rows share a pitch; A stands a quarter key right of Q, Z three quarters.
-            for(int i=0;i<10;i++)Add("QWERTYUIOP"[i].ToString(),"QWERTYUIOP"[i].ToString(),73.4f+i*38.89f,248,28.2f,21,Shifts[i]);
-            for(int i=0;i<9;i++)Add("ASDFGHJKL"[i].ToString(),"ASDFGHJKL"[i].ToString(),83.75f+i*38.75f,284,28,20.5f,AShifts[i]);
-            for(int i=0;i<9;i++)Add(ZRow[i],ZRow[i],104.7f+i*38.8f,320,26.5f,20,i==7?"?":i==8?":":"");
-            Add("STO","STO",462.5f,248,26.5f,20,style:8);
-            Add("RCL","RCL",453.75f,284,35.25f,20,shift:look.English?"":"ANS",style:8);
-            Add("ENTER","↵",454.7f,318.4f,35.3f,57.6f,shift:"P↔NP",style:4);
-            LowerRow(356,19.6f,95.3f,35.7f,143.75f,182.8f,26.3f);
-            Add("SPACE","SPACE",221,355,67,20.5f);
-            Add("DOWN","↓",299,356,26,19.6f,style:8);Add("UP","↑",337.5f,356,25.5f,19.6f,style:8);
-            Add("LEFT","◀",376.6f,356,26.4f,19.6f,style:8);Add("RIGHT","▶",415.6f,356,25.4f,19.6f,style:8);
-            for(int r=0;r<3;r++)for(int c=0;c<6;c++)Add(Scientific[r][c],SciLabels[r][c],512+c*41.6f,97+r*35.5f,29,18,SciLegends[r][c],style:r==0&&c==5?5:9);
-            for(int r=0;r<4;r++)for(int c=0;c<5;c++)Add(Numeric[r][c],NumLabels[r][c],513.3f+c*50.15f,219.3f+r*43,36,26,r==3&&c==2?"DRG":"",c==4?Memory[r]:"",6);
+            for (int i = 0; i < 10; i++)
+                Add("QWERTYUIOP"[i].ToString(), "QWERTYUIOP"[i].ToString(), 73.4f + i * 38.89f, 248, 28.2f, 21, Shifts[i]);
+            for (int i = 0; i < 9; i++)
+                Add("ASDFGHJKL"[i].ToString(), "ASDFGHJKL"[i].ToString(), 83.75f + i * 38.75f, 284, 28, 20.5f, AShifts[i]);
+            for (int i = 0; i < 9; i++)
+                Add(ZRow[i], ZRow[i], 104.7f + i * 38.8f, 320, 26.5f, 20, i == 7 ? "?" : i == 8 ? ":" : "");
+            Add("STO", "STO", 462.5f, 248, 26.5f, 20, style: 8);
+            Add("RCL", "RCL", 453.75f, 284, 35.25f, 20, shift: look.English ? "" : "ANS", style: 8);
+            Add("ENTER", "↵", 454.7f, 318.4f, 35.3f, 57.6f, shift: "P↔NP", style: 4);
+            LowerRow(356, 19.6f, 95.3f, 35.7f, 143.75f, 182.8f, 26.3f);
+            Add("SPACE", "SPACE", 221, 355, 67, 20.5f);
+            Add("DOWN", "↓", 299, 356, 26, 19.6f, style: 8);
+            Add("UP", "↑", 337.5f, 356, 25.5f, 19.6f, style: 8);
+            Add("LEFT", "◀", 376.6f, 356, 26.4f, 19.6f, style: 8);
+            Add("RIGHT", "▶", 415.6f, 356, 25.4f, 19.6f, style: 8);
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 6; c++)
+                    Add(Scientific[r][c], SciLabels[r][c], 512 + c * 41.6f, 97 + r * 35.5f, 29, 18, SciLegends[r][c], style: r == 0 && c == 5 ? 5 : 9);
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 5; c++)
+                    Add(Numeric[r][c], NumLabels[r][c], 513.3f + c * 50.15f, 219.3f + r * 43, 36, 26, r == 3 && c == 2 ? "DRG" : "", c == 4 ? Memory[r] : "", 6);
         }
         /// <summary>ふたの付く PC-E650 の形のケース（PC-E650・PC-E500S・PC-U6000）のキーを並べる（位置は PC-E500S の写真で測った値）。</summary>
         internal void Wide() {
-            Add("TEXT","↕",46,205.5f,30,15,style:8);
-            for(int i=0;i<5;i++)Add("F"+(i+1),"PF"+(i+1),97+i*83.25f,205.5f,69.5f,15,extra:Functions[i],style:1);
-            Add("2ndF","2ndF",512,205.5f,28,15,style:2);
-            Add("MENU","MENU",46,237.5f,30,16.5f,shift:"CAL",style:3);
-            Add("BASIC","BASIC",46,271,30,17,shift:"AER",style:3);
-            Add("RESET","",83,272,14,14,style:7);
-            Add("OFF","OFF",44,305.5f,30,17.5f,style:8);
-            Add("ON/BRK","ON",86,305.5f,30,17.5f,shift:"BREAK",style:8);
-            Add("SHIFT","SHIFT",44,340,39,17.5f,style:2);
-            for(int i=0;i<10;i++)Add("QWERTYUIOP"[i].ToString(),"QWERTYUIOP"[i].ToString(),97.5f+i*41.5f,238,29,16,Shifts[i]);
-            for(int i=0;i<9;i++)Add("ASDFGHJKL"[i].ToString(),"ASDFGHJKL"[i].ToString(),108+i*41.6f,271,29,17,AShifts[i]);
-            for(int i=0;i<9;i++)Add(ZRow[i],ZRow[i],128.5f+i*41.6f,305.5f,29,17.5f,i==7?"?":i==8?":":"");
-            Add("STO","STO",512,238,28,16,style:8);
-            Add("RCL","RCL",502.5f,271,38.5f,17,shift:look.English?"":"ANS",style:8);
-            Add("ENTER","↵",504,305,37,51,shift:"P↔NP",style:4);
-            LowerRow(340,17.5f,119,38.5f,170.5f,212,29);
-            Add("SPACE","SPACE",253.5f,339,70.5f,18);
-            Add("DOWN","▼",337,339.5f,29,17,style:8);Add("UP","▲",379,339.5f,28.5f,17,style:8);
-            Add("LEFT","◀",421,339.5f,29,17,style:8);Add("RIGHT","▶",462,339.5f,28.5f,17,style:8);
-            for(int r=0;r<3;r++)for(int c=0;c<6;c++)Add(Scientific[r][c],SciLabels[r][c],567.5f+c*39.3f,99+r*32,25.5f,14.5f,SciLegends[r][c],style:r==0&&c==5?5:9);
-            for(int r=0;r<4;r++)for(int c=0;c<5;c++)Add(Numeric[r][c],NumLabels[r][c],570+c*47.5f,211.7f+r*40.2f,32.5f,22.5f,r==3&&c==2?"DRG":"",c==4?Memory[r]:"",6);
+            Add("TEXT", "↕", 46, 205.5f, 30, 15, style: 8);
+            for (int i = 0; i < 5; i++)
+                Add("F" + (i + 1), "PF" + (i + 1), 97 + i * 83.25f, 205.5f, 69.5f, 15, extra: Functions[i], style: 1);
+            Add("2ndF", "2ndF", 512, 205.5f, 28, 15, style: 2);
+            Add("MENU", "MENU", 46, 237.5f, 30, 16.5f, shift: "CAL", style: 3);
+            Add("BASIC", "BASIC", 46, 271, 30, 17, shift: "AER", style: 3);
+            Add("RESET", "", 83, 272, 14, 14, style: 7);
+            Add("OFF", "OFF", 44, 305.5f, 30, 17.5f, style: 8);
+            Add("ON/BRK", "ON", 86, 305.5f, 30, 17.5f, shift: "BREAK", style: 8);
+            Add("SHIFT", "SHIFT", 44, 340, 39, 17.5f, style: 2);
+            for (int i = 0; i < 10; i++)
+                Add("QWERTYUIOP"[i].ToString(), "QWERTYUIOP"[i].ToString(), 97.5f + i * 41.5f, 238, 29, 16, Shifts[i]);
+            for (int i = 0; i < 9; i++)
+                Add("ASDFGHJKL"[i].ToString(), "ASDFGHJKL"[i].ToString(), 108 + i * 41.6f, 271, 29, 17, AShifts[i]);
+            for (int i = 0; i < 9; i++)
+                Add(ZRow[i], ZRow[i], 128.5f + i * 41.6f, 305.5f, 29, 17.5f, i == 7 ? "?" : i == 8 ? ":" : "");
+            Add("STO", "STO", 512, 238, 28, 16, style: 8);
+            Add("RCL", "RCL", 502.5f, 271, 38.5f, 17, shift: look.English ? "" : "ANS", style: 8);
+            Add("ENTER", "↵", 504, 305, 37, 51, shift: "P↔NP", style: 4);
+            LowerRow(340, 17.5f, 119, 38.5f, 170.5f, 212, 29);
+            Add("SPACE", "SPACE", 253.5f, 339, 70.5f, 18);
+            Add("DOWN", "▼", 337, 339.5f, 29, 17, style: 8);
+            Add("UP", "▲", 379, 339.5f, 28.5f, 17, style: 8);
+            Add("LEFT", "◀", 421, 339.5f, 29, 17, style: 8);
+            Add("RIGHT", "▶", 462, 339.5f, 28.5f, 17, style: 8);
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 6; c++)
+                    Add(Scientific[r][c], SciLabels[r][c], 567.5f + c * 39.3f, 99 + r * 32, 25.5f, 14.5f, SciLegends[r][c], style: r == 0 && c == 5 ? 5 : 9);
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 5; c++)
+                    Add(Numeric[r][c], NumLabels[r][c], 570 + c * 47.5f, 211.7f + r * 40.2f, 32.5f, 22.5f, r == 3 && c == 2 ? "DRG" : "", c == 4 ? Memory[r] : "", 6);
         }
     }
 }

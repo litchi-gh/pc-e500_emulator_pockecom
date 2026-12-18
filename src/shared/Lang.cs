@@ -9,16 +9,18 @@ namespace PokeCom;
 internal static class L
 {
     /// <summary>英語で表示するか。</summary>
-    internal static bool En {get;private set;}
+    internal static bool En {
+        get; private set;
+    }
     /// <summary>今の言語のコード（ja か en）と、選べる言語。</summary>
-    internal static string Code=>En?"en":"ja";
-    internal static readonly string[] Codes=["ja","en"];
+    internal static string Code => En ? "en" : "ja";
+    internal static readonly string[] Codes = ["ja", "en"];
     /// <summary>Windows の表示言語から決める既定の言語。</summary>
-    internal static string Default=>CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="ja"?"ja":"en";
+    internal static string Default => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ja" ? "ja" : "en";
     /// <summary>言語を設定する（en なら英語、それ以外は日本語）。</summary>
-    internal static void Set(string code)=>En=code=="en";
+    internal static void Set(string code) => En = code == "en";
     /// <summary>今の言語の文字列を選ぶ。</summary>
     /// <param name="ja">日本語</param>
     /// <param name="en">英語</param>
-    internal static string T(string ja,string en)=>En?en:ja;
+    internal static string T(string ja, string en) => En ? en : ja;
 }

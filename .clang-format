@@ -1,0 +1,27 @@
+# The house style for C++ (the same as .editorconfig for C#): 4 spaces, braces at the
+# end of the line, one statement a line, comments left as written.
+# C++ の書き方（C# の .editorconfig と同じ）：空白 4 つ、括弧は行の終わり、1 行に 1 文、コメントは書いたまま。
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 8
+UseTab: Never
+ColumnLimit: 120
+ReflowComments: false
+SortIncludes: Never
+BreakBeforeBraces: Attach
+AccessModifierOffset: -4
+IndentCaseLabels: true
+NamespaceIndentation: None
+PointerAlignment: Right
+SpaceBeforeParens: ControlStatements
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortLambdasOnASingleLine: Inline
+AllowShortEnumsOnASingleLine: false
+AlignConsecutiveAssignments: None
+AlignTrailingComments: true
+MaxEmptyLinesToKeep: 1
+KeepEmptyLinesAtTheStartOfBlocks: false

@@ -17,6 +17,7 @@ SAVEM ファイルの先頭には 16 バイトのヘッダが付く:
     full : 0x20000-0x3FFFF (128KB) + 0xC0000-0xFFFFF (256KB) の 384KB
            (PC-E650 / PC-U6000 用。拡張 ROM を先頭に置く)
 """
+
 import argparse, hashlib, sys
 
 HEADER_LEN = 16
@@ -45,8 +46,7 @@ def parse_savem(path):
         warn.append(f"見慣れないヘッダ: {h.hex(' ')}")
     if length != len(payload):
         warn.append(f"ヘッダの長さ {length:#x} と実データ {len(payload):#x} が不一致")
-    return {"path": path, "header": h, "start": start, "length": length,
-            "payload": payload, "warn": warn}
+    return {"path": path, "header": h, "start": start, "length": length, "payload": payload, "warn": warn}
 
 
 def describe(f):
@@ -84,16 +84,24 @@ def main():
     ap = argparse.ArgumentParser(description="SAVEM 形式の S3 ダンプを結合する")
     ap.add_argument("files", nargs="*", help="S3A.ROM S3B.ROM ... (16バイトSAVEMヘッダ付き)")
     ap.add_argument("-o", "--output", help="出力する ROM イメージ")
-    ap.add_argument("--layout", choices=["auto", "main", "full"], default="auto",
-                    help="auto: 0x20000-0x3FFFF を含むダンプがあれば full、なければ main")
+    ap.add_argument(
+        "--layout",
+        choices=["auto", "main", "full"],
+        default="auto",
+        help="auto: 0x20000-0x3FFFF を含むダンプがあれば full、なければ main",
+    )
     ap.add_argument("--base", help="穴埋めに使う既存 ROM イメージ (同じレイアウト)")
     ap.add_argument("--main-rom", help="ヘッダを除去済みの C0000-FFFFF 256KB ROM")
     ap.add_argument("--fill", type=lambda s: int(s, 0), default=0xFF, help="穴埋めバイト (既定 0xFF)")
     ap.add_argument("--info", action="store_true", help="ヘッダ解析のみ")
-    ap.add_argument("--strip", action="store_true",
-                    help="結合せず、各入力ファイルから 16 バイトの SAVEM ヘッダを取り除いて上書きする")
-    ap.add_argument("--force", action="store_true",
-                    help="見慣れないヘッダや長さの食い違いがあっても続ける (通常はエラーで止める)")
+    ap.add_argument(
+        "--strip",
+        action="store_true",
+        help="結合せず、各入力ファイルから 16 バイトの SAVEM ヘッダを取り除いて上書きする",
+    )
+    ap.add_argument(
+        "--force", action="store_true", help="見慣れないヘッダや長さの食い違いがあっても続ける (通常はエラーで止める)"
+    )
     args = ap.parse_args()
 
     if not args.files and not args.main_rom:
@@ -114,14 +122,19 @@ def main():
     if odd and not args.force:
         for f in odd:
             print(f"エラー: {f['path']}: " + " / ".join(f["warn"]), file=sys.stderr)
-        print("SAVEM のダンプではないか、壊れています。確かめたうえで続けるなら --force を付けてください。", file=sys.stderr)
+        print(
+            "SAVEM のダンプではないか、壊れています。確かめたうえで続けるなら --force を付けてください。",
+            file=sys.stderr,
+        )
         return 1
 
     if args.strip:
         for f in files:
             open(f["path"], "wb").write(f["payload"])
-            print(f"ヘッダ除去  : {f['path']} -> {len(f['payload'])} バイト "
-                  f"(0x{f['start']:05X}-0x{f['start'] + len(f['payload']) - 1:05X})")
+            print(
+                f"ヘッダ除去  : {f['path']} -> {len(f['payload'])} バイト "
+                f"(0x{f['start']:05X}-0x{f['start'] + len(f['payload']) - 1:05X})"
+            )
         return 0
 
     layout = args.layout
@@ -170,11 +183,12 @@ def main():
             covered[a] = True
 
     if outside:
-        print(f"警告: レイアウト {layout} の範囲外のデータ {len(outside)} バイトを無視しました "
-              f"(0x{outside[0]:05X}-0x{outside[-1]:05X})")
+        print(
+            f"警告: レイアウト {layout} の範囲外のデータ {len(outside)} バイトを無視しました "
+            f"(0x{outside[0]:05X}-0x{outside[-1]:05X})"
+        )
     if conflicts:
-        print(f"警告: ファイル間で内容が食い違うアドレスが {len(conflicts)} 個あります "
-              f"(先頭 0x{conflicts[0]:05X})")
+        print(f"警告: ファイル間で内容が食い違うアドレスが {len(conflicts)} 個あります (先頭 0x{conflicts[0]:05X})")
 
     missing = gaps(covered, regions)
     filled = len(covered)

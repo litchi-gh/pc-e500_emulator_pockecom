@@ -22,20 +22,21 @@ internal sealed class AudioPace
     // How far the pace may move, and how hard it pulls: 2% drains 960 samples a
     // second, so the 1,500 over the target left by a start goes in under 2 s;
     // 40% over the target is already the whole 2%, 10% over is 0.5%.
-    const double Limit=0.02,Gain=0.05;
+    const double Limit = 0.02, Gain = 0.05;
     // The queue changes by a frame's samples at each call: it is smoothed over
     // about 20 calls (0.1 to 0.3 s), so one frame does not swing the pace.
-    const double Smooth=0.05;
-    double level=-1;
+    const double Smooth = 0.05;
+    double level = -1;
 
     /// <summary>倍率（1 ± 0.02）。たまっている量 buffered が目標 target より多ければ 1 より小さい。</summary>
     /// <param name="buffered">いまたまっているサンプル数</param>
     /// <param name="target">保ちたいサンプル数</param>
-    internal double Rate(int buffered,int target) {
-        if(target<=0)return 1;
-        level=level<0?buffered:level+(buffered-level)*Smooth;
-        return 1+Math.Clamp((target-level)/target*Gain,-Limit,Limit);
+    internal double Rate(int buffered, int target) {
+        if (target <= 0)
+            return 1;
+        level = level < 0 ? buffered : level + (buffered - level) * Smooth;
+        return 1 + Math.Clamp((target - level) / target * Gain, -Limit, Limit);
     }
     /// <summary>なめらかにした量を忘れる（一時停止や ROM の切り替えで、たまった分を捨てたとき）。</summary>
-    internal void Reset()=>level=-1;
+    internal void Reset() => level = -1;
 }

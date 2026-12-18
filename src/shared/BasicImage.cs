@@ -32,12 +32,16 @@ namespace PokeCom;
 /// <summary>本体が保存した形の BASIC のプログラムを、RAM に直接入れる。</summary>
 internal static class BasicImage
 {
-    const int BlockHeader=0x22,ProgramAt=0x34,ChainStart=0x18;
-    static readonly byte[] TextName="TEXT    BAS "u8.ToArray();
+    const int BlockHeader = 0x22, ProgramAt = 0x34, ChainStart = 0x18;
+    static readonly byte[] TextName = "TEXT    BAS "u8.ToArray();
     /// <summary>空きに残しておく大きさ（ROM が使う作業の分。LOAD より厳しめ）。</summary>
-    const int Margin=0x100;
-    static int Le3(ReadOnlySpan<byte> b)=>b[0]|b[1]<<8|b[2]<<16;
-    static void Put3(byte[] b,int at,int v){b[at]=(byte)v;b[at+1]=(byte)(v>>8);b[at+2]=(byte)(v>>16);}
+    const int Margin = 0x100;
+    static int Le3(ReadOnlySpan<byte> b) => b[0] | b[1] << 8 | b[2] << 16;
+    static void Put3(byte[] b, int at, int v) {
+        b[at] = (byte)v;
+        b[at + 1] = (byte)(v >> 8);
+        b[at + 2] = (byte)(v >> 16);
+    }
 
     // The file as SAVE writes it: FF 00 00 00, the start (34h) and the end of the
     // program counted from the block's start, eight bytes of password, 0D, the
@@ -45,67 +49,83 @@ internal static class BasicImage
     // tokens and 0D; the numbers rise.
     /// <summary>本体が保存した形のプログラムか（パスワードなし、行の並びが正しい）。</summary>
     internal static bool IsSaved(byte[] f) {
-        if(f.Length<0x14 || f[0]!=0xff || f[1]!=0 || f[2]!=0 || f[3]!=0)return false;
-        if(Le3(f.AsSpan(4))!=ProgramAt || Le3(f.AsSpan(7))!=BlockHeader+f.Length-1)return false;
+        if (f.Length < 0x14 || f[0] != 0xff || f[1] != 0 || f[2] != 0 || f[3] != 0)
+            return false;
+        if (Le3(f.AsSpan(4)) != ProgramAt || Le3(f.AsSpan(7)) != BlockHeader + f.Length - 1)
+            return false;
         // A password hides the program; the ROM itself refuses to save one, so such a file is left to LOAD.
-        for(int i=10;i<18;i++)if(f[i]!=0)return false;
-        if(f[0x12]!=0x0d || f[^1]!=0xff)return false;
-        int at=0x13,last=0;
-        while(at<f.Length-1) {
-            if(at+3>f.Length-1)return false;
-            int number=f[at]<<8|f[at+1],length=f[at+2];
-            if(number<=last || number>65279 || length<1 || at+3+length>f.Length-1 || f[at+2+length]!=0x0d)return false;
-            last=number;at+=3+length;
+        for (int i = 10; i < 18; i++)
+            if (f[i] != 0)
+                return false;
+        if (f[0x12] != 0x0d || f[^1] != 0xff)
+            return false;
+        int at = 0x13, last = 0;
+        while (at < f.Length - 1) {
+            if (at + 3 > f.Length - 1)
+                return false;
+            int number = f[at] << 8 | f[at + 1], length = f[at + 2];
+            if (number <= last || number > 65279 || length < 1 || at + 3 + length > f.Length - 1 || f[at + 2 + length] != 0x0d)
+                return false;
+            last = number;
+            at += 3 + length;
         }
-        return at==f.Length-1;
+        return at == f.Length - 1;
     }
     /// <summary>区画1つ：先頭の番地、大きさ、使っている大きさ。</summary>
-    readonly record struct Block(int At,int Size,int Used,bool Text);
+    readonly record struct Block(int At, int Size, int Used, bool Text);
     /// <summary>区画の並びを読む（形が違えば null）。</summary>
     static List<Block>? Chain(Core core) {
-        int bottom=0xc0000-core.InternalKB*1024,at=bottom+ChainStart;
-        var blocks=new List<Block>();
-        while(at<0xc0000-BlockHeader && blocks.Count<64) {
-            var h=core.Dump(at,0x1c);
-            if(h[0]!=0xfb)break;
-            int size=Le3(h.AsSpan(0x11)),used=Le3(h.AsSpan(0x16));
-            if(size<used || used<0x1c || Le3(h.AsSpan(0x19))!=size || at+size>0xc0000)return null;
-            blocks.Add(new(at,size,used,h.AsSpan(1,12).SequenceEqual(TextName)));
-            at+=size;
+        int bottom = 0xc0000 - core.InternalKB * 1024, at = bottom + ChainStart;
+        var blocks = new List<Block>();
+        while (at < 0xc0000 - BlockHeader && blocks.Count < 64) {
+            var h = core.Dump(at, 0x1c);
+            if (h[0] != 0xfb)
+                break;
+            int size = Le3(h.AsSpan(0x11)), used = Le3(h.AsSpan(0x16));
+            if (size < used || used < 0x1c || Le3(h.AsSpan(0x19)) != size || at + size > 0xc0000)
+                return null;
+            blocks.Add(new(at, size, used, h.AsSpan(1, 12).SequenceEqual(TextName)));
+            at += size;
         }
-        return blocks.Count>0?blocks:null;
+        return blocks.Count > 0 ? blocks : null;
     }
     // CALL is the token FE 31; an address written &H... follows as its characters
     // (CALL &HBE000 is FE 31 26 48 42 45 30 30 30, the space dropped). A number
     // written in decimal is stored as 1D and BCD and is not looked for.
     /// <summary>RAM の BASIC のプログラムにある `CALL &amp;H…` の番地（出てくる順、重なりなし）。</summary>
     internal static List<int> CallAddresses(Core core) {
-        var found=new List<int>();
-        int at=Le3(core.InternalMemory().AsSpan(0xcb));
+        var found = new List<int>();
+        int at = Le3(core.InternalMemory().AsSpan(0xcb));
         // A text block too short to hold a program (RAM not as the ROM leaves it) has no CALL.
         // プログラムが入らないほど短い区画（RAM が ROM の残す形でない）には CALL はない。
-        if(Chain(core)?.Find(b=>b.At==at && b.Text) is not {Text:true} text || text.Used<=ProgramAt)return found;
-        byte[] p=core.Dump(text.At+ProgramAt,text.Used-ProgramAt);
-        for(int i=0;i+4<p.Length;i++) {
-            if(p[i]!=0xfe || p[i+1]!=0x31 || p[i+2]!=(byte)'&' || p[i+3]!=(byte)'H')continue;
-            int j=i+4,v=0,digits=0;
-            for(;j<p.Length && digits<6 && Uri.IsHexDigit((char)p[j]);j++,digits++)v=v<<4|Convert.ToInt32(((char)p[j]).ToString(),16);
-            if(digits>0 && v<=0xfffff && !found.Contains(v))found.Add(v);
+        if (Chain(core)?.Find(b => b.At == at && b.Text) is not { Text: true } text || text.Used <= ProgramAt)
+            return found;
+        byte[] p = core.Dump(text.At + ProgramAt, text.Used - ProgramAt);
+        for (int i = 0; i + 4 < p.Length; i++) {
+            if (p[i] != 0xfe || p[i + 1] != 0x31 || p[i + 2] != (byte)'&' || p[i + 3] != (byte)'H')
+                continue;
+            int j = i + 4, v = 0, digits = 0;
+            for (; j < p.Length && digits < 6 && Uri.IsHexDigit((char)p[j]); j++, digits++)
+                v = v << 4 | Convert.ToInt32(((char)p[j]).ToString(), 16);
+            if (digits > 0 && v <= 0xfffff && !found.Contains(v))
+                found.Add(v);
         }
         return found;
     }
     /// <summary>区画の並びの空き領域（バイト。並びが読めなければ -1）。</summary>
     internal static int FreeBytes(Core core) {
-        var blocks=Chain(core);
-        if(blocks is null)return -1;
-        return blocks.Sum(b=>b.Size-b.Used);
+        var blocks = Chain(core);
+        if (blocks is null)
+            return -1;
+        return blocks.Sum(b => b.Size - b.Used);
     }
     /// <summary>テスト用：区画の並び（番地・大きさ・使っている中身）と内部 RAM の CBh〜CDh を1つのバイト列にしたもの。</summary>
     internal static byte[] TestImage(Core core) {
-        var image=new List<byte>(core.InternalMemory().AsSpan(0xcb,3).ToArray());
-        foreach(var b in Chain(core)??[]) {
-            image.AddRange(BitConverter.GetBytes(b.At));image.AddRange(BitConverter.GetBytes(b.Size));
-            image.AddRange(core.Dump(b.At,b.Used));
+        var image = new List<byte>(core.InternalMemory().AsSpan(0xcb, 3).ToArray());
+        foreach (var b in Chain(core) ?? []) {
+            image.AddRange(BitConverter.GetBytes(b.At));
+            image.AddRange(BitConverter.GetBytes(b.Size));
+            image.AddRange(core.Dump(b.At, b.Used));
         }
         return image.ToArray();
     }
@@ -114,32 +134,45 @@ internal static class BasicImage
     /// <param name="file">本体が保存した形のファイル（IsSaved が true のもの）</param>
     /// <returns>入れたか（RAM の作りが知っているものでなければ false。何も変えていない）</returns>
     /// <exception cref="InvalidOperationException">空きが足りない</exception>
-    internal static bool Load(Core core,byte[] file) {
-        if(!IsSaved(file) || !core.CanSnapshot)return false;
-        var blocks=Chain(core);if(blocks is null)return false;
-        int t=blocks.FindIndex(b=>b.Text);
-        if(t<1 || blocks.FindAll(b=>b.Text).Count!=1)return false;
-        var imem=core.InternalMemory();
-        if(Le3(imem.AsSpan(0xcb))!=blocks[t].At)return false;
-        var text=blocks[t];var before=blocks[t-1];
-        int size=BlockHeader+file.Length;
+    internal static bool Load(Core core, byte[] file) {
+        if (!IsSaved(file) || !core.CanSnapshot)
+            return false;
+        var blocks = Chain(core);
+        if (blocks is null)
+            return false;
+        int t = blocks.FindIndex(b => b.Text);
+        if (t < 1 || blocks.FindAll(b => b.Text).Count != 1)
+            return false;
+        var imem = core.InternalMemory();
+        if (Le3(imem.AsSpan(0xcb)) != blocks[t].At)
+            return false;
+        var text = blocks[t];
+        var before = blocks[t - 1];
+        int size = BlockHeader + file.Length;
         // The program is packed up against the block after it, as LOAD leaves it;
         // the block before takes the room left over. That block holds the free
         // space, or the program does (open for typing in PRO mode).
-        int top=text.At+text.Size,at=top-size;
-        bool open=text.Size>text.Used,beforeFree=before.Size>before.Used;
-        if(!open && !beforeFree)return false;
-        int room=at-(before.At+before.Used);
-        if(room<Margin)throw new InvalidOperationException(L.T($"プログラムが入りきりません（{size}バイト必要で、空きは{Math.Max(0,top-before.At-before.Used-Margin)}バイト）。",$"The program does not fit ({size} bytes needed, {Math.Max(0,top-before.At-before.Used-Margin)} free)."));
-        var block=new byte[size];
-        core.Dump(text.At,BlockHeader).CopyTo(block,0);
-        Put3(block,0x11,size);Put3(block,0x16,size);Put3(block,0x19,size);
-        file.CopyTo(block,BlockHeader);
-        var head=core.Dump(before.At,0x1c);
-        Put3(head,0x11,at-before.At);Put3(head,0x19,at-before.At);
+        int top = text.At + text.Size, at = top - size;
+        bool open = text.Size > text.Used, beforeFree = before.Size > before.Used;
+        if (!open && !beforeFree)
+            return false;
+        int room = at - (before.At + before.Used);
+        if (room < Margin)
+            throw new InvalidOperationException(L.T($"プログラムが入りきりません（{size}バイト必要で、空きは{Math.Max(0, top - before.At - before.Used - Margin)}バイト）。", $"The program does not fit ({size} bytes needed, {Math.Max(0, top - before.At - before.Used - Margin)} free)."));
+        var block = new byte[size];
+        core.Dump(text.At, BlockHeader).CopyTo(block, 0);
+        Put3(block, 0x11, size);
+        Put3(block, 0x16, size);
+        Put3(block, 0x19, size);
+        file.CopyTo(block, BlockHeader);
+        var head = core.Dump(before.At, 0x1c);
+        Put3(head, 0x11, at - before.At);
+        Put3(head, 0x19, at - before.At);
         // Internal RAM first: it is the one step that can still refuse, and then nothing has been written.
-        if(at!=text.At)core.WriteInternalMemory(0xcb,[(byte)at,(byte)(at>>8),(byte)(at>>16)]);
-        core.Write(at,block);core.Write(before.At,head);
+        if (at != text.At)
+            core.WriteInternalMemory(0xcb, [(byte)at, (byte)(at >> 8), (byte)(at >> 16)]);
+        core.Write(at, block);
+        core.Write(before.At, head);
         return true;
     }
 }

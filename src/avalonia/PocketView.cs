@@ -7,7 +7,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Key=PokeCom.PocketLayout.Key;
+using Key = PokeCom.PocketLayout.Key;
 namespace PokeCom;
 
 /// <summary>
@@ -19,540 +19,763 @@ internal sealed class PocketView : Panel
     /// <summary>表示するエミュレーションコア（LCD と表示シンボルを読む）。</summary>
     internal Core? Core;
     /// <summary>キーがクリックされたときに、キーの Id を知らせる。</summary>
-    internal event Action<string,KeyModifiers>? KeyClicked;
+    internal event Action<string, KeyModifiers>? KeyClicked;
     /// <summary>キーのない所（画面だけの表示ではどこでも）のダブルクリックと、ドラッグの始まり。</summary>
     internal event Action? BackgroundDoubleClicked;
     internal event Action<PointerPressedEventArgs>? BackgroundDragged;
     /// <summary>枠のない表示で、絵の端をつかんで大きさを変え始めたこと。</summary>
-    internal event Action<WindowEdge,PointerPressedEventArgs>? EdgeDragged;
+    internal event Action<WindowEdge, PointerPressedEventArgs>? EdgeDragged;
     /// <summary>絵の端をつかんで大きさを変えられるか（枠のない表示のとき true）。</summary>
     internal bool Resizable;
-    internal List<Key> Keys {get;}=[];
-    readonly HashSet<string> pressed=[];
-    readonly LcdMotion motion=new();
-    readonly Stopwatch clock=Stopwatch.StartNew();
-    readonly Layer caseLayer,symbolLayer,dotLayer;
-    internal double Zoom=1,Ox,Oy;
-    string model="PC-E500";
-    PocketLayout.Look look=PocketLayout.LookOf("PC-E500");
-    bool realLcd,screenOnly;
-    int contrast=LcdGlass.DefaultContrast;
-    bool IsWide=>look.Wide;
-    float CanvasWidth=>PocketLayout.CanvasWidth(IsWide);
-    Rect LcdRegion=>Paint.Of(PocketLayout.LcdRegion(IsWide));
-    Rect DotRegion=>Paint.Of(PocketLayout.DotRegion(IsWide));
-    (Color Lit,Color Unlit,Color Off) Colours {get{var c=LcdGlass.Colors(contrast,realLcd);return (Paint.Of(c.Lit),Paint.Of(c.Unlit),Paint.Of(c.Off));}}
-    internal bool RealLcd=>realLcd;
-    internal int Contrast=>contrast;
-    internal bool Afterimage=>motion.Afterimage;
-    internal bool RealAfterimage=>motion.Real;
-    internal bool ScreenOnly=>screenOnly;
+    internal List<Key> Keys { get; } = [];
+    readonly HashSet<string> pressed = [];
+    readonly LcdMotion motion = new();
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly Layer caseLayer, symbolLayer, dotLayer;
+    internal double Zoom = 1, Ox, Oy;
+    string model = "PC-E500";
+    PocketLayout.Look look = PocketLayout.LookOf("PC-E500");
+    bool realLcd, screenOnly;
+    int contrast = LcdGlass.DefaultContrast;
+    bool IsWide => look.Wide;
+    float CanvasWidth => PocketLayout.CanvasWidth(IsWide);
+    Rect LcdRegion => Paint.Of(PocketLayout.LcdRegion(IsWide));
+    Rect DotRegion => Paint.Of(PocketLayout.DotRegion(IsWide));
+    (Color Lit, Color Unlit, Color Off) Colours {
+        get {
+            var c = LcdGlass.Colors(contrast, realLcd);
+            return (Paint.Of(c.Lit), Paint.Of(c.Unlit), Paint.Of(c.Off));
+        }
+    }
+    internal bool RealLcd => realLcd;
+    internal int Contrast => contrast;
+    internal bool Afterimage => motion.Afterimage;
+    internal bool RealAfterimage => motion.Real;
+    internal bool ScreenOnly => screenOnly;
     /// <summary>表示している部分の大きさ（仮想の座標）と、周りの余白（左右・上下それぞれの合計）。</summary>
-    internal Size ShownSize=>screenOnly?LcdRegion.Size:new Size(CanvasWidth,400);
-    internal double Border=>screenOnly?0:12;
+    internal Size ShownSize => screenOnly ? LcdRegion.Size : new Size(CanvasWidth, 400);
+    internal double Border => screenOnly ? 0 : 12;
 
     /// <summary>絵の1枚：描く処理を受け取り、それだけを描く。</summary>
-    sealed class Layer(Action<DrawingContext> draw) : Control {
-        public override void Render(DrawingContext context)=>draw(context);
+    sealed class Layer(Action<DrawingContext> draw) : Control
+    {
+        public override void Render(DrawingContext context) => draw(context);
     }
     internal PocketView() {
-        Focusable=true;Background=Brushes.Transparent;ClipToBounds=true;
-        caseLayer=new(DrawCase){IsHitTestVisible=false};symbolLayer=new(DrawSymbolLayer){IsHitTestVisible=false};dotLayer=new(DrawDots){IsHitTestVisible=false};
-        RenderOptions.SetBitmapInterpolationMode(dotLayer,BitmapInterpolationMode.None);
-        Children.AddRange([caseLayer,symbolLayer,dotLayer]);
+        Focusable = true;
+        Background = Brushes.Transparent;
+        ClipToBounds = true;
+        caseLayer = new(DrawCase) {
+            IsHitTestVisible = false
+        };
+        symbolLayer = new(DrawSymbolLayer) {
+            IsHitTestVisible = false
+        };
+        dotLayer = new(DrawDots) {
+            IsHitTestVisible = false
+        };
+        RenderOptions.SetBitmapInterpolationMode(dotLayer, BitmapInterpolationMode.None);
+        Children.AddRange([caseLayer, symbolLayer, dotLayer]);
         SetKeys();
     }
-    void SetKeys(){Keys.Clear();Keys.AddRange(PocketLayout.KeysOf(model));}
-    internal void SetModel(string value){if(model==value)return;model=value;look=PocketLayout.LookOf(value);SetKeys();Redraw();}
-    internal void SetLcd(bool real,int value){realLcd=real;contrast=Math.Clamp(value,0,100);Redraw();}
-    internal void SetAfterimage(bool on,bool real=false)=>motion.SetAfterimage(on,real);
-    internal void SetScreenOnly(bool value){if(screenOnly==value)return;screenOnly=value;Redraw();}
+    void SetKeys() {
+        Keys.Clear();
+        Keys.AddRange(PocketLayout.KeysOf(model));
+    }
+    internal void SetModel(string value) {
+        if (model == value)
+            return;
+        model = value;
+        look = PocketLayout.LookOf(value);
+        SetKeys();
+        Redraw();
+    }
+    internal void SetLcd(bool real, int value) {
+        realLcd = real;
+        contrast = Math.Clamp(value, 0, 100);
+        Redraw();
+    }
+    internal void SetAfterimage(bool on, bool real = false) => motion.SetAfterimage(on, real);
+    internal void SetScreenOnly(bool value) {
+        if (screenOnly == value)
+            return;
+        screenOnly = value;
+        Redraw();
+    }
     /// <summary>全部を描き直す。</summary>
-    internal void Redraw(){InvalidateArrange();caseLayer.InvalidateVisual();symbolLayer.InvalidateVisual();dotLayer.InvalidateVisual();}
-    internal void SetPressed(string id,bool down){if(down?pressed.Add(id):pressed.Remove(id))caseLayer.InvalidateVisual();}
-    internal void ReleaseKeys(){if(pressed.Count==0)return;pressed.Clear();caseLayer.InvalidateVisual();}
+    internal void Redraw() {
+        InvalidateArrange();
+        caseLayer.InvalidateVisual();
+        symbolLayer.InvalidateVisual();
+        dotLayer.InvalidateVisual();
+    }
+    internal void SetPressed(string id, bool down) {
+        if (down ? pressed.Add(id) : pressed.Remove(id))
+            caseLayer.InvalidateVisual();
+    }
+    internal void ReleaseKeys() {
+        if (pressed.Count == 0)
+            return;
+        pressed.Clear();
+        caseLayer.InvalidateVisual();
+    }
 
     protected override Size MeasureOverride(Size available) {
-        foreach(var c in Children)c.Measure(available);
-        return new Size(double.IsInfinity(available.Width)?0:available.Width,double.IsInfinity(available.Height)?0:available.Height);
+        foreach (var c in Children)
+            c.Measure(available);
+        return new Size(double.IsInfinity(available.Width) ? 0 : available.Width, double.IsInfinity(available.Height) ? 0 : available.Height);
     }
     protected override Size ArrangeOverride(Size size) {
-        var was=(Zoom,Ox,Oy);
-        if(screenOnly) {
-            var region=LcdRegion;
-            Zoom=Math.Max(0.01,Math.Min(size.Width/region.Width,size.Height/region.Height));
-            Ox=(size.Width-region.Width*Zoom)/2-region.X*Zoom;Oy=(size.Height-region.Height*Zoom)/2-region.Y*Zoom;
+        var was = (Zoom, Ox, Oy);
+        if (screenOnly) {
+            var region = LcdRegion;
+            Zoom = Math.Max(0.01, Math.Min(size.Width / region.Width, size.Height / region.Height));
+            Ox = (size.Width - region.Width * Zoom) / 2 - region.X * Zoom;
+            Oy = (size.Height - region.Height * Zoom) / 2 - region.Y * Zoom;
         } else {
-            Zoom=Math.Max(0.01,Math.Min((size.Width-12)/CanvasWidth,(size.Height-12)/400));
-            var origin=PocketLayout.CanvasOrigin(IsWide);
-            Ox=(size.Width-CanvasWidth*Zoom)/2-origin.X*Zoom;Oy=(size.Height-400*Zoom)/2-origin.Y*Zoom;
+            Zoom = Math.Max(0.01, Math.Min((size.Width - 12) / CanvasWidth, (size.Height - 12) / 400));
+            var origin = PocketLayout.CanvasOrigin(IsWide);
+            Ox = (size.Width - CanvasWidth * Zoom) / 2 - origin.X * Zoom;
+            Oy = (size.Height - 400 * Zoom) / 2 - origin.Y * Zoom;
         }
-        foreach(var c in Children)c.Arrange(new Rect(size));
-        if(was!=(Zoom,Ox,Oy)){caseLayer.InvalidateVisual();symbolLayer.InvalidateVisual();dotLayer.InvalidateVisual();}
+        foreach (var c in Children)
+            c.Arrange(new Rect(size));
+        if (was != (Zoom, Ox, Oy)) {
+            caseLayer.InvalidateVisual();
+            symbolLayer.InvalidateVisual();
+            dotLayer.InvalidateVisual();
+        }
         return size;
     }
-    Rect ToView(Rect r)=>new(Ox+r.X*Zoom,Oy+r.Y*Zoom,r.Width*Zoom,r.Height*Zoom);
+    Rect ToView(Rect r) => new(Ox + r.X * Zoom, Oy + r.Y * Zoom, r.Width * Zoom, r.Height * Zoom);
     /// <summary>LCD と表示シンボルの範囲（コントロールの座標）。</summary>
-    internal Rect LcdArea=>ToView(LcdRegion);
+    internal Rect LcdArea => ToView(LcdRegion);
     /// <summary>LCD のドット（240×32）の範囲（コントロールの座標）。</summary>
-    internal Rect DotArea=>ToView(DotRegion);
+    internal Rect DotArea => ToView(DotRegion);
     /// <summary>仮想の座標の点を、コントロールの座標にする。</summary>
-    internal Point ToView(double x,double y)=>new(Ox+x*Zoom,Oy+y*Zoom);
+    internal Point ToView(double x, double y) => new(Ox + x * Zoom, Oy + y * Zoom);
 
     // --- The mouse -------------------------------------------------------------
     Key? KeyAt(Point at) {
-        if(screenOnly)return null;
-        var p=new System.Drawing.PointF((float)((at.X-Ox)/Zoom),(float)((at.Y-Oy)/Zoom));
-        foreach(var k in Keys)if(k.Bounds.Contains(p))return k;
+        if (screenOnly)
+            return null;
+        var p = new System.Drawing.PointF((float)((at.X - Ox) / Zoom), (float)((at.Y - Oy) / Zoom));
+        foreach (var k in Keys)
+            if (k.Bounds.Contains(p))
+                return k;
         return null;
     }
     /// <summary>表示している絵の範囲。本体だけならケースの外形、画面だけなら全体。</summary>
-    internal Rect PictureArea=>screenOnly?new Rect(Bounds.Size):ToView(Paint.Of(PocketLayout.Outline(IsWide)));
+    internal Rect PictureArea => screenOnly ? new Rect(Bounds.Size) : ToView(Paint.Of(PocketLayout.Outline(IsWide)));
     /// <summary>点が絵のどの端にあるか（端でなければ null）。キーの上は端にしない。</summary>
     internal WindowEdge? EdgeAt(Point p) {
-        if(!Resizable)return null;
-        var r=PictureArea;if(!r.Contains(p) || KeyAt(p) is not null)return null;
-        double g=Math.Max(3,Math.Min(8,6*Zoom)),c=g*2;
-        bool l=p.X<r.Left+g,rt=p.X>=r.Right-g,t=p.Y<r.Top+g,b=p.Y>=r.Bottom-g;
-        bool lc=p.X<r.Left+c,rc=p.X>=r.Right-c,tc=p.Y<r.Top+c,bc=p.Y>=r.Bottom-c;
-        if((t&&lc)||(l&&tc))return WindowEdge.NorthWest;
-        if((t&&rc)||(rt&&tc))return WindowEdge.NorthEast;
-        if((b&&lc)||(l&&bc))return WindowEdge.SouthWest;
-        if((b&&rc)||(rt&&bc))return WindowEdge.SouthEast;
-        return l?WindowEdge.West:rt?WindowEdge.East:t?WindowEdge.North:b?WindowEdge.South:null;
+        if (!Resizable)
+            return null;
+        var r = PictureArea;
+        if (!r.Contains(p) || KeyAt(p) is not null)
+            return null;
+        double g = Math.Max(3, Math.Min(8, 6 * Zoom)), c = g * 2;
+        bool l = p.X < r.Left + g, rt = p.X >= r.Right - g, t = p.Y < r.Top + g, b = p.Y >= r.Bottom - g;
+        bool lc = p.X < r.Left + c, rc = p.X >= r.Right - c, tc = p.Y < r.Top + c, bc = p.Y >= r.Bottom - c;
+        if ((t && lc) || (l && tc))
+            return WindowEdge.NorthWest;
+        if ((t && rc) || (rt && tc))
+            return WindowEdge.NorthEast;
+        if ((b && lc) || (l && bc))
+            return WindowEdge.SouthWest;
+        if ((b && rc) || (rt && bc))
+            return WindowEdge.SouthEast;
+        return l ? WindowEdge.West : rt ? WindowEdge.East : t ? WindowEdge.North : b ? WindowEdge.South : null;
     }
-    static readonly Cursor Hand=new(StandardCursorType.Hand);
-    static readonly Dictionary<WindowEdge,Cursor> Edges=new() {
-        [WindowEdge.West]=new(StandardCursorType.LeftSide),[WindowEdge.East]=new(StandardCursorType.RightSide),[WindowEdge.North]=new(StandardCursorType.TopSide),[WindowEdge.South]=new(StandardCursorType.BottomSide),
-        [WindowEdge.NorthWest]=new(StandardCursorType.TopLeftCorner),[WindowEdge.NorthEast]=new(StandardCursorType.TopRightCorner),[WindowEdge.SouthWest]=new(StandardCursorType.BottomLeftCorner),[WindowEdge.SouthEast]=new(StandardCursorType.BottomRightCorner)
+    static readonly Cursor Hand = new(StandardCursorType.Hand);
+    static readonly Dictionary<WindowEdge, Cursor> Edges = new() {
+        [WindowEdge.West] = new(StandardCursorType.LeftSide), [WindowEdge.East] = new(StandardCursorType.RightSide), [WindowEdge.North] = new(StandardCursorType.TopSide), [WindowEdge.South] = new(StandardCursorType.BottomSide),
+        [WindowEdge.NorthWest] = new(StandardCursorType.TopLeftCorner), [WindowEdge.NorthEast] = new(StandardCursorType.TopRightCorner), [WindowEdge.SouthWest] = new(StandardCursorType.BottomLeftCorner), [WindowEdge.SouthEast] = new(StandardCursorType.BottomRightCorner)
     };
-    (PointerPressedEventArgs Args,Point At)? dragFrom;
+    (PointerPressedEventArgs Args, Point At)? dragFrom;
     protected override void OnPointerPressed(PointerPressedEventArgs e) {
         base.OnPointerPressed(e);
         Focus();
-        if(!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)return;
-        var at=e.GetPosition(this);
-        if(KeyAt(at) is Key k){dragFrom=null;KeyClicked?.Invoke(k.Id,e.KeyModifiers);e.Handled=true;return;}
-        if(e.ClickCount%2==0){dragFrom=null;BackgroundDoubleClicked?.Invoke();return;}
-        if(EdgeAt(at) is WindowEdge edge){EdgeDragged?.Invoke(edge,e);return;}
-        dragFrom=(e,at);
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+        var at = e.GetPosition(this);
+        if (KeyAt(at) is Key k) {
+            dragFrom = null;
+            KeyClicked?.Invoke(k.Id, e.KeyModifiers);
+            e.Handled = true;
+            return;
+        }
+        if (e.ClickCount % 2 == 0) {
+            dragFrom = null;
+            BackgroundDoubleClicked?.Invoke();
+            return;
+        }
+        if (EdgeAt(at) is WindowEdge edge) {
+            EdgeDragged?.Invoke(edge, e);
+            return;
+        }
+        dragFrom = (e, at);
     }
     protected override void OnPointerMoved(PointerEventArgs e) {
         base.OnPointerMoved(e);
-        var at=e.GetPosition(this);
-        Cursor=KeyAt(at) is not null?Hand:EdgeAt(at) is WindowEdge edge?Edges[edge]:null;
+        var at = e.GetPosition(this);
+        Cursor = KeyAt(at) is not null ? Hand : EdgeAt(at) is WindowEdge edge ? Edges[edge] : null;
         // Past a small distance, so that a double-click still reads as one.
-        if(dragFrom is {} from && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && (Math.Abs(at.X-from.At.X)>4 || Math.Abs(at.Y-from.At.Y)>4)) {
-            dragFrom=null;BackgroundDragged?.Invoke(from.Args);
+        if (dragFrom is { } from && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && (Math.Abs(at.X - from.At.X) > 4 || Math.Abs(at.Y - from.At.Y) > 4)) {
+            dragFrom = null;
+            BackgroundDragged?.Invoke(from.Args);
         }
     }
-    protected override void OnPointerReleased(PointerReleasedEventArgs e){base.OnPointerReleased(e);dragFrom=null;}
+    protected override void OnPointerReleased(PointerReleasedEventArgs e) {
+        base.OnPointerReleased(e);
+        dragFrom = null;
+    }
 
     // --- The LCD ---------------------------------------------------------------
-    (int,int,int,int) Symbols=>Core is null?(0,0,0,0):(Native.e500_symbols(Core.Handle,0),Native.e500_symbols(Core.Handle,4),Native.e500_symbols(Core.Handle,5),Native.e500_symbols(Core.Handle,6));
-    readonly byte[] shown=new byte[240*32];
-    (int,int,int,int) shownSymbols;
+    (int, int, int, int) Symbols => Core is null ? (0, 0, 0, 0) : (Native.e500_symbols(Core.Handle, 0), Native.e500_symbols(Core.Handle, 4), Native.e500_symbols(Core.Handle, 5), Native.e500_symbols(Core.Handle, 6));
+    readonly byte[] shown = new byte[240 * 32];
+    (int, int, int, int) shownSymbols;
     bool shownAny;
     /// <summary>LCD を描き直させた回数（テスト用）。</summary>
     internal int LcdRepaints;
     /// <summary>テスト用：ドットの濃さ（0〜255）と、今滑っているドットの数。</summary>
-    internal byte TestShade(int index)=>motion.Shade[index];
-    internal int TestSliding=>motion.Slides.Count;
+    internal byte TestShade(int index) => motion.Shade[index];
+    internal int TestSliding => motion.Slides.Count;
     /// <summary>LCD を読み直したあとに呼ぶ：ドットか表示シンボルが変わっていれば、それだけを描き直させる。</summary>
     /// <returns>残像のドットがまだ変わっている途中か（なら、次のコマも呼ぶ）</returns>
-    internal bool UpdateLcd()=>UpdateLcd(clock.Elapsed.TotalSeconds);
+    internal bool UpdateLcd() => UpdateLcd(clock.Elapsed.TotalSeconds);
     /// <summary>UpdateLcd を、時刻 now（秒）のこととして行う（テストが時刻を決める）。</summary>
     internal bool UpdateLcd(double now) {
-        if(Core is null)return false;
-        bool settling=motion.Settle(now,Core.Duty,Core.Scan,Core.IsE650Family);
-        var symbols=Symbols;
-        if(!shownAny || symbols!=shownSymbols){shownSymbols=symbols;symbolLayer.InvalidateVisual();}
-        if(shownAny && !motion.OffsetsChanged && motion.Shade.AsSpan().SequenceEqual(shown))return settling;
-        motion.Shade.CopyTo(shown,0);shownAny=true;LcdRepaints++;
+        if (Core is null)
+            return false;
+        bool settling = motion.Settle(now, Core.Duty, Core.Scan, Core.IsE650Family);
+        var symbols = Symbols;
+        if (!shownAny || symbols != shownSymbols) {
+            shownSymbols = symbols;
+            symbolLayer.InvalidateVisual();
+        }
+        if (shownAny && !motion.OffsetsChanged && motion.Shade.AsSpan().SequenceEqual(shown))
+            return settling;
+        motion.Shade.CopyTo(shown, 0);
+        shownAny = true;
+        LcdRepaints++;
         dotLayer.InvalidateVisual();
         return settling;
     }
     WriteableBitmap? picture;
-    readonly RealLcd real=new();
-    readonly int[] packed=new int[240*32];
+    readonly RealLcd real = new();
+    readonly int[] packed = new int[240 * 32];
     // The pixels are worked out at the screen's own resolution and drawn one to
     // one: scaled by the system, the gaps between the dots would come out uneven.
     /// <summary>LCD の 240×32 ドットを、画面の実際のピクセルで作って等倍で描く。</summary>
     void DrawDots(DrawingContext g) {
-        var (lit,unlit,_)=Colours;
-        if(Core is null) {
-            using(g.PushTransform(Transform))Paint.TextAt(g,L.T("ROMを開いてください","Open a ROM"),DotRegion.X+6,DotRegion.Y+10,12,lit);
+        var (lit, unlit, _) = Colours;
+        if (Core is null) {
+            using (g.PushTransform(Transform))
+                Paint.TextAt(g, L.T("ROMを開いてください", "Open a ROM"), DotRegion.X + 6, DotRegion.Y + 10, 12, lit);
             return;
         }
-        double scaling=TopLevel.GetTopLevel(this)?.RenderScaling??1;
-        var area=ToView(DotRegion);
-        var r=new PixelRect((int)Math.Round(area.X*scaling),(int)Math.Round(area.Y*scaling),Math.Max(1,(int)Math.Round(area.Width*scaling)),Math.Max(1,(int)Math.Round(area.Height*scaling)));
-        bool spaced=realLcd && PokeCom.RealLcd.Fits(r.Width,r.Height);
-        var drawLit=System.Drawing.Color.FromArgb(lit.R,lit.G,lit.B);var drawUnlit=System.Drawing.Color.FromArgb(unlit.A,unlit.R,unlit.G,unlit.B);
-        bool changed=real.Update(r.Width,r.Height,drawLit,drawUnlit,spaced,motion.Shade,motion.Slides);
-        if(picture is null || picture.PixelSize!=r.Size){picture?.Dispose();picture=new WriteableBitmap(r.Size,new Vector(96,96),PixelFormat.Bgra8888,AlphaFormat.Premul);changed=true;}
-        if(changed) {
-            using var frame=picture.Lock();
-            for(int y=0;y<r.Height;y++)Marshal.Copy(real.Argb,y*r.Width,frame.Address+y*frame.RowBytes,r.Width);
+        double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        var area = ToView(DotRegion);
+        var r = new PixelRect((int)Math.Round(area.X * scaling), (int)Math.Round(area.Y * scaling), Math.Max(1, (int)Math.Round(area.Width * scaling)), Math.Max(1, (int)Math.Round(area.Height * scaling)));
+        bool spaced = realLcd && PokeCom.RealLcd.Fits(r.Width, r.Height);
+        var drawLit = System.Drawing.Color.FromArgb(lit.R, lit.G, lit.B);
+        var drawUnlit = System.Drawing.Color.FromArgb(unlit.A, unlit.R, unlit.G, unlit.B);
+        bool changed = real.Update(r.Width, r.Height, drawLit, drawUnlit, spaced, motion.Shade, motion.Slides);
+        if (picture is null || picture.PixelSize != r.Size) {
+            picture?.Dispose();
+            picture = new WriteableBitmap(r.Size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+            changed = true;
         }
-        g.DrawImage(picture,new Rect(0,0,r.Width,r.Height),new Rect(r.X/scaling,r.Y/scaling,r.Width/scaling,r.Height/scaling));
+        if (changed) {
+            using var frame = picture.Lock();
+            for (int y = 0; y < r.Height; y++)
+                Marshal.Copy(real.Argb, y * r.Width, frame.Address + y * frame.RowBytes, r.Width);
+        }
+        g.DrawImage(picture, new Rect(0, 0, r.Width, r.Height), new Rect(r.X / scaling, r.Y / scaling, r.Width / scaling, r.Height / scaling));
     }
-    Matrix Transform=>Matrix.CreateScale(Zoom,Zoom)*Matrix.CreateTranslation(Ox,Oy);
+    Matrix Transform => Matrix.CreateScale(Zoom, Zoom) * Matrix.CreateTranslation(Ox, Oy);
     /// <summary>LCD の表示シンボル（BUSY・RUN・DEG・CAPS・カナ・BATT など）を、点灯していれば濃く、消えていれば薄く描く。</summary>
     void DrawSymbolLayer(DrawingContext g) {
-        var (lit,_,off)=Colours;var (s0,s4,s5,s6)=Symbols;
-        using var _t=g.PushTransform(Transform);
-        var dots=DotRegion;double pixelX=dots.X,pixelY=dots.Y,dotW=dots.Width/240,dotH=dots.Height/32,cap=LcdGlass.CapDots*dotH;
-        double previousFrom=0,previousAt=0;
-        foreach(var s in LcdGlass.Legends(s0,s4,s5)) {
-            double at=s.Joined?previousAt+(s.From-previousFrom)*dotW:pixelX+s.From*dotW,middle=pixelY+s.Row*dotH;
-            Paint.Lettering(g,s.Name,at,at+(s.To-s.From)*dotW,middle-cap/2,middle+cap/2,(s.Value&s.Mask)!=0?lit:off);
-            previousFrom=s.From;previousAt=at;
+        var (lit, _, off) = Colours;
+        var (s0, s4, s5, s6) = Symbols;
+        using var _t = g.PushTransform(Transform);
+        var dots = DotRegion;
+        double pixelX = dots.X, pixelY = dots.Y, dotW = dots.Width / 240, dotH = dots.Height / 32, cap = LcdGlass.CapDots * dotH;
+        double previousFrom = 0, previousAt = 0;
+        foreach (var s in LcdGlass.Legends(s0, s4, s5)) {
+            double at = s.Joined ? previousAt + (s.From - previousFrom) * dotW : pixelX + s.From * dotW, middle = pixelY + s.Row * dotH;
+            Paint.Lettering(g, s.Name, at, at + (s.To - s.From) * dotW, middle - cap / 2, middle + cap / 2, (s.Value & s.Mask) != 0 ? lit : off);
+            previousFrom = s.From;
+            previousAt = at;
         }
-        double battX=pixelX+219.7*dotW,battMiddle=pixelY+LcdGlass.LowerRow*dotH;
-        var battery=Paint.Solid((s6&1)!=0?lit:off);
-        g.FillRectangle(battery,new Rect(battX,battMiddle-1.6*dotH,15.9*dotW,3.2*dotH));
-        g.FillRectangle(battery,new Rect(battX-1.3*dotW,battMiddle-0.67*dotH,1.3*dotW+0.6,1.34*dotH));
-        Paint.Lettering(g,"BATT",battX+2.4*dotW,battX+14.2*dotW,battMiddle-cap/2,battMiddle+cap/2,Paint.Of(LcdGlass.Glass));
+        double battX = pixelX + 219.7 * dotW, battMiddle = pixelY + LcdGlass.LowerRow * dotH;
+        var battery = Paint.Solid((s6 & 1) != 0 ? lit : off);
+        g.FillRectangle(battery, new Rect(battX, battMiddle - 1.6 * dotH, 15.9 * dotW, 3.2 * dotH));
+        g.FillRectangle(battery, new Rect(battX - 1.3 * dotW, battMiddle - 0.67 * dotH, 1.3 * dotW + 0.6, 1.34 * dotH));
+        Paint.Lettering(g, "BATT", battX + 2.4 * dotW, battX + 14.2 * dotW, battMiddle - cap / 2, battMiddle + cap / 2, Paint.Of(LcdGlass.Glass));
     }
 
     // --- The case ----------------------------------------------------------------
-    static Color Rgb(byte r,byte g,byte b)=>Color.FromRgb(r,g,b);
+    static Color Rgb(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
     // The coloured lettering: the medians of the photographs of three PC-E650 cases.
-    static readonly Color Lettering=Rgb(244,244,240),
-        GreenText=Rgb(180,250,225),GoldText=Rgb(248,236,176),RedText=Rgb(232,140,140),Pressed=Rgb(104,147,128);
-    Color Of(System.Drawing.Color c)=>Paint.Of(c);
-    (Rect Rect,Color Top,Color Bottom) GlassPanel {get{var p=PocketLayout.GlassPanel(IsWide);return (Paint.Of(p.Rect),Paint.Of(p.Top),Paint.Of(p.Bottom));}}
+    static readonly Color Lettering = Rgb(244, 244, 240),
+        GreenText = Rgb(180, 250, 225), GoldText = Rgb(248, 236, 176), RedText = Rgb(232, 140, 140), Pressed = Rgb(104, 147, 128);
+    Color Of(System.Drawing.Color c) => Paint.Of(c);
+    (Rect Rect, Color Top, Color Bottom) GlassPanel {
+        get {
+            var p = PocketLayout.GlassPanel(IsWide);
+            return (Paint.Of(p.Rect), Paint.Of(p.Top), Paint.Of(p.Bottom));
+        }
+    }
     void DrawCase(DrawingContext g) {
-        using var _t=g.PushTransform(Transform);
-        if(screenOnly) {
+        using var _t = g.PushTransform(Transform);
+        if (screenOnly) {
             // The glass alone, square and out to the edges.
-            var (glass,top,bottom)=GlassPanel;
-            g.FillRectangle(Paint.Gradient(glass,top,bottom),new Rect(-Ox/Zoom,-Oy/Zoom,Bounds.Width/Zoom,Bounds.Height/Zoom));
+            var (glass, top, bottom) = GlassPanel;
+            g.FillRectangle(Paint.Gradient(glass, top, bottom), new Rect(-Ox / Zoom, -Oy / Zoom, Bounds.Width / Zoom, Bounds.Height / Zoom));
             return;
         }
         DrawBody(g);
         DrawTransportFrame(g);
-        foreach(var k in Keys)DrawKey(g,k);
+        foreach (var k in Keys)
+            DrawKey(g, k);
     }
-    static void Box(DrawingContext g,Rect r,double radius,Color from,Color to,bool across=false,IPen? pen=null)=>Paint.Rounded(g,Paint.Gradient(r,from,to,across),pen,r,radius);
+    static void Box(DrawingContext g, Rect r, double radius, Color from, Color to, bool across = false, IPen? pen = null) => Paint.Rounded(g, Paint.Gradient(r, from, to, across), pen, r, radius);
     /// <summary>縦のグラデーション（位置 0〜1 と色の組）。</summary>
-    static IBrush Stops(Rect r,params (double At,Color Colour)[] stops) {
-        var brush=new LinearGradientBrush{StartPoint=new RelativePoint(r.TopLeft,RelativeUnit.Absolute),EndPoint=new RelativePoint(r.BottomLeft,RelativeUnit.Absolute)};
-        foreach(var (at,colour) in stops)brush.GradientStops.Add(new GradientStop(colour,at));
+    static IBrush Stops(Rect r, params (double At, Color Colour)[] stops) {
+        var brush = new LinearGradientBrush { StartPoint = new RelativePoint(r.TopLeft, RelativeUnit.Absolute), EndPoint = new RelativePoint(r.BottomLeft, RelativeUnit.Absolute) };
+        foreach (var (at, colour) in stops)
+            brush.GradientStops.Add(new GradientStop(colour, at));
         return brush;
     }
     /// <summary>浮き出た線（暗い線と明るい線の組）。</summary>
-    static void Ridge(DrawingContext g,Color body,Point a,Point b) {
-        bool across=a.Y==b.Y;var step=across?new Vector(0,1):new Vector(1,0);
-        g.DrawLine(Paint.Pen(Paint.Shade(body,-0.32),1),a,b);g.DrawLine(Paint.Pen(Paint.Shade(body,0.16),0.8),a+step,b+step);
+    static void Ridge(DrawingContext g, Color body, Point a, Point b) {
+        bool across = a.Y == b.Y;
+        var step = across ? new Vector(0, 1) : new Vector(1, 0);
+        g.DrawLine(Paint.Pen(Paint.Shade(body, -0.32), 1), a, b);
+        g.DrawLine(Paint.Pen(Paint.Shade(body, 0.16), 0.8), a + step, b + step);
     }
     /// <summary>ケース、刻印、LCD の枠とガラスを描く。</summary>
     void DrawBody(DrawingContext g) {
-        var o=Paint.Of(PocketLayout.Outline(IsWide));
-        Color body=Of(look.Body),low=Of(look.BodyLow),name=Of(look.Name);
-        double radius=IsWide?14:12;
-        Paint.Rounded(g,Paint.Solid(Paint.Shade(low,-0.4)),null,o,radius);
-        Paint.Rounded(g,Stops(o,(0,body),(0.6,Paint.Shade(body,-0.03)),(1,low)),null,new Rect(o.X+0.8,o.Y+0.4,o.Width-1.6,o.Height-1.8),radius-1);
+        var o = Paint.Of(PocketLayout.Outline(IsWide));
+        Color body = Of(look.Body), low = Of(look.BodyLow), name = Of(look.Name);
+        double radius = IsWide ? 14 : 12;
+        Paint.Rounded(g, Paint.Solid(Paint.Shade(low, -0.4)), null, o, radius);
+        Paint.Rounded(g, Stops(o, (0, body), (0.6, Paint.Shade(body, -0.03)), (1, low)), null, new Rect(o.X + 0.8, o.Y + 0.4, o.Width - 1.6, o.Height - 1.8), radius - 1);
         // The top of the case (and the lid's hinge bar) is the case's own colour.
-        if(IsWide)DrawHinge(g,o,body,name);else DrawBand(g,o,body,name);
+        if (IsWide)
+            DrawHinge(g, o, body, name);
+        else
+            DrawBand(g, o, body, name);
         // The LCD sits in a black bezel; on the PC-E500 case, ruled at both ends.
-        var bezel=Paint.Of(PocketLayout.Bezel(IsWide));
-        Paint.Rounded(g,Paint.Solid(Paint.Shade(body,0.12)),null,new Rect(bezel.X-0.6,bezel.Y-0.6,bezel.Width+1.2,bezel.Height+1.8),5);
-        Paint.Rounded(g,Stops(bezel,(0,Paint.Shade(Of(look.Bezel),-0.1)),(1,Of(look.Bezel))),Paint.Pen(Paint.Shade(Of(look.Bezel),-0.55),0.8),bezel,4.5);
-        var (glass,glassTop,glassBottom)=GlassPanel;
-        if(!look.BezelLines.IsEmpty) {
-            var rule=Paint.Pen(Of(look.BezelLines),0.9);
-            for(int i=0;i<7;i++){double y=114+i*10.15;g.DrawLine(rule,new(bezel.X+1.5,y),new(glass.X-2,y));g.DrawLine(rule,new(glass.Right+2,y),new(bezel.Right-1.5,y));}
+        var bezel = Paint.Of(PocketLayout.Bezel(IsWide));
+        Paint.Rounded(g, Paint.Solid(Paint.Shade(body, 0.12)), null, new Rect(bezel.X - 0.6, bezel.Y - 0.6, bezel.Width + 1.2, bezel.Height + 1.8), 5);
+        Paint.Rounded(g, Stops(bezel, (0, Paint.Shade(Of(look.Bezel), -0.1)), (1, Of(look.Bezel))), Paint.Pen(Paint.Shade(Of(look.Bezel), -0.55), 0.8), bezel, 4.5);
+        var (glass, glassTop, glassBottom) = GlassPanel;
+        if (!look.BezelLines.IsEmpty) {
+            var rule = Paint.Pen(Of(look.BezelLines), 0.9);
+            for (int i = 0; i < 7; i++) {
+                double y = 114 + i * 10.15;
+                g.DrawLine(rule, new(bezel.X + 1.5, y), new(glass.X - 2, y));
+                g.DrawLine(rule, new(glass.Right + 2, y), new(bezel.Right - 1.5, y));
+            }
         }
-        Paint.Rounded(g,Paint.Solid(Paint.Shade(Of(look.Bezel),-0.6)),null,new Rect(glass.X-1,glass.Y-1,glass.Width+2,glass.Height+2),2.5);
-        Box(g,glass,2,glassTop,glassBottom);
+        Paint.Rounded(g, Paint.Solid(Paint.Shade(Of(look.Bezel), -0.6)), null, new Rect(glass.X - 1, glass.Y - 1, glass.Width + 2, glass.Height + 2), 2.5);
+        Box(g, glass, 2, glassTop, glassBottom);
         // A row of small marks under the dots, one in six columns.
-        var dots=DotRegion;double dotW=dots.Width/240;var mark=Paint.Solid(Rgb(196,198,194));
-        double markY=glass.Bottom+(IsWide?2.4:3.8);
-        for(int i=0;i<40;i++)g.FillRectangle(mark,new Rect(dots.X+(6*i+2.5)*dotW,markY,dotW*1.1,1.1));
-        if(look.Model=="PC-U6000")Paint.Lettering(g,"UNIV.TOOL",445,487,75,80.5,Of(look.Marks),false);
+        var dots = DotRegion;
+        double dotW = dots.Width / 240;
+        var mark = Paint.Solid(Rgb(196, 198, 194));
+        double markY = glass.Bottom + (IsWide ? 2.4 : 3.8);
+        for (int i = 0; i < 40; i++)
+            g.FillRectangle(mark, new Rect(dots.X + (6 * i + 2.5) * dotW, markY, dotW * 1.1, 1.1));
+        if (look.Model == "PC-U6000")
+            Paint.Lettering(g, "UNIV.TOOL", 445, 487, 75, 80.5, Of(look.Marks), false);
         // The keyboard is in two parts, and the PC-E500 case steps down under the function keys.
-        if(IsWide)Ridge(g,body,new(550,62),new(550,o.Bottom-3));
-        else{Ridge(g,body,new(498,60),new(498,386));Ridge(g,body,new(498,199),new(766,199));}
+        if (IsWide)
+            Ridge(g, body, new(550, 62), new(550, o.Bottom - 3));
+        else {
+            Ridge(g, body, new(498, 60), new(498, 386));
+            Ridge(g, body, new(498, 199), new(766, 199));
+        }
     }
     /// <summary>PC-E500 の形のケースの上の帯と刻印。</summary>
-    void DrawBand(DrawingContext g,Rect o,Color body,Color name) {
-        var top=new Rect(o.X+0.8,o.Y+0.4,o.Width-1.6,34.6);
+    void DrawBand(DrawingContext g, Rect o, Color body, Color name) {
+        var top = new Rect(o.X + 0.8, o.Y + 0.4, o.Width - 1.6, 34.6);
         // Rounded at the top only: below, it runs into the case.
-        var shade=Stops(top,(0,Paint.Shade(body,0.06)),(0.5,body),(1,Paint.Shade(body,-0.05)));
-        Paint.Rounded(g,shade,null,top,11);g.FillRectangle(shade,new Rect(top.X,top.Y+top.Height/2,top.Width,top.Height/2));
-        g.FillRectangle(Stops(new Rect(top.X,47.5,top.Width,10),(0,Paint.Shade(body,-0.35)),(0.15,Paint.Shade(body,-0.18)),(1,body)),new Rect(top.X,47.5,top.Width,10));
-        g.DrawLine(Paint.Pen(Paint.Shade(body,0.18),0.8),new(top.X+4,57.5),new(top.Right-4,57.5));
+        var shade = Stops(top, (0, Paint.Shade(body, 0.06)), (0.5, body), (1, Paint.Shade(body, -0.05)));
+        Paint.Rounded(g, shade, null, top, 11);
+        g.FillRectangle(shade, new Rect(top.X, top.Y + top.Height / 2, top.Width, top.Height / 2));
+        g.FillRectangle(Stops(new Rect(top.X, 47.5, top.Width, 10), (0, Paint.Shade(body, -0.35)), (0.15, Paint.Shade(body, -0.18)), (1, body)), new Rect(top.X, 47.5, top.Width, 10));
+        g.DrawLine(Paint.Pen(Paint.Shade(body, 0.18), 0.8), new(top.X + 4, 57.5), new(top.Right - 4, 57.5));
         // Heights are from the groove under the band: the photographs, fitted on the keys,
         // lean, and the band's lettering is level.
-        CaseArt.Draw(g,CaseArt.Sharp,CaseArt.SharpWidth,33.6,130.3,25.4,38.9,name);
-        Paint.Lettering(g,"POCKET",148.4,187.5,31.9,39.5,name,false,Grow);
-        Paint.Lettering(g,"COMPUTER",192.3,247,31.9,39.5,name,false,Grow);
+        CaseArt.Draw(g, CaseArt.Sharp, CaseArt.SharpWidth, 33.6, 130.3, 25.4, 38.9, name);
+        Paint.Lettering(g, "POCKET", 148.4, 187.5, 31.9, 39.5, name, false, Grow);
+        Paint.Lettering(g, "COMPUTER", 192.3, 247, 31.9, 39.5, name, false, Grow);
         // The PC-E500 and PC-E500BL(PJ) are lettered wider than the PC-E550.
-        if(look.Model is "PC-E500" or "PC-E500BL(PJ)")DrawModelName(g,258.2,31.7,39.5,45.1,"PC-E500",name);
-        else DrawModelName(g,258,31.7,39.5,40.6,"PC-E550",name);
+        if (look.Model is "PC-E500" or "PC-E500BL(PJ)")
+            DrawModelName(g, 258.2, 31.7, 39.5, 45.1, "PC-E500", name);
+        else
+            DrawModelName(g, 258, 31.7, 39.5, 40.6, "PC-E550", name);
         // The PC-E500's ENGINEER SOFTWARE is printed pale cream, the PC-E500BL(PJ)'s faint.
-        var engineer=look.Model=="PC-E500BL(PJ)"?Paint.Shade(body,0.24):Rgb(218,208,174);
-        switch(look.Model) {
-        case "PC-E500" or "PC-E500BL(PJ)":
-            // Faint on the PC-E500BL(PJ).
-            DrawEngineer(g,544.5,20.7,engineer,[("ENGINEER",0,84.8),("SOFTWARE",96.2,195.5)],[("SCIENTIFIC",0.4,50.7),("CONSTANTS",56.3,113.9),("AND",119.7,138.3),("FORMULAS",143.9,195.5)]);
-            if(look.Model=="PC-E500BL(PJ)") {
-                g.DrawEllipse(Paint.Solid(Rgb(250,250,248)),null,new Point(343.6,33.2),30.5,12.5);
-                CaseArt.Draw(g,CaseArt.Pj,CaseArt.PjWidth,332.4,354.9,22.6,43.4,Rgb(222,38,48));
-            }
-            break;
-        case "PC-E550":
-            // ENGINEER SOFTWARE and 64kB are printed brown, unlike the rest.
-            var brown=Rgb(72,52,38);
-            DrawEngineer(g,466.1,21.6,brown,[("ENGINEER",0,84.7),("SOFTWARE",94.9,194.4)],[("SCIENTIFIC",0.5,50.4),("CONSTANTS",55.9,113.4),("AND",118,137.4),("FORMULAS",142.7,194.7)]);
-            CaseArt.Draw(g,CaseArt.Kb64Small,CaseArt.Kb64SmallWidth,668,739.4,22.3,40.4,brown);
-            break;
-        case "PC-1490UII":
-            CaseArt.Draw(g,CaseArt.Kb64,CaseArt.Kb64Width,564.5,628.6,24.7,40.7,name);
-            CaseArt.Draw(g,CaseArt.UnivTool,CaseArt.UnivToolWidth,643.9,739,20.5,44.6,name);
-            break;
-        case "PC-1480U" or "PC-1490U":CaseArt.Draw(g,CaseArt.Coop,CaseArt.CoopWidth,682.8,736.5,17.6,43.4,name);break;
+        var engineer = look.Model == "PC-E500BL(PJ)" ? Paint.Shade(body, 0.24) : Rgb(218, 208, 174);
+        switch (look.Model) {
+            case "PC-E500" or "PC-E500BL(PJ)":
+                // Faint on the PC-E500BL(PJ).
+                DrawEngineer(g, 544.5, 20.7, engineer, [("ENGINEER", 0, 84.8), ("SOFTWARE", 96.2, 195.5)], [("SCIENTIFIC", 0.4, 50.7), ("CONSTANTS", 56.3, 113.9), ("AND", 119.7, 138.3), ("FORMULAS", 143.9, 195.5)]);
+                if (look.Model == "PC-E500BL(PJ)") {
+                    g.DrawEllipse(Paint.Solid(Rgb(250, 250, 248)), null, new Point(343.6, 33.2), 30.5, 12.5);
+                    CaseArt.Draw(g, CaseArt.Pj, CaseArt.PjWidth, 332.4, 354.9, 22.6, 43.4, Rgb(222, 38, 48));
+                }
+                break;
+            case "PC-E550":
+                // ENGINEER SOFTWARE and 64kB are printed brown, unlike the rest.
+                var brown = Rgb(72, 52, 38);
+                DrawEngineer(g, 466.1, 21.6, brown, [("ENGINEER", 0, 84.7), ("SOFTWARE", 94.9, 194.4)], [("SCIENTIFIC", 0.5, 50.4), ("CONSTANTS", 55.9, 113.4), ("AND", 118, 137.4), ("FORMULAS", 142.7, 194.7)]);
+                CaseArt.Draw(g, CaseArt.Kb64Small, CaseArt.Kb64SmallWidth, 668, 739.4, 22.3, 40.4, brown);
+                break;
+            case "PC-1490UII":
+                CaseArt.Draw(g, CaseArt.Kb64, CaseArt.Kb64Width, 564.5, 628.6, 24.7, 40.7, name);
+                CaseArt.Draw(g, CaseArt.UnivTool, CaseArt.UnivToolWidth, 643.9, 739, 20.5, 44.6, name);
+                break;
+            case "PC-1480U" or "PC-1490U":
+                CaseArt.Draw(g, CaseArt.Coop, CaseArt.CoopWidth, 682.8, 736.5, 17.6, 43.4, name);
+                break;
         }
     }
     /// <summary>型番を、測った型番 measured の幅 width に合わせた字幅で描く（PC-1490UII の II はローマ数字の形）。</summary>
     /// <summary>ENGINEER SOFTWARE と SCIENTIFIC CONSTANTS AND FORMULAS の 2 行を、写真で測った語の位置（left からの距離）に描く。top は 1 行目の上端。</summary>
-    static void DrawEngineer(DrawingContext g,double left,double top,Color colour,(string Word,double From,double To)[] first,(string Word,double From,double To)[] second) {
-        foreach(var (word,from,to) in first)Paint.Lettering(g,Paint.RoundMark+word,left+from,left+to,top,top+9.6,colour,false,0.15);
+    static void DrawEngineer(DrawingContext g, double left, double top, Color colour, (string Word, double From, double To)[] first, (string Word, double From, double To)[] second) {
+        foreach (var (word, from, to) in first)
+            Paint.Lettering(g, Paint.RoundMark + word, left + from, left + to, top, top + 9.6, colour, false, 0.15);
         // The second line is smaller and a little heavier.
-        foreach(var (word,from,to) in second)Paint.Lettering(g,Paint.RoundMark+word,left+from,left+to,top+12.05,top+19.55,colour,false,0.3);
+        foreach (var (word, from, to) in second)
+            Paint.Lettering(g, Paint.RoundMark + word, left + from, left + to, top + 12.05, top + 19.55, colour, false, 0.3);
     }
     // POCKET COMPUTER and the model are a little heavier than the regular face.
-    const double Grow=0.25;
-    void DrawModelName(DrawingContext g,double left,double top,double bottom,double width,string measured,Color name) {
+    const double Grow = 0.25;
+    void DrawModelName(DrawingContext g, double left, double top, double bottom, double width, string measured, Color name) {
         // The PC-E500BL(PJ) is lettered PC-E500, with its PJ mark beside.
-        string text=look.Model switch{"PC-1490UII"=>"PC-1490U","PC-E500BL(PJ)"=>"PC-E500",_=>look.Model};
-        double right=left+width*Paint.InkRatio(text,measured,false);
-        Paint.Lettering(g,text,left,right,top,bottom,name,false,Grow);
-        if(look.Model!="PC-1490UII")return;
+        string text = look.Model switch {
+            "PC-1490UII" => "PC-1490U",
+            "PC-E500BL(PJ)" => "PC-E500",
+            _ => look.Model
+        };
+        double right = left + width * Paint.InkRatio(text, measured, false);
+        Paint.Lettering(g, text, left, right, top, bottom, name, false, Grow);
+        if (look.Model != "PC-1490UII")
+            return;
         // Ⅱ: two strokes between a bar above and a bar below.
-        double x=right+1.6,w=(bottom-top)*0.62;var pen=Paint.Pen(name,1);
-        g.DrawLine(pen,new(x,top+0.5),new(x+w,top+0.5));g.DrawLine(pen,new(x,bottom-0.5),new(x+w,bottom-0.5));
-        g.DrawLine(pen,new(x+w*0.3,top+0.5),new(x+w*0.3,bottom-0.5));g.DrawLine(pen,new(x+w*0.7,top+0.5),new(x+w*0.7,bottom-0.5));
+        double x = right + 1.6, w = (bottom - top) * 0.62;
+        var pen = Paint.Pen(name, 1);
+        g.DrawLine(pen, new(x, top + 0.5), new(x + w, top + 0.5));
+        g.DrawLine(pen, new(x, bottom - 0.5), new(x + w, bottom - 0.5));
+        g.DrawLine(pen, new(x + w * 0.3, top + 0.5), new(x + w * 0.3, bottom - 0.5));
+        g.DrawLine(pen, new(x + w * 0.7, top + 0.5), new(x + w * 0.7, bottom - 0.5));
     }
     /// <summary>ふたの付くケースの蝶番の棒、留め具、刻印。</summary>
-    void DrawHinge(DrawingContext g,Rect o,Color body,Color name) {
-        var bar=new Rect(o.X,o.Y,o.Width,46);
-        Paint.Rounded(g,Stops(bar,(0,Paint.Shade(body,-0.08)),(0.3,Paint.Shade(body,0.14)),(0.7,body),(1,Paint.Shade(body,-0.25))),null,bar,10);
+    void DrawHinge(DrawingContext g, Rect o, Color body, Color name) {
+        var bar = new Rect(o.X, o.Y, o.Width, 46);
+        Paint.Rounded(g, Stops(bar, (0, Paint.Shade(body, -0.08)), (0.3, Paint.Shade(body, 0.14)), (0.7, body), (1, Paint.Shade(body, -0.25))), null, bar, 10);
         // The bar's ends turn on the lid; a little darker.
-        var end=Stops(bar,(0,Paint.Shade(body,-0.3)),(0.3,Paint.Shade(body,0.02)),(1,Paint.Shade(body,-0.5)));
-        Paint.Rounded(g,end,null,new Rect(o.X,o.Y,12,46),8);Paint.Rounded(g,end,null,new Rect(o.Right-12,o.Y,12,46),8);
-        g.FillRectangle(Stops(new Rect(o.X,48,o.Width,5),(0,Paint.Shade(body,-0.45)),(1,body)),new Rect(o.X+3,48,o.Width-6,5));
+        var end = Stops(bar, (0, Paint.Shade(body, -0.3)), (0.3, Paint.Shade(body, 0.02)), (1, Paint.Shade(body, -0.5)));
+        Paint.Rounded(g, end, null, new Rect(o.X, o.Y, 12, 46), 8);
+        Paint.Rounded(g, end, null, new Rect(o.Right - 12, o.Y, 12, 46), 8);
+        g.FillRectangle(Stops(new Rect(o.X, 48, o.Width, 5), (0, Paint.Shade(body, -0.45)), (1, body)), new Rect(o.X + 3, 48, o.Width - 6, 5));
         // The latch that holds the lid shut, and the arrow beside it.
-        Paint.Rounded(g,Paint.Solid(Paint.Shade(body,-0.55)),null,new Rect(33,11.5,19,17.5),2.5);
-        Paint.Rounded(g,Stops(new Rect(35,13.5,13,13.5),(0,Paint.Shade(body,-0.2)),(1,Paint.Shade(body,-0.45))),null,new Rect(35,13.5,13,13.5),2);
-        Triangle(g,Paint.Solid(Paint.Shade(body,0.35)),new(62,19),new(67,21.5),new(62,24));
-        CaseArt.Draw(g,CaseArt.Sharp,CaseArt.SharpWidth,93,186.7,22.6,35.6,name);
-        Paint.Lettering(g,"POCKET",205.4,243,28.2,34.9,name,false,Grow);
-        Paint.Lettering(g,"COMPUTER",248,299.9,28.2,34.9,name,false,Grow);
+        Paint.Rounded(g, Paint.Solid(Paint.Shade(body, -0.55)), null, new Rect(33, 11.5, 19, 17.5), 2.5);
+        Paint.Rounded(g, Stops(new Rect(35, 13.5, 13, 13.5), (0, Paint.Shade(body, -0.2)), (1, Paint.Shade(body, -0.45))), null, new Rect(35, 13.5, 13, 13.5), 2);
+        Triangle(g, Paint.Solid(Paint.Shade(body, 0.35)), new(62, 19), new(67, 21.5), new(62, 24));
+        CaseArt.Draw(g, CaseArt.Sharp, CaseArt.SharpWidth, 93, 186.7, 22.6, 35.6, name);
+        Paint.Lettering(g, "POCKET", 205.4, 243, 28.2, 34.9, name, false, Grow);
+        Paint.Lettering(g, "COMPUTER", 248, 299.9, 28.2, 34.9, name, false, Grow);
         // The PC-U6000 is lettered a little wider than the PC-E650.
-        if(look.Model=="PC-U6000")DrawModelName(g,312.7,28.2,34.9,47.7,"PC-U6000",name);
-        else DrawModelName(g,312.7,28.2,34.9,39.3,"PC-E650",name);
-        if(look.Model=="PC-E650")CaseArt.Draw(g,CaseArt.Kb64,CaseArt.Kb64Width,725,782.7,21,36.5,name);
-        else if(look.Model=="PC-E500S")Paint.Lettering(g,"32KB",725,782.7,21,36.5,name);
+        if (look.Model == "PC-U6000")
+            DrawModelName(g, 312.7, 28.2, 34.9, 47.7, "PC-U6000", name);
+        else
+            DrawModelName(g, 312.7, 28.2, 34.9, 39.3, "PC-E650", name);
+        if (look.Model == "PC-E650")
+            CaseArt.Draw(g, CaseArt.Kb64, CaseArt.Kb64Width, 725, 782.7, 21, 36.5, name);
+        else if (look.Model == "PC-E500S")
+            Paint.Lettering(g, "32KB", 725, 782.7, 21, 36.5, name);
     }
     /// <summary>◀ ▶ キーを囲む「PLAY BACK」の枠を描く。</summary>
     void DrawTransportFrame(DrawingContext g) {
-        var f=Paint.Of(PocketLayout.TransportFrame(IsWide));double x=f.X,w=f.Width,top=f.Y,bottom=f.Bottom,cap=IsWide?6.8:6.3;
-        var colour=Of(look.Marks);var pen=Paint.Pen(colour,1);
-        g.DrawLine(pen,new(x,top),new(x,bottom));g.DrawLine(pen,new(x,bottom),new(x+w,bottom));g.DrawLine(pen,new(x+w,bottom),new(x+w,top));
-        double[] words=IsWide?[0.1,0.375,0.46,0.9]:[0.107,0.487,0.514,0.889];
-        g.DrawLine(pen,new(x,top),new(x+w*words[0]-1.5,top));g.DrawLine(pen,new(x+w*words[3]+1.5,top),new(x+w,top));
-        Paint.Lettering(g,"PLAY",x+w*words[0],x+w*words[1],top-cap/2,top+cap/2,colour,false);
-        Paint.Lettering(g,"BACK",x+w*words[2],x+w*words[3],top-cap/2,top+cap/2,colour,false);
+        var f = Paint.Of(PocketLayout.TransportFrame(IsWide));
+        double x = f.X, w = f.Width, top = f.Y, bottom = f.Bottom, cap = IsWide ? 6.8 : 6.3;
+        var colour = Of(look.Marks);
+        var pen = Paint.Pen(colour, 1);
+        g.DrawLine(pen, new(x, top), new(x, bottom));
+        g.DrawLine(pen, new(x, bottom), new(x + w, bottom));
+        g.DrawLine(pen, new(x + w, bottom), new(x + w, top));
+        double[] words = IsWide ? [0.1, 0.375, 0.46, 0.9] : [0.107, 0.487, 0.514, 0.889];
+        g.DrawLine(pen, new(x, top), new(x + w * words[0] - 1.5, top));
+        g.DrawLine(pen, new(x + w * words[3] + 1.5, top), new(x + w, top));
+        Paint.Lettering(g, "PLAY", x + w * words[0], x + w * words[1], top - cap / 2, top + cap / 2, colour, false);
+        Paint.Lettering(g, "BACK", x + w * words[2], x + w * words[3], top - cap / 2, top + cap / 2, colour, false);
     }
-    static void Lines(DrawingContext g,IPen pen,params Point[] points){for(int i=1;i<points.Length;i++)g.DrawLine(pen,points[i-1],points[i]);}
+    static void Lines(DrawingContext g, IPen pen, params Point[] points) {
+        for (int i = 1; i < points.Length; i++)
+            g.DrawLine(pen, points[i - 1], points[i]);
+    }
     /// <summary>塗った三角を描く。</summary>
-    static void Triangle(DrawingContext g,IBrush brush,Point a,Point b,Point c) {
-        var shape=new StreamGeometry();
-        using(var s=shape.Open()){s.BeginFigure(a,true);s.LineTo(b);s.LineTo(c);s.EndFigure(true);}
-        g.DrawGeometry(brush,null,shape);
+    static void Triangle(DrawingContext g, IBrush brush, Point a, Point b, Point c) {
+        var shape = new StreamGeometry();
+        using (var s = shape.Open()) {
+            s.BeginFigure(a, true);
+            s.LineTo(b);
+            s.LineTo(c);
+            s.EndFigure(true);
+        }
+        g.DrawGeometry(brush, null, shape);
     }
     /// <summary>キーの面の色。</summary>
-    Color FaceOf(Key k)=>k.Style switch {
-        0=>Of(look.Letter),1=>Of(look.Pf),4 or 8=>Of(look.Small),9=>Of(look.Fn),6=>Of(look.Num),
-        2=>look.ColouredKeys?Of(look.Gold):Of(look.Small),3=>look.ColouredKeys?Of(look.Green):Of(look.Small),5=>look.ColouredKeys?Of(look.Red):Of(look.Fn),_=>Of(look.Small)
+    Color FaceOf(Key k) => k.Style switch {
+        0 => Of(look.Letter),
+        1 => Of(look.Pf),
+        4 or 8 => Of(look.Small),
+        9 => Of(look.Fn),
+        6 => Of(look.Num),
+        2 => look.ColouredKeys ? Of(look.Gold) : Of(look.Small),
+        3 => look.ColouredKeys ? Of(look.Green) : Of(look.Small),
+        5 => look.ColouredKeys ? Of(look.Red) : Of(look.Fn),
+        _ => Of(look.Small)
     };
     /// <summary>キートップの文字の色。</summary>
-    Color TextOf(Key k)=>k.Style switch {
-        2=>look.ColouredKeys?Paint.Shade(Of(look.Gold),-0.76):GoldText,3=>look.ColouredKeys?Lettering:GreenText,5=>look.ColouredKeys?Lettering:RedText,_=>Lettering
+    Color TextOf(Key k) => k.Style switch {
+        2 => look.ColouredKeys ? Paint.Shade(Of(look.Gold), -0.76) : GoldText,
+        3 => look.ColouredKeys ? Lettering : GreenText,
+        5 => look.ColouredKeys ? Lettering : RedText,
+        _ => Lettering
     };
     /// <summary>キーの形（ENTER は左上が欠けた L の形）。</summary>
-    Geometry Shape(Key k,Rect r,double radius) {
-        if(k.Style!=4)return new RectangleGeometry(r){RadiusX=radius,RadiusY=radius};
+    Geometry Shape(Key k, Rect r, double radius) {
+        if (k.Style != 4)
+            return new RectangleGeometry(r) { RadiusX = radius, RadiusY = radius };
         // The ENTER key is wider at the bottom, where it reaches under the row to its left.
-        double notchW=IsWide?8:7.3,notchH=r.Height*(IsWide?0.68:0.62);
-        var shape=new StreamGeometry();
-        using(var s=shape.Open()){
-            s.BeginFigure(new(r.X+notchW,r.Y),true);s.LineTo(new(r.Right,r.Y));s.LineTo(new(r.Right,r.Bottom));s.LineTo(new(r.X,r.Bottom));
-            s.LineTo(new(r.X,r.Y+notchH));s.LineTo(new(r.X+notchW,r.Y+notchH));s.EndFigure(true);
+        double notchW = IsWide ? 8 : 7.3, notchH = r.Height * (IsWide ? 0.68 : 0.62);
+        var shape = new StreamGeometry();
+        using (var s = shape.Open()) {
+            s.BeginFigure(new(r.X + notchW, r.Y), true);
+            s.LineTo(new(r.Right, r.Y));
+            s.LineTo(new(r.Right, r.Bottom));
+            s.LineTo(new(r.X, r.Bottom));
+            s.LineTo(new(r.X, r.Y + notchH));
+            s.LineTo(new(r.X + notchW, r.Y + notchH));
+            s.EndFigure(true);
         }
         return shape;
     }
     /// <summary>キーを1つ描く（キーの上・右下の印字を含む）。キーは面と手前の側面からなり、押すと面が下がる。</summary>
-    void DrawKey(DrawingContext g,Key k) {
-        var at=Paint.Of(k.Bounds);bool down=pressed.Contains(k.Id);
-        if(k.Style==7){DrawReset(g,at,down);return;}
-        DrawLegends(g,k,at);
-        double side=Math.Clamp(at.Height*0.12,1.6,2.8),radius=k.Style==6?3:2.2,sink=down?side*0.7:0;
-        Color face=FaceOf(k);if(down)face=Pressed;
-        g.DrawGeometry(Paint.Solid(Color.FromArgb(90,0,0,0)),null,Shape(k,new Rect(at.X-0.5,at.Y+0.6,at.Width+1,at.Height+0.6),radius+0.5));
-        g.DrawGeometry(Paint.Solid(Paint.Shade(face,-0.42)),Paint.Pen(Paint.Shade(face,-0.62),0.5),Shape(k,at,radius));
-        var top=new Rect(at.X+0.5,at.Y+0.3+sink,at.Width-1,at.Height-side-0.3);
-        g.DrawGeometry(Stops(top,(0,Paint.Shade(face,0.14)),(0.25,Paint.Shade(face,0.04)),(1,Paint.Shade(face,-0.04))),null,Shape(k,top,radius));
-        var colour=TextOf(k);double cx=top.X+top.Width/2,cy=top.Y+top.Height/2,fh=top.Height,fw=top.Width;
-        switch(k.Label) {
-        case "↵":DrawEnter(g,top,colour);break;
-        case "↕":DrawTextKey(g,top,colour);break;
-        case "◀" or "▶" or "▼" or "▲":DrawArrow(g,k.Label,cx,cy,fh,colour);break;
-        case "↓" or "↑":DrawStraightArrow(g,k.Label=="↑",cx,cy,Math.Min(fh*0.62,fw*0.4),colour);break;
-        case "√":DrawRoot(g,cx,cy,fh,colour);break;
-        case "•":g.DrawEllipse(Paint.Solid(colour),null,new Point(cx,cy),fh*0.11,fh*0.11);break;
-        default:
-            // The lettering is as tall as the key is wide allows, narrowed to fit.
-            if(k.Minor.Length>0) {
-                double main=Math.Min(fw*0.46,fh*0.78);
-                Text(g,k.Label,top.X+fw*0.37,cy,main,colour,1,fw*0.5);
-                Text(g,k.Minor,top.X+fw*0.74,cy+main*0.08,main*0.8,colour,1,fw*0.3);
-                break;
-            }
-            bool one=k.Label.Length==1;
-            var (cap,squeeze)=k.Style switch {
-                0 when one=>(Math.Min(fw*0.39,fh*0.8),1.0),
-                6 when one=>(Math.Min(fw*0.48,fh*0.78),1.0),
-                6=>(Math.Min(fw*0.4,fh*0.64),0.86),
-                1=>(fh*0.8,0.92),
-                9 or 5=>(Math.Min(fw*0.34,fh*0.7),0.9),
-                _=>(Math.Min(fw*0.39,fh*0.74),0.8)
-            };
-            Text(g,k.Label,cx,cy,cap,colour,squeeze,fw*0.88);
-            break;
+    void DrawKey(DrawingContext g, Key k) {
+        var at = Paint.Of(k.Bounds);
+        bool down = pressed.Contains(k.Id);
+        if (k.Style == 7) {
+            DrawReset(g, at, down);
+            return;
         }
-        if(k.Lower.Length>0)DrawKanaMark(g,k.Lower,at,Of(look.Marks));
+        DrawLegends(g, k, at);
+        double side = Math.Clamp(at.Height * 0.12, 1.6, 2.8), radius = k.Style == 6 ? 3 : 2.2, sink = down ? side * 0.7 : 0;
+        Color face = FaceOf(k);
+        if (down)
+            face = Pressed;
+        g.DrawGeometry(Paint.Solid(Color.FromArgb(90, 0, 0, 0)), null, Shape(k, new Rect(at.X - 0.5, at.Y + 0.6, at.Width + 1, at.Height + 0.6), radius + 0.5));
+        g.DrawGeometry(Paint.Solid(Paint.Shade(face, -0.42)), Paint.Pen(Paint.Shade(face, -0.62), 0.5), Shape(k, at, radius));
+        var top = new Rect(at.X + 0.5, at.Y + 0.3 + sink, at.Width - 1, at.Height - side - 0.3);
+        g.DrawGeometry(Stops(top, (0, Paint.Shade(face, 0.14)), (0.25, Paint.Shade(face, 0.04)), (1, Paint.Shade(face, -0.04))), null, Shape(k, top, radius));
+        var colour = TextOf(k);
+        double cx = top.X + top.Width / 2, cy = top.Y + top.Height / 2, fh = top.Height, fw = top.Width;
+        switch (k.Label) {
+            case "↵":
+                DrawEnter(g, top, colour);
+                break;
+            case "↕":
+                DrawTextKey(g, top, colour);
+                break;
+            case "◀" or "▶" or "▼" or "▲":
+                DrawArrow(g, k.Label, cx, cy, fh, colour);
+                break;
+            case "↓" or "↑":
+                DrawStraightArrow(g, k.Label == "↑", cx, cy, Math.Min(fh * 0.62, fw * 0.4), colour);
+                break;
+            case "√":
+                DrawRoot(g, cx, cy, fh, colour);
+                break;
+            case "•":
+                g.DrawEllipse(Paint.Solid(colour), null, new Point(cx, cy), fh * 0.11, fh * 0.11);
+                break;
+            default:
+                // The lettering is as tall as the key is wide allows, narrowed to fit.
+                if (k.Minor.Length > 0) {
+                    double main = Math.Min(fw * 0.46, fh * 0.78);
+                    Text(g, k.Label, top.X + fw * 0.37, cy, main, colour, 1, fw * 0.5);
+                    Text(g, k.Minor, top.X + fw * 0.74, cy + main * 0.08, main * 0.8, colour, 1, fw * 0.3);
+                    break;
+                }
+                bool one = k.Label.Length == 1;
+                var (cap, squeeze) = k.Style switch {
+                    0 when one => (Math.Min(fw * 0.39, fh * 0.8), 1.0),
+                    6 when one => (Math.Min(fw * 0.48, fh * 0.78), 1.0),
+                    6 => (Math.Min(fw * 0.4, fh * 0.64), 0.86),
+                    1 => (fh * 0.8, 0.92),
+                    9 or 5 => (Math.Min(fw * 0.34, fh * 0.7), 0.9),
+                    _ => (Math.Min(fw * 0.39, fh * 0.74), 0.8)
+                };
+                Text(g, k.Label, cx, cy, cap, colour, squeeze, fw * 0.88);
+                break;
+        }
+        if (k.Lower.Length > 0)
+            DrawKanaMark(g, k.Lower, at, Of(look.Marks));
     }
     /// <summary>キーの上の印字（SHIFT の文字、関数キーの 2ndF の機能、PF キーの機能名、メモリ）。</summary>
-    void DrawLegends(DrawingContext g,Key k,Rect at) {
-        double cx=at.X+at.Width/2,big=IsWide?1:0.94;
-        if(k.Shift=="TITLE") {
+    void DrawLegends(DrawingContext g, Key k, Rect at) {
+        double cx = at.X + at.Width / 2, big = IsWide ? 1 : 0.94;
+        if (k.Shift == "TITLE") {
             // TITLE is printed dark in a light box.
-            double y=at.Y-(IsWide?8.8:7.9);var box=new Rect(cx-at.Width*0.45,y-4.4,at.Width*0.9,8.8);
-            g.FillRectangle(Paint.Solid(Of(look.Marks)),box);
-            Text(g,"TITLE",cx,y,6.4,Paint.Shade(Of(look.Body),-0.5),0.8,box.Width-1.5,false);
-        } else if(k.Style is 9 or 5) {
-            Text(g,k.Shift,cx,at.Y-(IsWide?8.8:7.8),7.8*big,Of(look.Science),0.86,at.Width+12,IsWide);
-        } else if(k.Shift.Length>0) {
-            bool function=k.Style is 3 or 4 || k.Id=="RCL";
-            bool white=k.Id is "ON/BRK" or "CAPS" or "KANA" or "CTRL";
-            var colour=white?Of(look.Marks):function?Of(look.Function):Of(look.Legend);
-            bool kana=k.Shift.Any(c=>c>255);
-            double cap=(k.Style==0?7.6:kana?6.6:7.8)*big,y=at.Y-(IsWide?(k.Style==0?8:8.8):(k.Style==0?6.8:7.8));
-            Text(g,k.Shift,cx,y,cap,colour,0.8,at.Width+14,IsWide&&!white);
+            double y = at.Y - (IsWide ? 8.8 : 7.9);
+            var box = new Rect(cx - at.Width * 0.45, y - 4.4, at.Width * 0.9, 8.8);
+            g.FillRectangle(Paint.Solid(Of(look.Marks)), box);
+            Text(g, "TITLE", cx, y, 6.4, Paint.Shade(Of(look.Body), -0.5), 0.8, box.Width - 1.5, false);
+        } else if (k.Style is 9 or 5) {
+            Text(g, k.Shift, cx, at.Y - (IsWide ? 8.8 : 7.8), 7.8 * big, Of(look.Science), 0.86, at.Width + 12, IsWide);
+        } else if (k.Shift.Length > 0) {
+            bool function = k.Style is 3 or 4 || k.Id == "RCL";
+            bool white = k.Id is "ON/BRK" or "CAPS" or "KANA" or "CTRL";
+            var colour = white ? Of(look.Marks) : function ? Of(look.Function) : Of(look.Legend);
+            bool kana = k.Shift.Any(c => c > 255);
+            double cap = (k.Style == 0 ? 7.6 : kana ? 6.6 : 7.8) * big, y = at.Y - (IsWide ? (k.Style == 0 ? 8 : 8.8) : (k.Style == 0 ? 6.8 : 7.8));
+            Text(g, k.Shift, cx, y, cap, colour, 0.8, at.Width + 14, IsWide && !white);
         }
-        if(k.Extra.Length==0)return;
-        if(k.Style==1)Text(g,k.Extra,cx,at.Y-(IsWide?10.6:8.6),(IsWide?8.4:8)*(k.Extra.Any(c=>c>255)?0.9:1),Of(look.PfLabel),0.92,at.Width+40,true);
-        else Text(g,k.Extra,cx,at.Y-(IsWide?11:8.6),7.4*big,k.Extra=="DRG"?Of(look.Function):Of(look.NumLegend),0.86,at.Width+10,k.Extra!="DRG");
+        if (k.Extra.Length == 0)
+            return;
+        if (k.Style == 1)
+            Text(g, k.Extra, cx, at.Y - (IsWide ? 10.6 : 8.6), (IsWide ? 8.4 : 8) * (k.Extra.Any(c => c > 255) ? 0.9 : 1), Of(look.PfLabel), 0.92, at.Width + 40, true);
+        else
+            Text(g, k.Extra, cx, at.Y - (IsWide ? 11 : 8.6), 7.4 * big, k.Extra == "DRG" ? Of(look.Function) : Of(look.NumLegend), 0.86, at.Width + 10, k.Extra != "DRG");
     }
     /// <summary>RESET の穴と文字。</summary>
-    void DrawReset(DrawingContext g,Rect at,bool down) {
-        var c=at.Center;
-        if(IsWide) {
-            Text(g,"RESET",c.X+0.8,at.Y-11,7.4,Of(look.Marks),0.78,32,false);
-            g.DrawEllipse(Paint.Solid(Paint.Shade(Of(look.Body),-0.3)),Paint.Pen(Paint.Shade(Of(look.Body),0.2),1),c,7.2,7.2);
-            g.DrawEllipse(Paint.Solid(down?Pressed:Rgb(24,26,26)),null,c,3.6,3.6);
+    void DrawReset(DrawingContext g, Rect at, bool down) {
+        var c = at.Center;
+        if (IsWide) {
+            Text(g, "RESET", c.X + 0.8, at.Y - 11, 7.4, Of(look.Marks), 0.78, 32, false);
+            g.DrawEllipse(Paint.Solid(Paint.Shade(Of(look.Body), -0.3)), Paint.Pen(Paint.Shade(Of(look.Body), 0.2), 1), c, 7.2, 7.2);
+            g.DrawEllipse(Paint.Solid(down ? Pressed : Rgb(24, 26, 26)), null, c, 3.6, 3.6);
         } else {
-            Text(g,"RESET",c.X-1.8,at.Y-8.4,7.4,Of(look.Marks),0.72,24,false);
-            g.DrawEllipse(Paint.Solid(down?Pressed:Rgb(20,21,22)),Paint.Pen(Paint.Shade(Of(look.Body),-0.25),1),c,5.4,5.4);
+            Text(g, "RESET", c.X - 1.8, at.Y - 8.4, 7.4, Of(look.Marks), 0.72, 24, false);
+            g.DrawEllipse(Paint.Solid(down ? Pressed : Rgb(20, 21, 22)), Paint.Pen(Paint.Shade(Of(look.Body), -0.25), 1), c, 5.4, 5.4);
         }
     }
-    static bool Raised(char c)=>c is '⁻' or '¹' or '²' or '³' or 'ˣ' or 'ʸ';
-    static char Plain(char c)=>c switch{'⁻'=>'-','¹'=>'1','²'=>'2','³'=>'3','ˣ'=>'x','ʸ'=>'y',_=>c};
+    static bool Raised(char c) => c is '⁻' or '¹' or '²' or '³' or 'ˣ' or 'ʸ';
+    static char Plain(char c) => c switch { '⁻' => '-', '¹' => '1', '²' => '2', '³' => '3', 'ˣ' => 'x', 'ʸ' => 'y', _ => c };
     /// <summary>変数の字を斜体で印字してある文字（その中の英字・θ・π が斜体）。</summary>
-    static readonly HashSet<string> MathText=["eˣ","10ˣ","→rθ","π","x√y","→xy","n!","1/x","yˣ","x²","x→M"];
+    static readonly HashSet<string> MathText = ["eˣ", "10ˣ", "→rθ", "π", "x√y", "→xy", "n!", "1/x", "yˣ", "x²", "x→M"];
     /// <summary>
     /// 印字を中心 (x, y)・大文字の高さ cap で描く。→ は実機の太い矢印にし、上付きの字（⁻¹ ˣ ² ³）は小さく上げ、
     /// 数式の変数の字は斜体にする。幅が most を超えるなら狭めて収める。
     /// </summary>
-    static void Text(DrawingContext g,string text,double x,double y,double cap,Color colour,double squeeze=0.86,double most=double.MaxValue,bool bold=true) {
+    static void Text(DrawingContext g, string text, double x, double y, double cap, Color colour, double squeeze = 0.86, double most = double.MaxValue, bool bold = true) {
         // The cases' lettering has tall small letters: a word in small letters is drawn bigger.
-        if(text.Any(char.IsLower) && !text.Any(char.IsUpper))cap*=1.22;
-        bool math=MathText.Contains(text);
-        if(!math && !text.Any(c=>c=='→'||Raised(c))){Paint.Label(g,text,x,y,cap,colour,squeeze,most,bold);return;}
-        var runs=new List<(string Text,bool Raised,bool Arrow,bool Italic)>();
-        foreach(char c in text) {
-            bool arrow=c=='→',raised=Raised(c),italic=math && (char.IsLetter(Plain(c)));
-            if(!arrow && runs.Count>0 && !runs[^1].Arrow && runs[^1].Raised==raised && runs[^1].Italic==italic)runs[^1]=(runs[^1].Text+Plain(c),raised,false,italic);
-            else runs.Add((arrow?"":Plain(c).ToString(),raised,arrow,italic));
+        if (text.Any(char.IsLower) && !text.Any(char.IsUpper))
+            cap *= 1.22;
+        bool math = MathText.Contains(text);
+        if (!math && !text.Any(c => c == '→' || Raised(c))) {
+            Paint.Label(g, text, x, y, cap, colour, squeeze, most, bold);
+            return;
         }
-        runs=runs.Select(r=>r.Italic?(Paint.MathMark+r.Text,r.Raised,r.Arrow,true):r).ToList();
-        const double Small=0.74,Gap=0.1;
-        double Width((string Text,bool Raised,bool Arrow,bool Italic) r)=>r.Arrow?cap*0.9:Paint.InkWidth(r.Text,bold)*cap*(r.Raised?Small:1)*(r.Italic?1:squeeze);
-        double total=runs.Sum(Width)+Gap*cap*(runs.Count-1),fit=total>most?most/total:1,left=x-total*fit/2;
-        foreach(var r in runs) {
-            double w=Width(r)*fit;
-            if(r.Arrow)FatArrow(g,left,left+w,y,cap,colour);
-            else if(r.Raised)Paint.Lettering(g,r.Text,left,left+w,y-cap/2-cap*0.08,y-cap/2-cap*0.08+cap*Small,colour,bold);
-            else Paint.Lettering(g,r.Text,left,left+w,y-cap/2,y+cap/2,colour,bold);
-            left+=w+Gap*cap*fit;
+        var runs = new List<(string Text, bool Raised, bool Arrow, bool Italic)>();
+        foreach (char c in text) {
+            bool arrow = c == '→', raised = Raised(c), italic = math && (char.IsLetter(Plain(c)));
+            if (!arrow && runs.Count > 0 && !runs[^1].Arrow && runs[^1].Raised == raised && runs[^1].Italic == italic)
+                runs[^1] = (runs[^1].Text + Plain(c), raised, false, italic);
+            else
+                runs.Add((arrow ? "" : Plain(c).ToString(), raised, arrow, italic));
+        }
+        runs = runs.Select(r => r.Italic ? (Paint.MathMark + r.Text, r.Raised, r.Arrow, true) : r).ToList();
+        const double Small = 0.74, Gap = 0.1;
+        double Width((string Text, bool Raised, bool Arrow, bool Italic) r) => r.Arrow ? cap * 0.9 : Paint.InkWidth(r.Text, bold) * cap * (r.Raised ? Small : 1) * (r.Italic ? 1 : squeeze);
+        double total = runs.Sum(Width) + Gap * cap * (runs.Count - 1), fit = total > most ? most / total : 1, left = x - total * fit / 2;
+        foreach (var r in runs) {
+            double w = Width(r) * fit;
+            if (r.Arrow)
+                FatArrow(g, left, left + w, y, cap, colour);
+            else if (r.Raised)
+                Paint.Lettering(g, r.Text, left, left + w, y - cap / 2 - cap * 0.08, y - cap / 2 - cap * 0.08 + cap * Small, colour, bold);
+            else
+                Paint.Lettering(g, r.Text, left, left + w, y - cap / 2, y + cap / 2, colour, bold);
+            left += w + Gap * cap * fit;
         }
     }
     /// <summary>実機の印字の太い右向きの矢印（➔）。</summary>
-    static void FatArrow(DrawingContext g,double left,double right,double y,double cap,Color colour) {
-        double w=right-left,bar=cap*0.24,head=cap*0.36;var brush=Paint.Solid(colour);
-        g.FillRectangle(brush,new Rect(left,y-bar/2,w*0.5,bar));
-        Triangle(g,brush,new(left+w*0.42,y-head),new(right,y),new(left+w*0.42,y+head));
+    static void FatArrow(DrawingContext g, double left, double right, double y, double cap, Color colour) {
+        double w = right - left, bar = cap * 0.24, head = cap * 0.36;
+        var brush = Paint.Solid(colour);
+        g.FillRectangle(brush, new Rect(left, y - bar / 2, w * 0.5, bar));
+        Triangle(g, brush, new(left + w * 0.42, y - head), new(right, y), new(left + w * 0.42, y + head));
     }
     /// <summary>↓ ↑ キーの印字（太い軸の矢印）。</summary>
-    static void DrawStraightArrow(DrawingContext g,bool up,double cx,double cy,double size,Color colour) {
-        double half=size/2,shaft=size*0.12,head=size*0.42,wing=size*0.3,dir=up?-1:1;var brush=Paint.Solid(colour);
-        g.FillRectangle(brush,new Rect(cx-shaft/2,cy-half+(up?head*0.8:0),shaft,size-head*0.8));
-        Triangle(g,brush,new(cx,cy+dir*half),new(cx-wing,cy+dir*(half-head)),new(cx+wing,cy+dir*(half-head)));
+    static void DrawStraightArrow(DrawingContext g, bool up, double cx, double cy, double size, Color colour) {
+        double half = size / 2, shaft = size * 0.12, head = size * 0.42, wing = size * 0.3, dir = up ? -1 : 1;
+        var brush = Paint.Solid(colour);
+        g.FillRectangle(brush, new Rect(cx - shaft / 2, cy - half + (up ? head * 0.8 : 0), shaft, size - head * 0.8));
+        Triangle(g, brush, new(cx, cy + dir * half), new(cx - wing, cy + dir * (half - head)), new(cx + wing, cy + dir * (half - head)));
     }
     /// <summary>ENTER の印字（下へ降りて左へ曲がる矢印）。</summary>
-    void DrawEnter(DrawingContext g,Rect face,Color colour) {
-        double sx=face.Width/37,sy=face.Height/50,x=face.X+face.Width*0.64,y=face.Y+face.Height*0.14;
-        Point P(double dx,double dy)=>new(x+dx*sx,y+dy*sy);
-        Lines(g,Paint.Pen(colour,1.1),P(0,0),P(0,25),P(-9,25),P(-9,19.5),P(-17,28.5),P(-9,37.5),P(-9,32),P(6,32),P(6,0),P(0,0));
+    void DrawEnter(DrawingContext g, Rect face, Color colour) {
+        double sx = face.Width / 37, sy = face.Height / 50, x = face.X + face.Width * 0.64, y = face.Y + face.Height * 0.14;
+        Point P(double dx, double dy) => new(x + dx * sx, y + dy * sy);
+        Lines(g, Paint.Pen(colour, 1.1), P(0, 0), P(0, 25), P(-9, 25), P(-9, 19.5), P(-17, 28.5), P(-9, 37.5), P(-9, 32), P(6, 32), P(6, 0), P(0, 0));
     }
     /// <summary>↕ キーの印字：上向きと下向きの塗った三角を上下にほぼ接して並べた形。</summary>
-    static void DrawTextKey(DrawingContext g,Rect r,Color colour) {
-        double cx=r.X+r.Width/2,cy=r.Y+r.Height/2,half=r.Height*0.32,tall=r.Height*0.3,gap=r.Height*0.03;
-        Triangle(g,Paint.Solid(colour),new(cx,cy-gap-tall),new(cx+half,cy-gap),new(cx-half,cy-gap));
-        Triangle(g,Paint.Solid(colour),new(cx-half,cy+gap),new(cx+half,cy+gap),new(cx,cy+gap+tall));
+    static void DrawTextKey(DrawingContext g, Rect r, Color colour) {
+        double cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2, half = r.Height * 0.32, tall = r.Height * 0.3, gap = r.Height * 0.03;
+        Triangle(g, Paint.Solid(colour), new(cx, cy - gap - tall), new(cx + half, cy - gap), new(cx - half, cy - gap));
+        Triangle(g, Paint.Solid(colour), new(cx - half, cy + gap), new(cx + half, cy + gap), new(cx, cy + gap + tall));
     }
     /// <summary>塗った三角の矢印（◀ ▶ ▼ ▲）。</summary>
-    static void DrawArrow(DrawingContext g,string arrow,double cx,double cy,double fh,Color colour) {
-        double a=fh*0.36,b=fh*0.3;var brush=Paint.Solid(colour);
-        switch(arrow) {
-        case "◀":Triangle(g,brush,new(cx-a,cy),new(cx+a*0.8,cy-b),new(cx+a*0.8,cy+b));break;
-        case "▶":Triangle(g,brush,new(cx+a,cy),new(cx-a*0.8,cy-b),new(cx-a*0.8,cy+b));break;
-        case "▼":Triangle(g,brush,new(cx,cy+b),new(cx-a,cy-b),new(cx+a,cy-b));break;
-        default:Triangle(g,brush,new(cx,cy-b),new(cx-a,cy+b),new(cx+a,cy+b));break;
+    static void DrawArrow(DrawingContext g, string arrow, double cx, double cy, double fh, Color colour) {
+        double a = fh * 0.36, b = fh * 0.3;
+        var brush = Paint.Solid(colour);
+        switch (arrow) {
+            case "◀":
+                Triangle(g, brush, new(cx - a, cy), new(cx + a * 0.8, cy - b), new(cx + a * 0.8, cy + b));
+                break;
+            case "▶":
+                Triangle(g, brush, new(cx + a, cy), new(cx - a * 0.8, cy - b), new(cx - a * 0.8, cy + b));
+                break;
+            case "▼":
+                Triangle(g, brush, new(cx, cy + b), new(cx - a, cy - b), new(cx + a, cy - b));
+                break;
+            default:
+                Triangle(g, brush, new(cx, cy - b), new(cx - a, cy + b), new(cx + a, cy + b));
+                break;
         }
     }
     /// <summary>√ キーの印字（根号と上の横棒）。</summary>
-    static void DrawRoot(DrawingContext g,double cx,double cy,double fh,Color colour) {
-        double h=fh*0.3;var pen=Paint.Pen(colour,1.3);
-        Lines(g,pen,new(cx-h*1.4,cy),new(cx-h*0.9,cy-h*0.2),new(cx-h*0.3,cy+h),new(cx+h*0.3,cy-h),new(cx+h*1.8,cy-h));
+    static void DrawRoot(DrawingContext g, double cx, double cy, double fh, Color colour) {
+        double h = fh * 0.3;
+        var pen = Paint.Pen(colour, 1.3);
+        Lines(g, pen, new(cx - h * 1.4, cy), new(cx - h * 0.9, cy - h * 0.2), new(cx - h * 0.3, cy + h), new(cx + h * 0.3, cy - h), new(cx + h * 1.8, cy - h));
     }
     /// <summary>キーの右下に、かなの句読点（「 」 、 。 ・）を描く。</summary>
-    static void DrawKanaMark(DrawingContext g,string mark,Rect r,Color colour) {
-        var pen=Paint.Pen(colour,0.8);
-        if(mark is "「" or "」") {
-            double left=r.Right+0.5,right=r.Right+4,top=r.Bottom-6.5,bottom=r.Bottom+1;
-            if(mark=="「")Lines(g,pen,new(right,top),new(left,top),new(left,bottom));
-            else Lines(g,pen,new(right,top),new(right,bottom),new(left,bottom));
+    static void DrawKanaMark(DrawingContext g, string mark, Rect r, Color colour) {
+        var pen = Paint.Pen(colour, 0.8);
+        if (mark is "「" or "」") {
+            double left = r.Right + 0.5, right = r.Right + 4, top = r.Bottom - 6.5, bottom = r.Bottom + 1;
+            if (mark == "「")
+                Lines(g, pen, new(right, top), new(left, top), new(left, bottom));
+            else
+                Lines(g, pen, new(right, top), new(right, bottom), new(left, bottom));
             return;
         }
-        var box=new Rect(r.Right+3,r.Bottom-5,6,6.5);
-        g.DrawRectangle(null,pen,box);
-        if(mark=="、")g.DrawLine(pen,new(box.X+1.2,box.Bottom-2.6),new(box.X+2.4,box.Bottom-1.2));
-        else if(mark=="。")g.DrawEllipse(null,pen,new Point(box.X+1.9,box.Bottom-1.9),1,1);
-        else g.DrawEllipse(Paint.Solid(colour),null,box.Center,0.9,0.9);
+        var box = new Rect(r.Right + 3, r.Bottom - 5, 6, 6.5);
+        g.DrawRectangle(null, pen, box);
+        if (mark == "、")
+            g.DrawLine(pen, new(box.X + 1.2, box.Bottom - 2.6), new(box.X + 2.4, box.Bottom - 1.2));
+        else if (mark == "。")
+            g.DrawEllipse(null, pen, new Point(box.X + 1.9, box.Bottom - 1.9), 1, 1);
+        else
+            g.DrawEllipse(Paint.Solid(colour), null, box.Center, 0.9, 0.9);
     }
 }

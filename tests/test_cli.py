@@ -1,8 +1,17 @@
 """コマンドライン（pokecom-e500）と MCP サーバーのテスト。src/cli をビルドしたものを使う。"""
+
 import base64, json, os, pathlib, shutil, subprocess, tempfile, unittest, wave
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-EXE = pathlib.Path(os.environ.get('POKECOM_CLI') or ROOT / 'src/cli/bin/Release/net10.0' / ('pokecom-e500.exe' if os.name == 'nt' else 'pokecom-e500'))
-ROMS = sorted(p for p in (ROOT / 'app/rom').iterdir() if p.suffix.lower() in ('.rom', '.bin') and p.stat().st_size in (256 * 1024, 256 * 1024 + 16, 384 * 1024))
+EXE = pathlib.Path(
+    os.environ.get('POKECOM_CLI')
+    or ROOT / 'src/cli/bin/Release/net10.0' / ('pokecom-e500.exe' if os.name == 'nt' else 'pokecom-e500')
+)
+ROMS = sorted(
+    p
+    for p in (ROOT / 'app/rom').iterdir()
+    if p.suffix.lower() in ('.rom', '.bin') and p.stat().st_size in (256 * 1024, 256 * 1024 + 16, 384 * 1024)
+)
 ROM = next((p for p in ROMS if p.name == 'PC-E500(7.2).ROM'), ROMS[0] if ROMS else None)
 PNG = b'\x89PNG\r\n\x1a\n'
 
@@ -10,13 +19,21 @@ PNG = b'\x89PNG\r\n\x1a\n'
 def cli(*args, text=None, rom=ROM):
     """Runs pokecom-e500; returns (exit code, output, errors)."""
     extra = ['--rom', str(rom)] if rom and args and args[0] not in ('help', 'version') else []
-    r = subprocess.run([str(EXE), *args, *extra, '--lang', 'en'], input=text, capture_output=True, encoding='utf-8', timeout=120)
+    r = subprocess.run(
+        [str(EXE), *args, *extra, '--lang', 'en'], input=text, capture_output=True, encoding='utf-8', timeout=120
+    )
     return r.returncode, r.stdout, r.stderr
 
 
 def saved_bin(address, data):
     """A BIN with the SAVE M header."""
-    return bytes([0xff, 0, 6, 1, 0x10]) + len(data).to_bytes(3, 'little') + address.to_bytes(3, 'little') + bytes([0xff, 0xff, 0xff, 0, 0x0f]) + data
+    return (
+        bytes([0xFF, 0, 6, 1, 0x10])
+        + len(data).to_bytes(3, 'little')
+        + address.to_bytes(3, 'little')
+        + bytes([0xFF, 0xFF, 0xFF, 0, 0x0F])
+        + data
+    )
 
 
 class Folder(unittest.TestCase):
@@ -42,13 +59,21 @@ class WhereTheRomIs(Folder):
         env['LOCALAPPDATA'] = env['XDG_DATA_HOME'] = str(self.dir / 'data')
 
         def chosen():
-            r = subprocess.run([str(EXE), 'info', '--lang', 'en'], cwd=folders[0].parent, env=env, capture_output=True, encoding='utf-8', timeout=120)
+            r = subprocess.run(
+                [str(EXE), 'info', '--lang', 'en'],
+                cwd=folders[0].parent,
+                env=env,
+                capture_output=True,
+                encoding='utf-8',
+                timeout=120,
+            )
             return next(line for line in r.stdout.splitlines() if line.startswith('ROM:'))
 
         def put(folder, *names):
             folder.mkdir(parents=True, exist_ok=True)
             for name in names:
                 shutil.copy(ROM, folder / name)
+
         put(folders[0], 'small.txt', 'PC-E500(7.2).ROM', 'PC-E500(10.1).ROM', 'PC-E500.ROM', 'A.ROM')
         (folders[0] / 'PC-E500(99.9).ROM').write_bytes(b'not a ROM')
         put(folders[1], 'PC-E500(12.0).ROM')
@@ -96,7 +121,11 @@ class BinCall(Folder):
 class Manual(unittest.TestCase):
     def test_reference_holds_every_command(self):
         """The manual's command reference has every command, with every argument, in both languages."""
-        names = [line.split()[0] for line in cli('help')[1].split('Commands')[1].split('On one machine')[0].splitlines()[1:] if line.startswith('  ')]
+        names = [
+            line.split()[0]
+            for line in cli('help')[1].split('Commands')[1].split('On one machine')[0].splitlines()[1:]
+            if line.startswith('  ')
+        ]
         names = sorted({*names, 'start', 'key-down', 'key-up', 'script', 'mcp', 'help', 'version'})
         self.assertGreater(len(names), 36)
         for folder in ('manual', 'manual_en'):
@@ -148,7 +177,12 @@ class CommandLine(Folder):
         self.assertIn('did not end', err)
 
     def test_basic_errors_have_a_code(self):
-        for text, word in [('10 GOTO 99\n', 'Undefined line in 10'), ('10 A=1/0\n', 'Division by Zero in 10'), ('10 NEXT I\n', 'NEXT without FOR in 10'), ('10 PRINT "Syntax error"\n20 GOTO 20.5E9\n', ' in 20')]:
+        for text, word in [
+            ('10 GOTO 99\n', 'Undefined line in 10'),
+            ('10 A=1/0\n', 'Division by Zero in 10'),
+            ('10 NEXT I\n', 'NEXT without FOR in 10'),
+            ('10 PRINT "Syntax error"\n20 GOTO 20.5E9\n', ' in 20'),
+        ]:
             code, out, err = cli('run', '-', text=text)
             self.assertEqual(code, 4, out + err)
             self.assertIn(word, err)
@@ -159,12 +193,16 @@ class CommandLine(Folder):
         for rom in ROMS:
             if rom.stem.startswith('PC-E650'):
                 code, _, err = cli('run', '-', rom=rom, text='10 GOSUB 10\n')
-                self.assertEqual((code, 'GOSUB,FOR,REPEAT,WHILE or SWITCH nesting exceeded in 10' in err), (4, True), err)
+                self.assertEqual(
+                    (code, 'GOSUB,FOR,REPEAT,WHILE or SWITCH nesting exceeded in 10' in err), (4, True), err
+                )
         # The same words printed by a program are not an error, nor is a value or an assignment.
         self.assertEqual(cli('run', '-', text='10 PRINT "Syntax error"\n')[0], 0)
         self.assertEqual(cli('exec', 'A=2')[0], 0)
         # One the program handles itself is none.
-        self.assertEqual(cli('run', '-', text='10 ON ERROR GOTO 100\n20 A=1/0\n30 END\n100 PRINT "OK"\n110 END\n')[0], 0)
+        self.assertEqual(
+            cli('run', '-', text='10 ON ERROR GOTO 100\n20 A=1/0\n30 END\n100 PRINT "OK"\n110 END\n')[0], 0
+        )
 
     def test_bad_programs(self):
         for text, word in [('PRINT 1\n', 'no line number'), ('', 'empty'), ('10 PRINT "漢"\n', 'does not have')]:
@@ -173,7 +211,19 @@ class CommandLine(Folder):
             self.assertIn(word, err)
 
     def test_usage(self):
-        for args in [('fly',), ('run',), ('exec',), ('exec', 'A', 'B'), ('exec', 'PRINT 1', '--speed', '3'), ('wait', 'long'), ('exec', 'A', '--png'), ('key-down', 'A'), ('start',), ('run', 'a.bas', '--program', '10 A=1'), ()]:
+        for args in [
+            ('fly',),
+            ('run',),
+            ('exec',),
+            ('exec', 'A', 'B'),
+            ('exec', 'PRINT 1', '--speed', '3'),
+            ('wait', 'long'),
+            ('exec', 'A', '--png'),
+            ('key-down', 'A'),
+            ('start',),
+            ('run', 'a.bas', '--program', '10 A=1'),
+            (),
+        ]:
             code, out, err = cli(*args)
             self.assertIn(code, (1, 2), args)
             self.assertNotIn('   at ', err)
@@ -181,7 +231,14 @@ class CommandLine(Folder):
         self.assertEqual(cli('exec')[0], 2)
         for args in [('help',), ('help', 'run'), ('run', '--help'), ('version',)]:
             self.assertEqual(cli(*args)[0], 0, args)
-        for args in [('exec', 'PRINT 1', '--ram', '33'), ('type', '漢'), ('run', 'no-such.bas'), ('key', 'NOKEY'), ('exec', 'A=1', '--card', 'no-such.ram'), ('load-state', 'x.txt')]:
+        for args in [
+            ('exec', 'PRINT 1', '--ram', '33'),
+            ('type', '漢'),
+            ('run', 'no-such.bas'),
+            ('key', 'NOKEY'),
+            ('exec', 'A=1', '--card', 'no-such.ram'),
+            ('load-state', 'x.txt'),
+        ]:
             code, _, err = cli(*args)
             self.assertEqual(code, 1, args)
             self.assertTrue(err.strip())
@@ -189,7 +246,28 @@ class CommandLine(Folder):
         self.assertEqual(cli('exec', 'PRINT 1', rom='no-such.rom')[0], 1)
         # Every command is in the help, and has its own.
         overview = cli('help')[1]
-        for name in ['run', 'load', 'program', 'exec', 'reserve', 'type', 'key', 'wait-text', 'screen', 'record', 'printed', 'drive-get', 'card-create', 'registers', 'memory', 'poke-imem', 'ram-map', 'save-bin', 'script', 'mcp']:
+        for name in [
+            'run',
+            'load',
+            'program',
+            'exec',
+            'reserve',
+            'type',
+            'key',
+            'wait-text',
+            'screen',
+            'record',
+            'printed',
+            'drive-get',
+            'card-create',
+            'registers',
+            'memory',
+            'poke-imem',
+            'ram-map',
+            'save-bin',
+            'script',
+            'mcp',
+        ]:
             self.assertIn('  ' + name, overview)
 
     def test_json(self):
@@ -210,7 +288,9 @@ class CommandLine(Folder):
         code, out, _ = cli('type', 'RUN\\n', '--state', state, '--png', str(png))
         self.assertIn('5', out.split())
         data = png.read_bytes()
-        self.assertEqual((data[:8], int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')), (PNG, 960, 128))
+        self.assertEqual(
+            (data[:8], int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')), (PNG, 960, 128)
+        )
         try:
             from PIL import Image
         except ImportError:
@@ -226,7 +306,10 @@ class CommandLine(Folder):
             with self.subTest(rom=rom.name, what='error'):
                 self.assertEqual(cli('run', '-', rom=rom, text='10 GOTO 99\n')[0], 4)
             with self.subTest(rom=rom.name, what='program, machine code, all reset'):
-                out = self.script('load --program "10 PRINT 5"\nprogram\nreserve 1000\ninfo\nprogram\nexec "A=9"\nreset\nkey BASIC\nexec "PRINT A"\nall-reset yes\ninfo\n', rom=rom)
+                out = self.script(
+                    'load --program "10 PRINT 5"\nprogram\nreserve 1000\ninfo\nprogram\nexec "A=9"\nreset\nkey BASIC\nexec "PRINT A"\nall-reset yes\ninfo\n',
+                    rom=rom,
+                )
                 self.assertEqual(out.count('10 PRINT 5\n'), 2, out)
                 self.assertIn('BEC00-BFBFF', out)
 
@@ -243,7 +326,9 @@ class Scripts(Folder):
         self.assertFalse((self.dir / 'c.ram').exists())
 
     def test_keys_held_and_text_awaited(self):
-        out = self.script(f'load "{self.save("k.bas", "10 A$=INKEY$:IF A$=CHR$ 0 OR A$=CHR$ 13 THEN 10" + chr(10) + "20 IF A$<>CHR$ 90 THEN 10" + chr(10) + "30 PRINT CHR$ 75;A$" + chr(10))}"\ntype "RUN\\n"\nkey-down Z\nwait-text KZ --seconds 10\nkey-up\n')
+        out = self.script(
+            f'load "{self.save("k.bas", "10 A$=INKEY$:IF A$=CHR$ 0 OR A$=CHR$ 13 THEN 10" + chr(10) + "20 IF A$<>CHR$ 90 THEN 10" + chr(10) + "30 PRINT CHR$ 75;A$" + chr(10))}"\ntype "RUN\\n"\nkey-down Z\nwait-text KZ --seconds 10\nkey-up\n'
+        )
         self.assertIn('KZ', out)
         self.assertIn('did not come up', self.script('wait-text NEVER --seconds 1\n', code=3))
 
@@ -254,11 +339,13 @@ class Scripts(Folder):
     def test_program_in_and_out(self):
         bas, out_text, out_saved = self.path('a.bas'), self.dir / 'o.txt', self.dir / 'o.bas'
         (self.dir / 'a.bas').write_text('10 REM ｶﾅ ¥\n20 PRINT "HELLO"\n', encoding='utf-8')
-        out = self.script(f'load "{bas}"\nexec "Z=3"\nprogram\nprogram --to "{out_text}"\nprogram --saved --to "{out_saved}"\nexec "PRINT Z"\n')
+        out = self.script(
+            f'load "{bas}"\nexec "Z=3"\nprogram\nprogram --to "{out_text}"\nprogram --saved --to "{out_saved}"\nexec "PRINT Z"\n'
+        )
         self.assertIn('20 PRINT "HELLO"', out)
         self.assertIn('3', out.split())
         self.assertIn('ｶﾅ', out_text.read_text(encoding='utf-8'))
-        self.assertEqual(out_saved.read_bytes()[0], 0xff)
+        self.assertEqual(out_saved.read_bytes()[0], 0xFF)
         # The machine's own form goes straight into RAM and is the same program.
         out = self.script(f'run "{out_saved}"\nprogram\n')
         self.assertIn('HELLO', out.split('\n'))
@@ -267,43 +354,62 @@ class Scripts(Folder):
 
     def test_machine_code(self):
         # MV A,5 / MV [BE100],A / RETF at BE000.
-        code = bytes([0x08, 0x05, 0xa8, 0x00, 0xe1, 0x0b, 0x07])
-        (self.dir / 'm.bin').write_bytes(saved_bin(0xbe000, code))
-        out = self.script(f'load "{self.path("m.bin")}"\ninfo\nexec "CALL &HBE000"\nmemory BE100 1\nram-map\nreserve 0\ninfo\n')
+        code = bytes([0x08, 0x05, 0xA8, 0x00, 0xE1, 0x0B, 0x07])
+        (self.dir / 'm.bin').write_bytes(saved_bin(0xBE000, code))
+        out = self.script(
+            f'load "{self.path("m.bin")}"\ninfo\nexec "CALL &HBE000"\nmemory BE100 1\nram-map\nreserve 0\ninfo\n'
+        )
         self.assertIn('Reserved the machine-code area and wrote BE000-BE006', out)
         self.assertIn('BE000-BFBFF (1C00h bytes)', out)
         self.assertIn('BE100: 05', out)
         self.assertIn('Machine code', out)
         self.assertIn('Machine-code area: none', out)
         # Not over what is in use, and not where there is no RAM; by its address it goes all the same.
-        (self.dir / 'u.bin').write_bytes(saved_bin(0xb8020, code))
+        (self.dir / 'u.bin').write_bytes(saved_bin(0xB8020, code))
         self.assertIn('parts in use', self.script(f'load "{self.path("u.bin")}" --no-reserve\n', code=1))
-        (self.dir / 'n.bin').write_bytes(saved_bin(0xa0000, code))
+        (self.dir / 'n.bin').write_bytes(saved_bin(0xA0000, code))
         self.assertIn('not in this machine', self.script(f'load "{self.path("n.bin")}"\n', code=1))
         (self.dir / 'raw.bin').write_bytes(b'\x01\x02\x03')
         self.assertIn('needs an address', self.script(f'load "{self.path("raw.bin")}"\n', code=1))
-        out = self.script(f'load-bin "{self.path("raw.bin")}" BD000\nmemory bd000 3\nsave-bin "{self.path("s.bin")}" BD000 3 --header\nsave-bin "{self.path("t.bin")}" &HBD000 3\n')
+        out = self.script(
+            f'load-bin "{self.path("raw.bin")}" BD000\nmemory bd000 3\nsave-bin "{self.path("s.bin")}" BD000 3 --header\nsave-bin "{self.path("t.bin")}" &HBD000 3\n'
+        )
         self.assertIn('BD000: 01 02 03', out)
-        self.assertEqual((self.dir / 's.bin').read_bytes(), saved_bin(0xbd000, b'\x01\x02\x03'))
+        self.assertEqual((self.dir / 's.bin').read_bytes(), saved_bin(0xBD000, b'\x01\x02\x03'))
         self.assertEqual((self.dir / 't.bin').read_bytes(), b'\x01\x02\x03')
         # A machine of 256KB has it.
         self.script(f'load "{self.path("n.bin")}"\nmemory A0000 7\n', '--ram', '256')
 
     def test_debugger(self):
-        out = self.script('registers\nset-register X 12345\nregisters\nimem\npoke-imem 10 AB CD\n'.replace('AB CD', '"AB CD"') + 'imem\npoke BD000 "12 34"\nmemory BD000 2\nram-map\n')
+        out = self.script(
+            'registers\nset-register X 12345\nregisters\nimem\npoke-imem 10 AB CD\n'.replace('AB CD', '"AB CD"')
+            + 'imem\npoke BD000 "12 34"\nmemory BD000 2\nram-map\n'
+        )
         self.assertIn('X=12345', out)
         self.assertIn('10: AB CD', out)
         self.assertIn('BD000: 12 34', out)
         self.assertIn('Free', out)
-        for bad in ['poke F0000 00', 'poke BD000 1', 'poke-imem EE "00 00"', 'set-register PC 1', 'memory 100000', 'memory BD000 5000', 'memory XYZ']:
+        for bad in [
+            'poke F0000 00',
+            'poke BD000 1',
+            'poke-imem EE "00 00"',
+            'set-register PC 1',
+            'memory 100000',
+            'memory BD000 5000',
+            'memory XYZ',
+        ]:
             self.script(bad + '\n', code=1)
 
     def test_drive(self):
         (self.dir / 'in.dat').write_bytes(b'12345')
         drive = self.dir / 'drive'
         drive.mkdir()
-        out = self.script(f'drive-files\ndrive-put "{self.path("in.dat")}" DATA.TXT\ndrive-files\n'
-                          f'load --program "10 PRINT 1"\ndrive-files\ndrive-get DATA.TXT "{self.path("back.dat")}"\ndrive-trace\n', '--disk', str(drive))
+        out = self.script(
+            f'drive-files\ndrive-put "{self.path("in.dat")}" DATA.TXT\ndrive-files\n'
+            f'load --program "10 PRINT 1"\ndrive-files\ndrive-get DATA.TXT "{self.path("back.dat")}"\ndrive-trace\n',
+            '--disk',
+            str(drive),
+        )
         self.assertIn('(no files)', out)
         self.assertEqual((self.dir / 'back.dat').read_bytes(), b'12345')
         # Loading a program leaves nothing in a folder of the user's.
@@ -311,11 +417,16 @@ class Scripts(Folder):
         for bad in ['drive-get NONE.TXT x', 'drive-get ../in.dat x', f'drive-put "{self.path("none")}"']:
             self.script(bad + '\n', '--disk', str(drive), code=1)
         # The machine saves to it, and not when it is protected or away.
-        (self.dir / 'p.bas').write_text('10 OPEN "X:OUT.DAT" FOR OUTPUT AS #2\n20 PRINT #2,"HI"\n30 CLOSE #2\n', encoding='utf-8')
+        (self.dir / 'p.bas').write_text(
+            '10 OPEN "X:OUT.DAT" FOR OUTPUT AS #2\n20 PRINT #2,"HI"\n30 CLOSE #2\n', encoding='utf-8'
+        )
         self.script(f'run "{self.path("p.bas")}"\n', '--disk', str(drive))
         self.assertEqual((drive / 'OUT.DAT').read_bytes(), b'HI\r\n')
         (drive / 'OUT.DAT').unlink()
-        self.assertIn('File write protected in 10', self.script(f'run "{self.path("p.bas")}"\n', '--disk', str(drive), '--disk-read-only', code=4))
+        self.assertIn(
+            'File write protected in 10',
+            self.script(f'run "{self.path("p.bas")}"\n', '--disk', str(drive), '--disk-read-only', code=4),
+        )
         self.assertFalse((drive / 'OUT.DAT').exists())
         self.assertIn('not connected', self.script('configure --disk none\ninfo\n'))
         self.script('configure --disk none\ndrive-files\n', code=1)
@@ -323,25 +434,31 @@ class Scripts(Folder):
 
     def test_serial(self):
         """The 15-pin serial port: PRINT #1 reaches the PC, a program from the PC goes in with LOAD "COM:"."""
-        out = self.script('sio-received\n'
-                          'exec "OPEN ""COM:"":PRINT #1,""HI"";CHR$(182);CHR$(92):CLOSE"\n'
-                          'sio-received\n'
-                          'exec "OPEN ""COM:"":PRINT #1,""HI"":CLOSE"\n'
-                          'sio-received --hex\n')
+        out = self.script(
+            'sio-received\n'
+            'exec "OPEN ""COM:"":PRINT #1,""HI"";CHR$(182);CHR$(92):CLOSE"\n'
+            'sio-received\n'
+            'exec "OPEN ""COM:"":PRINT #1,""HI"":CLOSE"\n'
+            'sio-received --hex\n'
+        )
         self.assertIn('(nothing received)', out)
         self.assertIn('HIｶ¥', out)
         self.assertIn('0000: 48 49 0D 1A', out)
         # 120 lines, far more than the machine's 10-character buffer: it takes them as RR allows.
         lines = [f'{10 * i} A$="LINE {i:03d} ABCDEFGHIJKLMNOPQRSTUVWXYZ":B={i}' for i in range(1, 121)]
         (self.dir / 'p.bas').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        self.script(f'exec "OPEN ""COM:9600,N,8,1,A,C,&H1A,N,N"":CLOSE"\nsio-send "{self.path("p.bas")}"\n'
-                    f'exec "LOAD ""COM:""" --seconds 60\nprogram --to "{self.path("back.bas")}"\n')
+        self.script(
+            f'exec "OPEN ""COM:9600,N,8,1,A,C,&H1A,N,N"":CLOSE"\nsio-send "{self.path("p.bas")}"\n'
+            f'exec "LOAD ""COM:""" --seconds 60\nprogram --to "{self.path("back.bas")}"\n'
+        )
         self.assertEqual((self.dir / 'back.bas').read_text(encoding='utf-8').split(), ' '.join(lines).split())
         # Seven bits with shift: codes from 80h go in SO and SI, both ways.
         # Unplugged, PRINT #1 waits for CS as on the real machine (BREAK would end it).
         self.script('exec "OPEN ""COM:"":PRINT #1,""A"":CLOSE" --seconds 2\n', code=3)
-        out = self.script('sio-received\nexec "OPEN ""COM:1200,N,7,1,A,C,&H1A,N,S"":PRINT #1,""A"";CHR$(200):CLOSE"\nsio-received --hex\n'
-                          'sio-send --text "ｱｲ"\nexec "OPEN ""COM:"" AS #1:INPUT #1,A$:CLOSE:PRINT ASC(A$);LEN(A$)"\n')
+        out = self.script(
+            'sio-received\nexec "OPEN ""COM:1200,N,7,1,A,C,&H1A,N,S"":PRINT #1,""A"";CHR$(200):CLOSE"\nsio-received --hex\n'
+            'sio-send --text "ｱｲ"\nexec "OPEN ""COM:"" AS #1:INPUT #1,A$:CLOSE:PRINT ASC(A$);LEN(A$)"\n'
+        )
         self.assertIn('0000: 41 0E 48 0F 0D 1A', out)
         self.assertIn('177  2', out)
         self.script('sio-send\n', code=1)
@@ -358,10 +475,19 @@ class Scripts(Folder):
             with self.subTest(rom=rom.name):
                 for line in ('LOAD "X:NONE.BAS"', 'OPEN "X:NONE.DAT" FOR INPUT AS #2', 'KILL "X:NONE.BAS"'):
                     self.assertEqual(cli('exec', line, *on, rom=rom)[::2], (4, 'BASIC error: File not found\n'), line)
-                self.assertIn('File write protected', cli('exec', 'KILL "X:A.BAS"', *on, '--disk-read-only', rom=rom)[2])
-        for line, error in (('LOAD M "X:NONE.BIN"', 'File not found'), ('MERGE "X:NONE.BAS"', 'File not found'), ('COPY "X:NONE.BAS" TO "X:C.BAS"', 'File not found'),
-                            ('NAME "X:NONE.BAS" AS "X:C.BAS"', 'File not found'), ('NAME "X:A.BAS" AS "X:B.BAS"', 'NAME error'), ('SET "X:NONE.BAS","P"', 'File not found'),
-                            ('LOAD "X:EMPTY.BAS"', 'I/O error'), ('SAVE M "X:CON.BIN",&HB8000,&HB8010', 'Syntax error')):
+                self.assertIn(
+                    'File write protected', cli('exec', 'KILL "X:A.BAS"', *on, '--disk-read-only', rom=rom)[2]
+                )
+        for line, error in (
+            ('LOAD M "X:NONE.BIN"', 'File not found'),
+            ('MERGE "X:NONE.BAS"', 'File not found'),
+            ('COPY "X:NONE.BAS" TO "X:C.BAS"', 'File not found'),
+            ('NAME "X:NONE.BAS" AS "X:C.BAS"', 'File not found'),
+            ('NAME "X:A.BAS" AS "X:B.BAS"', 'NAME error'),
+            ('SET "X:NONE.BAS","P"', 'File not found'),
+            ('LOAD "X:EMPTY.BAS"', 'I/O error'),
+            ('SAVE M "X:CON.BIN",&HB8000,&HB8010', 'Syntax error'),
+        ):
             self.assertEqual(cli('exec', line, *on)[::2], (4, f'BASIC error: {error}\n'), line)
         self.assertIn('File not found in 10', cli('run', '-', *on, text='10 OPEN "X:NONE.DAT" FOR INPUT AS #2\n')[2])
         self.assertEqual(sorted(p.name for p in drive.iterdir()), ['A.BAS', 'B.BAS', 'EMPTY.BAS'])
@@ -375,7 +501,9 @@ class Scripts(Folder):
         self.assertIn('64KB (', out)
         self.assertEqual((self.dir / 'c.ram').read_bytes()[0x8000:0x8002], b'\xaa\xbb')
         # Put in and taken out of a machine in use: the internal RAM stays.
-        out = self.script(f'exec "A=41"\npoke BD000 77\nconfigure --card "{card}"\nmemory 48000 2\nmemory BD000 1\nconfigure --card none\ninfo\nmemory BD000 1\n')
+        out = self.script(
+            f'exec "A=41"\npoke BD000 77\nconfigure --card "{card}"\nmemory 48000 2\nmemory BD000 1\nconfigure --card none\ninfo\nmemory BD000 1\n'
+        )
         self.assertIn('48000: AA BB', out)
         self.assertEqual(out.count('BD000: 77'), 2)
         self.assertIn('RAM card: none', out)
@@ -387,28 +515,40 @@ class Scripts(Folder):
         self.assertIn('CE-126P: not connected', out)
         # With no printer the ROM passes LPRINT over without an error, on every model.
         for rom in ROMS:
-            self.assertIn('nothing printed', self.script('exec "LPRINT 5"\nexec "LLIST"\nprinted\n', '--no-printer', rom=rom), rom.name)
-        out = self.script('exec "LPRINT 5"\nconfigure --printer off\nexec "LPRINT 6"\nconfigure --printer on\nprinted\n')
+            self.assertIn(
+                'nothing printed',
+                self.script('exec "LPRINT 5"\nexec "LLIST"\nprinted\n', '--no-printer', rom=rom),
+                rom.name,
+            )
+        out = self.script(
+            'exec "LPRINT 5"\nconfigure --printer off\nexec "LPRINT 6"\nconfigure --printer on\nprinted\n'
+        )
         self.assertEqual(out.strip().split('\n')[-1].strip(), '5')
-        out = self.script(f'exec "LPRINT 11"\nexec "LPRINT 22"\nprinted --to "{self.path("p.txt")}" --png "{self.path("p.png")}"\npaper-cut\nprinted\n')
+        out = self.script(
+            f'exec "LPRINT 11"\nexec "LPRINT 22"\nprinted --to "{self.path("p.txt")}" --png "{self.path("p.png")}"\npaper-cut\nprinted\n'
+        )
         self.assertIn('nothing printed', out)
         self.assertEqual((self.dir / 'p.txt').read_text(encoding='utf-8').split(), ['11', '22'])
         self.assertEqual((self.dir / 'p.png').read_bytes()[:8], PNG)
         self.script('configure --ram 33\n', code=1)
 
     def test_sound(self):
-        self.script(f'record "{self.path("b.wav")}" --line "BEEP 1" --seconds 1\nrecord "{self.path("q.wav")}" --seconds 1\n')
+        self.script(
+            f'record "{self.path("b.wav")}" --line "BEEP 1" --seconds 1\nrecord "{self.path("q.wav")}" --seconds 1\n'
+        )
         for name, sounding in [('b.wav', True), ('q.wav', False)]:
             with wave.open(self.path(name)) as w:
                 self.assertEqual((w.getframerate(), w.getnchannels(), w.getsampwidth()), (48000, 1, 2))
                 data = w.readframes(w.getnframes())
                 self.assertAlmostEqual(w.getnframes() / 48000, 1, delta=0.6)
-            samples = [int.from_bytes(data[i:i + 2], 'little', signed=True) for i in range(0, len(data), 2)]
+            samples = [int.from_bytes(data[i : i + 2], 'little', signed=True) for i in range(0, len(data), 2)]
             changes = sum(a != b for a, b in zip(samples, samples[1:]))
             self.assertEqual(changes > 500, sounding, f'{name}: {changes}')
 
     def test_resets_and_power(self):
-        out = self.script('exec "A=5"\nreset\nkey BASIC\nexec "PRINT A"\nall-reset no\nkey BASIC\nexec "PRINT A+1"\nkey OFF --seconds 2\ninfo\nexec "PRINT A+2"\n')
+        out = self.script(
+            'exec "A=5"\nreset\nkey BASIC\nexec "PRINT A"\nall-reset no\nkey BASIC\nexec "PRINT A+1"\nkey OFF --seconds 2\ninfo\nexec "PRINT A+2"\n'
+        )
         for n in ('5', '6', '7'):
             self.assertIn(n, out.split())
         self.assertIn('12', self.script('key OFF --seconds 0\nexec "PRINT 5+7"\n').split())
@@ -430,11 +570,17 @@ class Scripts(Folder):
 
 class Client:
     def __init__(self):
-        self.p = subprocess.Popen([str(EXE), 'mcp', '--rom', str(ROM), '--lang', 'en'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding='utf-8')
+        self.p = subprocess.Popen(
+            [str(EXE), 'mcp', '--rom', str(ROM), '--lang', 'en'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            encoding='utf-8',
+        )
         self.n = 0
 
     def send(self, line):
-        self.p.stdin.write(line + '\n'); self.p.stdin.flush()
+        self.p.stdin.write(line + '\n')
+        self.p.stdin.flush()
 
     def ask(self, method, **params):
         self.n += 1
@@ -466,9 +612,13 @@ class McpServer(Folder):
         return result['content'][0]['text']
 
     def test_handshake_and_errors(self):
-        r = self.c.ask('initialize', protocolVersion='2025-03-26', capabilities={}, clientInfo={'name': 't', 'version': '1'})['result']
+        r = self.c.ask(
+            'initialize', protocolVersion='2025-03-26', capabilities={}, clientInfo={'name': 't', 'version': '1'}
+        )['result']
         self.assertEqual((r['protocolVersion'], r['serverInfo']['name']), ('2025-03-26', 'pokecom-e500'))
-        self.assertEqual(self.c.ask('initialize', protocolVersion='1999-01-01')['result']['protocolVersion'], '2025-06-18')
+        self.assertEqual(
+            self.c.ask('initialize', protocolVersion='1999-01-01')['result']['protocolVersion'], '2025-06-18'
+        )
         # A notification is not answered: the next line is the ping's.
         self.c.send('{"jsonrpc":"2.0","method":"notifications/initialized"}')
         self.assertEqual(self.c.ask('ping')['result'], {})
@@ -492,14 +642,16 @@ class McpServer(Folder):
 
     def test_run_and_screen(self):
         out = self.text(self.c.call('run', program='10 INPUT N\n20 PRINT N*N\n30 LPRINT "OK"', input='12'))
-        self.assertIn('144', out); self.assertIn('Printed:\nOK', out)
+        self.assertIn('144', out)
+        self.assertIn('Printed:\nOK', out)
         r = self.c.call('screen', picture=True)
         self.assertIn('144', self.text(r))
         self.assertEqual(base64.b64decode(r['content'][1]['data'])[:8], PNG)
         self.assertEqual(len(self.c.call('screen')['content']), 1)
         # A second program replaces the first, and the first one's printing is not told again.
         out = self.text(self.c.call('run', program='5 PRINT "SECOND"'))
-        self.assertIn('SECOND', out); self.assertNotIn('Printed', out)
+        self.assertIn('SECOND', out)
+        self.assertNotIn('Printed', out)
         self.assertEqual(self.text(self.c.call('program')), '5 PRINT "SECOND"')
         self.assertIn('OK', self.text(self.c.call('printed')))
         self.assertIn('BASIC error: Undefined line in 10', self.text(self.c.call('run', program='10 GOTO 5')))
@@ -517,7 +669,7 @@ class McpServer(Folder):
         self.assertIn('77', self.text(self.c.call('type', text='PRINT 70+7\n')).split())
         self.text(self.c.call('poke', address='&HBD000', bytes='12 34 AB'))
         self.assertEqual(self.text(self.c.call('memory', address='bd000', length=3)), 'BD000: 12 34 AB')
-        self.assertEqual(self.text(self.c.call('memory', address=0xbd000, length=1)), 'BD000: 12')
+        self.assertEqual(self.text(self.c.call('memory', address=0xBD000, length=1)), 'BD000: 12')
         path = self.path('a.e500state')
         self.text(self.c.call('exec', line='Z=5'))
         self.text(self.c.call('save_state', path=path))
@@ -530,10 +682,25 @@ class McpServer(Folder):
 
     def test_refusals_are_told(self):
         for tool, arguments, word in [
-                ('run', {}, 'program'), ('run', {'program': 'HELLO'}, 'line number'), ('run', {'file': '-'}, 'standard input'), ('key', {'keys': ['NOKEY']}, 'NOKEY'), ('key', {'keys': ['A', 'NOKEY']}, 'NOKEY'),
-                ('key', {'keys': 'A'}, 'keys'), ('key', {'keys': [1]}, 'keys'), ('type', {'text': '漢'}, 'key'), ('type', {'text': 5}, 'text'), ('poke', {'address': 'F0000', 'bytes': '00'}, 'RAM'),
-                ('poke', {'address': 'BD000', 'bytes': '0'}, 'hex'), ('memory', {'address': '123456'}, 'address'), ('wait', {'seconds': -1}, 'seconds'), ('wait', {'secs': 1}, 'secs'),
-                ('save_state', {'path': 'x.txt'}, '.e500state'), ('load_state', {'path': 'no-such.e500state'}, 'no-such'), ('start', {'rom': 'none.rom'}, 'none.rom'), ('start', {'ram': 7}, 'size')]:
+            ('run', {}, 'program'),
+            ('run', {'program': 'HELLO'}, 'line number'),
+            ('run', {'file': '-'}, 'standard input'),
+            ('key', {'keys': ['NOKEY']}, 'NOKEY'),
+            ('key', {'keys': ['A', 'NOKEY']}, 'NOKEY'),
+            ('key', {'keys': 'A'}, 'keys'),
+            ('key', {'keys': [1]}, 'keys'),
+            ('type', {'text': '漢'}, 'key'),
+            ('type', {'text': 5}, 'text'),
+            ('poke', {'address': 'F0000', 'bytes': '00'}, 'RAM'),
+            ('poke', {'address': 'BD000', 'bytes': '0'}, 'hex'),
+            ('memory', {'address': '123456'}, 'address'),
+            ('wait', {'seconds': -1}, 'seconds'),
+            ('wait', {'secs': 1}, 'secs'),
+            ('save_state', {'path': 'x.txt'}, '.e500state'),
+            ('load_state', {'path': 'no-such.e500state'}, 'no-such'),
+            ('start', {'rom': 'none.rom'}, 'none.rom'),
+            ('start', {'ram': 7}, 'size'),
+        ]:
             with self.subTest(tool=tool, arguments=arguments):
                 r = self.c.call(tool, **arguments)
                 self.assertTrue(r.get('isError'), r)
