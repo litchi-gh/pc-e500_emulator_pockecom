@@ -100,7 +100,7 @@ public:
  bool prefixed=false;
  /// サブルーチン呼び出しの深さ（デバッグ用）。
  int CallSubLevel=0;
- /// 起動からのサイクル数と、メイン・サブタイマーの経過サイクル数。
+ /// 起動からのサイクル数と、タイマーの経過サイクル数（ticks は遅い SEC タイマー、ticks2 は速い MSEC タイマー）。
  uint64_t cycles=0,ticks=0,ticks2=0;
  explicit Csc62015(Machine *m):pPC(m) {}
  /// 命令にかかったサイクル数 n を加え、タイマーと周辺機器を進める（machine.cpp）。

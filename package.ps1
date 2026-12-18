@@ -1,7 +1,7 @@
 ﻿# Builds the release: dist\PC-E500-Emulator-<version>-win-x64.zip and
 # dist\PC-E500-Emulator-<version>-win-x64-setup.exe, both from the same files,
 # and the command line's dist\pokecom-e500-<version>-win-x64.zip.
-# The version is PcE500.csproj's <Version>; app\README.txt must name it too.
+# The version is PcE500.Avalonia.csproj's <Version>; app\README.txt must name it too.
 # Needs Inno Setup 6 (ISCC.exe), found where winget or its installer puts it,
 # or given with -Iscc.
 #   powershell -ExecutionPolicy Bypass -File package.ps1 [-SkipBuild] [-Iscc <path>]
@@ -13,8 +13,8 @@ try {
         & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build.ps1')
         if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
     }
-    $version = ([xml](Get-Content -LiteralPath 'src/desktop/PcE500.csproj' -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-    if (-not $version) { throw 'No <Version> in PcE500.csproj.' }
+    $version = ([xml](Get-Content -LiteralPath 'src/avalonia/PcE500.Avalonia.csproj' -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+    if (-not $version) { throw 'No <Version> in PcE500.Avalonia.csproj.' }
     # The readme in the release says which version it is; a stale one is a mistake.
     $readme = Get-Content -LiteralPath 'app/README.txt' -TotalCount 1 -Encoding UTF8
     # The whole version, at the end of the line: ' 0.0.4' alone also matched 0.0.40 or 0.0.4-beta.
@@ -34,9 +34,17 @@ try {
     $stage = Join-Path $dist 'stage'
     if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Force $stage | Out-Null
-    $files = 'PC-E500.exe', 'e500core.dll', 'README.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-             'DOTNET-LICENSE.txt', 'DOTNET-THIRD-PARTY-NOTICES.txt', 'WINDOWSDESKTOP-LICENSE.txt'
-    foreach ($f in $files) { Copy-Item -LiteralPath (Join-Path 'app' $f) -Destination $stage }
+    # The Avalonia program, the native libraries it draws with (Skia, HarfBuzz, ANGLE) and the core.
+    # Avalonia 版のプログラムと、描画に使うネイティブのライブラリ（Skia・HarfBuzz・ANGLE）、コア。
+    $files = 'PC-E500.exe', 'e500core.dll', 'libSkiaSharp.dll', 'libHarfBuzzSharp.dll', 'av_libglesv2.dll', 'README.txt'
+    foreach ($f in $files) {
+        if (-not (Test-Path -LiteralPath (Join-Path 'app' $f))) { throw "No app\$f (run build.ps1)." }
+        Copy-Item -LiteralPath (Join-Path 'app' $f) -Destination $stage
+    }
+    # The licences come from the repository, so a file left in app/ by an older build is never shipped.
+    # ライセンスはリポジトリから取る（古いビルドが app/ に残したものを配らないように）。
+    Copy-Item -LiteralPath 'LICENSE', 'docs/THIRD_PARTY_NOTICES.md' -Destination $stage
+    Copy-Item -Path 'third_party/dotnet/DOTNET-*.txt', 'third_party/avalonia/*.txt' -Destination $stage
     Copy-Item -LiteralPath 'app/manual' -Destination $stage -Recurse
     Get-ChildItem -LiteralPath (Join-Path $stage 'manual') -Recurse -Filter 'manual-shots.txt' | Remove-Item -Force
     foreach ($d in 'rom', 'ram', 'drive-x') { New-Item -ItemType Directory -Force (Join-Path $stage $d) | Out-Null }

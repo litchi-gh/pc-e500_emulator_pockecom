@@ -1,0 +1,6 @@
+# Commits that only reformat; `git blame` skips them with
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub reads this file by itself).
+# 書式だけを変えたコミット。git blame はこれを飛ばす。
+129dd968b289c66c0d5b0afb465c662a3bcdbba5
+94b968994127c10f5716e1154c2e1898d7a886ae

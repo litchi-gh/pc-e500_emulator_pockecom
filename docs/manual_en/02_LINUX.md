@@ -73,7 +73,7 @@ pc-e500
 
 | Command | What it does | When all is well |
 |---|---|---|
-| `pokecom-e500 version` | Shows the version | `0.3.0` or the like |
+| `pokecom-e500 version` | Shows the version | `0.4.0` or the like |
 | `pokecom-e500 roms` | Lists the ROMs found | Yours is there |
 | `pc-e500` | Starts the emulator | Its window opens |
 
@@ -107,7 +107,6 @@ Everything from [chapter 5](05_FIRST_STEPS.md) on applies. Only these differ.
 | Where the CE-126P prints | A USB thermal printer (`/dev/usb/lp0` and so on) or a printer set up in CUPS ([chapter 12](12_CE-126P.md)) |
 | Game controllers | The kernel's joysticks (`/dev/input/js0` and so on; [chapter 13](13_CONTROLLER.md)) |
 | Theme | "As the system" follows the desktop's light or dark |
-| Standard LCD look | The dots' edges are smoothed to the screen's pixels |
 
 The case-only and screen-only views, moving by dragging, sizing by the edges and "Always on top" work the same way.
 

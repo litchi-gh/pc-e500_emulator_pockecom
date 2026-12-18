@@ -7,7 +7,7 @@ This program incorporates code from PockEmul:
 - SC62015 CPU copyright: Copyright (C) Matsumo 1998,1999
 - License: GNU General Public License, version 2; see `third_party/pockemul/COPYING` (also copied to `LICENSE`).
 
-The original files used for this adaptation are preserved in `third_party/pockemul/`. CPU adaptation is reproducible with `tools/prepare_core.py`. It removes Qt, logging, peripheral, UI and serialization dependencies, and wraps multi-byte internal RAM reads at 256 bytes. `src/native/machine.cpp` adapts the E500 bus, keyboard, interrupts, and HD61102/LCD behavior. New Windows UI and persistence code is provided under GPL-2.0-or-later.
+The original files used for this adaptation are preserved in `third_party/pockemul/`. CPU adaptation is reproducible with `tools/prepare_core.py`. It removes Qt, logging, peripheral, UI and serialization dependencies, and wraps multi-byte internal RAM reads at 256 bytes. `src/native/machine.cpp` adapts the E500 bus, keyboard, interrupts, and HD61102/LCD behavior. New UI and persistence code is provided under GPL-2.0-or-later.
 
 The PC-E500 series ROM images and the Technical Reference Manual are copyrighted by Sharp Corporation, are not covered by this program's GPL license, and are not included in this repository or in the executable. Users dump the ROM from their own machine (see the manual, chapter 13). SHARP, PC-E500 and CE-140F are trademarks of their respective owners; this project is not affiliated with Sharp Corporation.
 
@@ -17,6 +17,6 @@ The internal-RAM expansion sizes (128KB / 256KB) follow the well-known 62256 -> 
 
 The installer (`PC-E500-Emulator-<version>-win-x64-setup.exe`) is built with Inno Setup (https://jrsoftware.org/isinfo.php), Copyright (C) 1997-2026 Jordan Russell, portions Copyright (C) 2000-2026 Martijn Laan; its setup program carries Inno Setup's own copyright notice. Inno Setup is not part of this repository or of the program itself.
 
-The self-contained desktop build includes the Microsoft .NET runtime. Its third-party notices are distributed in `app/DOTNET-THIRD-PARTY-NOTICES.txt`; see also https://github.com/dotnet/runtime and https://github.com/dotnet/winforms.
+The self-contained build includes the Microsoft .NET runtime. Its third-party notices are distributed in `DOTNET-THIRD-PARTY-NOTICES.txt` (`third_party/dotnet/`); see also https://github.com/dotnet/runtime.
 
-The program for Linux (`src/avalonia`) is built with Avalonia, SkiaSharp, HarfBuzzSharp, Tmds.DBus and MicroCom (MIT); their notices are in `third_party/avalonia/` and in the Linux packages.
+The program for Windows and Linux (`src/avalonia`) is built with Avalonia, SkiaSharp, HarfBuzzSharp, Tmds.DBus and MicroCom (MIT); their notices are in `third_party/avalonia/` and in the Windows and Linux packages. The Windows package also carries ANGLE (`av_libglesv2.dll`, built for Avalonia from https://github.com/AvaloniaUI/angle; BSD-3-Clause, `third_party/avalonia/ANGLE-LICENSE.txt`).

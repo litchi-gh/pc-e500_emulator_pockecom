@@ -2,7 +2,7 @@
 
 Click the on-screen keys or use the PC keyboard. Letters are sent as upper case. Input goes through the key matrix just like the real machine.
 
-The ROM scans the matrix at 64 Hz, so about 55 ms per key (18 keys a second) is the limit. While a PC key is down, the machine's key is held down, and it comes up when you let go, as on the real keys. Whether a held key repeats is the ROM's business: BS, DEL and the left and right arrows repeat; letters and digits type once. Keystrokes you actually made are never dropped.
+The ROM scans the matrix about every 16 ms (about 64 times a second), so about 55 ms per key (18 keys a second) is the limit. While a PC key is down, the machine's key is held down, and it comes up when you let go, as on the real keys. Whether a held key repeats is the ROM's business: BS, DEL and the left and right arrows repeat; letters and digits type once. Keystrokes you actually made are never dropped.
 
 | PC key | PC-E500 |
 |---|---|
@@ -17,7 +17,7 @@ The ROM scans the matrix at 64 Hz, so about 55 ms per key (18 keys a second) is 
 | Ctrl | CTRL |
 | Shift | SHIFT |
 
-Clicking **SHIFT** or **CTRL** on the screen holds it until the next key; click again to release. Symbols such as `"`, `:` and `$` are converted to SHIFT sequences following the 7.3 ROM's table. The ROM reads SHIFT from the previous matrix scan, so SHIFT is pressed one scan (about 23 ms) ahead of the character key and released one scan after. Japanese IME input is not supported.
+Clicking **SHIFT** or **CTRL** on the screen holds it until the next key; click again to release. Symbols such as `"`, `:` and `$` are converted to SHIFT sequences following the 7.3 ROM's table. The ROM reads SHIFT from the previous matrix scan, so SHIFT is pressed about 23 ms (one and a half scans) ahead of the character key and released about 23 ms after. Japanese IME input is not supported.
 
 ## Resetting
 

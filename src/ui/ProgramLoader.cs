@@ -10,131 +10,306 @@ namespace PokeCom;
 /// <param name="driveFolder">CE-140F のフォルダ</param>
 /// <param name="notify">メッセージを知らせる</param>
 /// <param name="refreshed">メモリを書き換えたあと、画面を更新する</param>
-/// <param name="ask">はい・いいえを聞く（題、質問、取り消しも選べるか）</param>
-internal sealed class ProgramLoader(Func<Core?> getCore,IKeyInput input,Func<bool> paused,Func<string> driveFolder,Action<string> notify,Action refreshed,Func<string,string,bool,Task<ProgramLoader.Answer>> ask)
+/// <param name="ask">はい・いいえを聞く（タイトル、質問、取り消しも選べるか）</param>
+/// <remarks>
+/// MainWindow が1つ持ち、UI のスレッドから使う。読み込みは1つずつ：機械語エリアの確保を待つ BIN は
+/// <see cref="Finish"/>（コマごとに呼ぶ）が確保のあとで書き込む。
+/// </remarks>
+internal sealed class ProgramLoader(
+    Func<Core?> getCore,
+    IKeyInput input,
+    Func<bool> paused,
+    Func<string> driveFolder,
+    Action<string> notify,
+    Action refreshed,
+    Func<string, string, bool, Task<ProgramLoader.Answer>> ask)
 {
     /// <summary>質問の答え。</summary>
-    internal enum Answer {Yes,No,Cancel}
-    const int CpuHz=768000;
-    /// <summary>機械語エリアについての質問の題。</summary>
-    internal static string MachineCodeTitle=>L.T("機械語エリア","Machine-code area");
-    /// <summary>実行アドレスについての質問の題。</summary>
-    internal static string RunAddressTitle=>L.T("実行アドレス","Run address");
+    /// <remarks><c>Cancel</c> は「取り消し」も選べる質問のときだけ返る。</remarks>
+    internal enum Answer
+    {
+        Yes, No, Cancel
+    }
+    /// <summary>本体の CPU のクロック（Hz）。確保のあと BASIC キーを押すまで待つ長さ（1秒）に使う。</summary>
+    const int CpuHz = 768000;
+    // The LCD symbols at e500_symbols(0), as LcdGlass lights them: BUSY while a
+    // program runs, RUN or PRO while BASIC is at its prompt.
+    // e500_symbols(0) の表示シンボル（LcdGlass と同じ）：プログラムの実行中は BUSY、BASIC の入力待ちは RUN か PRO。
+    /// <summary>e500_symbols(0) の BUSY のビットと、RUN・PRO のビット。</summary>
+    const int SymbolBusy = 1, SymbolRunOrPro = 2 | 4;
+    /// <summary>e500_disk_status の、CE-140F がつながっているビット。</summary>
+    const int DiskConnected = 1;
+    /// <summary>内蔵 RAM の終わり（次の番地から ROM）。</summary>
+    const int InternalRamEnd = 0xc0000;
+    /// <summary>内蔵 RAM の終わりのシステムの領域の始まり（機械語エリアはその手前の BFBFF まで）。</summary>
+    const int SystemBytesStart = 0xbfc00;
+    /// <summary>RAM カードの始まり。</summary>
+    const int CardStart = 0x40000;
+    /// <summary>機械語エリアについての質問のタイトル。</summary>
+    internal static string MachineCodeTitle => L.T("機械語エリア", "Machine-code area");
+    /// <summary>実行アドレスについての質問のタイトル。</summary>
+    internal static string RunAddressTitle => L.T("実行アドレス", "Run address");
+    /// <summary>読み込みをやめたときのメッセージ。</summary>
+    static string Cancelled => L.T("読み込みをやめました。", "Loading was cancelled.");
     /// <summary>確保が終わるのを待って書き込む BIN（名前、ファイルの中身、確保する大きさ、書いたあと CALL する番地）。</summary>
-    (string Name,byte[] Data,int Size,int? Call)? pendingBin;
+    (string Name, byte[] Data, int Size, int? Call)? pendingBin;
+    /// <summary>表示シンボルのバイト 0（BUSY・RUN・PRO など）を読む。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>e500_symbols(0) の値。</returns>
+    static int Symbols(Core core) => Native.e500_symbols(core.Handle, 0);
+    /// <summary>プログラムの実行中か（BUSY が点いている）。</summary>
+    /// <param name="symbols"><see cref="Symbols"/> の値。</param>
+    /// <returns>BUSY が点いていれば <c>true</c>。</returns>
+    static bool ProgramRunning(int symbols) => (symbols & SymbolBusy) != 0;
+    /// <summary>BASIC の入力待ちか（RUN か PRO が点いている）。</summary>
+    /// <param name="symbols"><see cref="Symbols"/> の値。</param>
+    /// <returns>RUN か PRO が点いていれば <c>true</c>。</returns>
+    static bool AtBasicPrompt(int symbols) => (symbols & SymbolRunOrPro) != 0;
     /// <summary>CALL を打てるか（BASIC の RUN か PRO の表示で、プログラムが動いていない）。</summary>
-    bool CanCall(Core core){int mode=Native.e500_symbols(core.Handle,0);return (mode&1)==0 && (mode&6)!=0 && !paused();}
-    void TypeCall(int address){input.Tap(Keyboard.Codes["C-CE"]);input.Paste($"CALL &H{address:X5}\n");}
+    /// <param name="core">本体。</param>
+    /// <returns>打てれば <c>true</c>（一時停止中は <c>false</c>）。</returns>
+    bool CanCall(Core core) {
+        int symbols = Symbols(core);
+        return !ProgramRunning(symbols) && AtBasicPrompt(symbols) && !paused();
+    }
+    /// <summary>C-CE を押してから CALL &amp;H番地 を打つ。</summary>
+    /// <param name="address">CALL する番地（20 ビット）。</param>
+    void TypeCall(int address) {
+        input.Tap(Keyboard.Codes["C-CE"]);
+        input.Paste($"CALL &H{address:X5}\n");
+    }
     // With "run after loading", a sure address is CALLed at once; a guess or one of
     // several CALLs is asked about first. Without it, the message says where to CALL.
     // 「読み込んだら実行する」なら、確かな番地はすぐ CALL し、推定や複数の CALL のうちの1つは先に聞く。
     // 実行しないときは、CALL する番地をメッセージで知らせる。
     /// <summary>BIN を書いたあとに CALL する番地（しなければ null）と、知らせる言葉を決める。</summary>
-    async Task<(int? Call,string Note)> RunPlan(Core core,string name,byte[] file,int start,int length,bool run) {
-        var entry=EntryFinder.Locate(core,file,start,length);
-        if(entry is not {} e)return (null,run?L.T(" 実行アドレスが分かりませんでした。CALL する番地を確かめてください。"," Where to CALL it is not known; check the address."):"");
-        string where=e.Sure?L.T($" 実行は CALL &H{e.Address:X5}（{e.Source}）。",$" To run it: CALL &H{e.Address:X5} ({e.Source}).")
-            :L.T($" 実行アドレスは書かれていません。CALL する番地は {e.Address:X5}h のようです（{e.Source}{EntryFinder.Others(e)}）。",$" No run address is given; the address to CALL looks like {e.Address:X5}h ({e.Source}{EntryFinder.Others(e)}).");
-        if(!run)return (null,where);
-        if(!e.Sure) {
-            string question=L.T($"{name} には実行アドレスが書かれていません。\n\nCALL する番地は {e.Address:X5}h のようです（{e.Source}{EntryFinder.Others(e)}）。\n\nCALL &H{e.Address:X5} で実行しますか？",
-                $"{name} gives no run address.\n\nThe address to CALL looks like {e.Address:X5}h ({e.Source}{EntryFinder.Others(e)}).\n\nRun it with CALL &H{e.Address:X5}?");
-            if(await ask(RunAddressTitle,question,false)!=Answer.Yes)return (null,where);
+    /// <remarks>番地が推定のときは、実行するかを <c>ask</c> で聞く。</remarks>
+    /// <param name="core">本体。</param>
+    /// <param name="name">ファイル名（質問とメッセージに使う）。</param>
+    /// <param name="file">ファイルの中身（ヘッダーを含む）。</param>
+    /// <param name="start">書く先頭の番地。</param>
+    /// <param name="length">書くバイト数。</param>
+    /// <param name="run">「読み込んだら実行する」か。</param>
+    /// <returns>CALL する番地（しないなら null）と、メッセージに足す文（先頭に空白。なければ ""）。</returns>
+    async Task<(int? Call, string Note)> RunPlan(Core core, string name, byte[] file, int start, int length, bool run) {
+        var located = EntryFinder.Locate(core, file, start, length);
+        if (located is not { } entry)
+            return (null, run
+                ? L.T(
+                    " 実行アドレスが分かりませんでした。CALL する番地を確かめてください。",
+                    " Where to CALL it is not known; check the address.")
+                : "");
+        string where = entry.Sure
+            ? L.T(
+                $" 実行は CALL &H{entry.Address:X5}（{entry.Source}）。",
+                $" To run it: CALL &H{entry.Address:X5} ({entry.Source}).")
+            : L.T(
+                $" 実行アドレスは書かれていません。CALL する番地は {entry.Address:X5}h のようです（{entry.Source}{EntryFinder.Others(entry)}）。",
+                $" No run address is given; the address to CALL looks like {entry.Address:X5}h ({entry.Source}{EntryFinder.Others(entry)}).");
+        if (!run)
+            return (null, where);
+        if (!entry.Sure) {
+            string question = L.T(
+                $"{name} には実行アドレスが書かれていません。\n\nCALL する番地は {entry.Address:X5}h のようです（{entry.Source}{EntryFinder.Others(entry)}）。\n\nCALL &H{entry.Address:X5} で実行しますか？",
+                $"{name} gives no run address.\n\nThe address to CALL looks like {entry.Address:X5}h ({entry.Source}{EntryFinder.Others(entry)}).\n\nRun it with CALL &H{entry.Address:X5}?");
+            if (await ask(RunAddressTitle, question, false) != Answer.Yes)
+                return (null, where);
         }
-        if(!CanCall(core))return (null,where+L.T(" BASIC の RUN か PRO の表示で打ってください。"," Type it at BASIC's RUN or PRO prompt."));
-        return (e.Address,L.T($" CALL &H{e.Address:X5} で実行します（{e.Source}）。",$" Running it with CALL &H{e.Address:X5} ({e.Source})."));
+        if (!CanCall(core))
+            return (null, where + L.T(" BASIC の RUN か PRO の表示で打ってください。", " Type it at BASIC's RUN or PRO prompt."));
+        return (entry.Address, L.T(
+            $" CALL &H{entry.Address:X5} で実行します（{entry.Source}）。",
+            $" Running it with CALL &H{entry.Address:X5} ({entry.Source})."));
     }
     /// <summary>確保を待っている BIN があれば、やめる。</summary>
     /// <returns>やめた BIN の名前（なければ null）</returns>
-    internal string? Drop(){string? name=pendingBin?.Name;pendingBin=null;return name;}
+    internal string? Drop() {
+        string? name = pendingBin?.Name;
+        pendingBin = null;
+        return name;
+    }
     // Asked only when the bytes go into the internal RAM below the system bytes and
     // not wholly into the area as it is; the area is taken from the BIN's start
     // up. Yes reserves (at BASIC's prompt) and loads once that is done; No loads
     // as before; Cancel loads nothing.
-    /// <summary>機械語エリアの外に書く BIN なら、確保してから読み込むかを聞く。確保するなら始めたことのメッセージ、
+    /// <summary>機械語エリアの外に書く BIN なら、確保してから読み込むかを聞く。確保するなら確保を始めたことを知らせるメッセージを、
     /// このまま読み込むなら null を返す（やめたら例外）。</summary>
-    async Task<string?> MachineCodeOffer(Core core,string name,int start,int length) {
-        if(length<=0)return null;
-        int bottom=0xc0000-core.InternalKB*1024,end=start+length;
+    /// <param name="core">本体。</param>
+    /// <param name="name">ファイル名（質問とメッセージに使う）。</param>
+    /// <param name="start">書く先頭の番地。</param>
+    /// <param name="length">書くバイト数（0 以下なら何も聞かずに null）。</param>
+    /// <returns>確保を始めたなら、そのメッセージ。このまま読み込むなら null。</returns>
+    /// <exception cref="InvalidDataException">
+    /// 範囲が本体の RAM（内蔵 RAM・RAM カード）にないとき。使用中の所に重なり、確保でもよけられないとき。
+    /// </exception>
+    /// <exception cref="OperationCanceledException">質問で読み込みをやめたとき。</exception>
+    async Task<string?> MachineCodeOffer(Core core, string name, int start, int length) {
+        if (length <= 0)
+            return null;
+        int bottom = InternalRamEnd - core.InternalKB * 1024, end = start + length;
         // Only the RAM really there: an address beyond it lands on a mirror of
         // another part (the program, the stacks), so such a file is refused.
         // 実際にある RAM だけ。範囲外の番地は別の場所（プログラムやスタック）の写しに当たるので断る。
-        bool inInternal=start>=bottom && end<=0xc0000,inCard=core.CardKB>0 && start>=0x40000 && end<=0x40000+core.CardKB*1024;
-        if(!inInternal && !inCard)throw new InvalidDataException(L.T($"{name} は {start:X5}〜{end-1:X5} に入るファイルですが、この本体の RAM にはその範囲がありません。デバッグ（Ctrl+D）の「BIN書込み」で書く場所を指定してください。",
-            $"{name} goes to {start:X5}-{end-1:X5}, which is not in this machine's RAM. Use BIN load in the debugger (Ctrl+D) and give the address."));
+        bool inInternal = start >= bottom && end <= InternalRamEnd;
+        bool inCard = core.CardKB > 0 && start >= CardStart && end <= CardStart + core.CardKB * 1024;
+        if (!inInternal && !inCard)
+            throw new InvalidDataException(L.T(
+                $"{name} は {start:X5}〜{end - 1:X5} に入るファイルですが、この本体の RAM にはその範囲がありません。デバッグ（Ctrl+D）の「BIN書込み」で書く場所を指定してください。",
+                $"{name} goes to {start:X5}-{end - 1:X5}, which is not in this machine's RAM. Use BIN load in the debugger (Ctrl+D) and give the address."));
         // What is in use there (the program, the variables, the stacks, the work
         // areas, the system bytes) is not written over as it is: only a reservation,
         // which moves it out of the way first, can make the room.
-        // 使用中の所（プログラム、変数、スタック、作業域、システム）にはそのまま書かない。確保（先にそれらをずらす）だけができる。
-        bool clobbers=(inInternal?RamLayout.Internal(core):RamLayout.Card(core)).Any(r=>r.Kind is not (RegionKind.Free or RegionKind.MachineCode) && r.Start<end && start<r.End);
-        string inUse=L.T($"{name} は {start:X5}〜{end-1:X5} に入りますが、ここには使用中の所（BASIC のプログラム・変数・作業域など）があり、そのまま書くと壊れます。",
-            $"{name} goes to {start:X5}-{end-1:X5}, where parts in use (the BASIC program, variables, work areas) are; writing it there as it is would break them.");
-        if(!inInternal || end>0xbfc00 || MachineCodeArea.Read(core) is not {} area || start>=area.Start) {
-            if(clobbers)throw new InvalidDataException(inUse+L.T(" デバッグ（Ctrl+D）の「BIN書込み」なら書けます。"," BIN load in the debugger (Ctrl+D) can still write it."));
+        // 使用中の所（プログラム、変数、スタック、作業域、システム）にはそのまま書かない。
+        // 書けるのは、機械語エリアを確保して、先にそれらをずらしたときだけ。
+        var regions = inInternal ? RamLayout.Internal(core) : RamLayout.Card(core);
+        bool clobbers = regions.Any(r =>
+            r.Kind is not (RegionKind.Free or RegionKind.MachineCode) && r.Start < end && start < r.End);
+        string inUse = L.T(
+            $"{name} は {start:X5}〜{end - 1:X5} に入りますが、ここには使用中の所（BASIC のプログラム・変数・作業域など）があり、そのまま書くと壊れます。",
+            $"{name} goes to {start:X5}-{end - 1:X5}, where parts in use (the BASIC program, variables, work areas) are; writing it there as it is would break them.");
+        if (!inInternal || end > SystemBytesStart
+            || MachineCodeArea.Read(core) is not { } area || start >= area.Start) {
+            if (clobbers)
+                throw new InvalidDataException(inUse + L.T(
+                    " デバッグ（Ctrl+D）の「BIN書込み」なら書けます。",
+                    " BIN load in the debugger (Ctrl+D) can still write it."));
             return null;
         }
-        int size=0xbfc00-start,free=BasicImage.FreeBytes(core);
-        int mode=Native.e500_symbols(core.Handle,0);
-        bool canReserve=free>=0 && size<=MachineCodeArea.Largest(area.Size,free) && (mode&1)==0 && (mode&6)!=0 && !paused();
-        if(clobbers) {
-            if(!canReserve)throw new InvalidDataException(inUse+L.T(size>MachineCodeArea.Largest(area.Size,free)?" 空きが足りないため、機械語エリアとしても確保できません。":" BASIC の RUN か PRO の表示で読み込むと、先に機械語エリアを確保できます。",
-                size>MachineCodeArea.Largest(area.Size,free)?" There is not enough free RAM to reserve it as the machine-code area either.":" Load it at BASIC's RUN or PRO prompt to reserve the machine-code area first."));
-            string reserve=inUse+L.T($"\n\n機械語エリアを {size:X}h バイト（{start:X5}〜BFBFF）確保してから読み込みますか？",$"\n\nReserve {size:X}h bytes ({start:X5}-BFBFF) for machine code first, then load?");
-            var yes=await ask(MachineCodeTitle,reserve,false);
-            if(yes!=Answer.Yes)throw new OperationCanceledException(L.T("読み込みをやめました。","Loading was cancelled."));
+        int size = SystemBytesStart - start, free = BasicImage.FreeBytes(core);
+        int symbols = Symbols(core);
+        bool tooLarge = size > MachineCodeArea.Largest(area.Size, free);
+        bool canReserve = free >= 0 && !tooLarge && !ProgramRunning(symbols) && AtBasicPrompt(symbols) && !paused();
+        if (clobbers) {
+            if (!canReserve)
+                throw new InvalidDataException(inUse + L.T(
+                    tooLarge
+                        ? " 空きが足りないため、機械語エリアとしても確保できません。"
+                        : " BASIC の RUN か PRO の表示で読み込むと、先に機械語エリアを確保できます。",
+                    tooLarge
+                        ? " There is not enough free RAM to reserve it as the machine-code area either."
+                        : " Load it at BASIC's RUN or PRO prompt to reserve the machine-code area first."));
+            string reserve = inUse + L.T(
+                $"\n\n機械語エリアを {size:X}h バイト（{start:X5}〜BFBFF）確保してから読み込みますか？",
+                $"\n\nReserve {size:X}h bytes ({start:X5}-BFBFF) for machine code first, then load?");
+            var yes = await ask(MachineCodeTitle, reserve, false);
+            if (yes != Answer.Yes)
+                throw new OperationCanceledException(Cancelled);
             Reserve(size);
-            return L.T($"機械語エリアを {size:X}h バイト確保してから、{name} を読み込みます。",$"Reserving {size:X}h bytes for machine code, then loading {name}.");
+            return ReservingThenLoading(size, name);
         }
-        string where=L.T($"{name} は {start:X5}〜{end-1:X5} に入りますが、ここは機械語エリアの外（BASIC の空き）です。BASIC のプログラムや変数に上書きされることがあります。",
-            $"{name} goes to {start:X5}-{end-1:X5}, outside the machine-code area (in BASIC's free space), where the BASIC program or variables can overwrite it.");
-        string question=canReserve
-            ?where+L.T($"\n\n機械語エリアを {size:X}h バイト（{start:X5}〜BFBFF）確保してから読み込みますか？\n「いいえ」はこのまま読み込みます。",$"\n\nReserve {size:X}h bytes ({start:X5}-BFBFF) for machine code first, then load?\nNo loads it as it is.")
-            :where+L.T(size>MachineCodeArea.Largest(area.Size,free)?"\n\n空きが足りないため、ここまでは確保できません。このまま読み込みますか？":"\n\n確保は BASIC の RUN か PRO の表示でできます。このまま読み込みますか？",
-                size>MachineCodeArea.Largest(area.Size,free)?"\n\nThere is not enough free RAM to reserve that much. Load it as it is?":"\n\nReserving needs BASIC's RUN or PRO prompt. Load it as it is?");
-        var answer=await ask(MachineCodeTitle,question,canReserve);
-        if(answer==Answer.Cancel || (!canReserve && answer==Answer.No))throw new OperationCanceledException(L.T("読み込みをやめました。","Loading was cancelled."));
-        if(!canReserve || answer!=Answer.Yes)return null;
+        string where = L.T(
+            $"{name} は {start:X5}〜{end - 1:X5} に入りますが、ここは機械語エリアの外（BASIC の空き）です。BASIC のプログラムや変数に上書きされることがあります。",
+            $"{name} goes to {start:X5}-{end - 1:X5}, outside the machine-code area (in BASIC's free space), where the BASIC program or variables can overwrite it.");
+        string question = canReserve
+            ? where + L.T(
+                $"\n\n機械語エリアを {size:X}h バイト（{start:X5}〜BFBFF）確保してから読み込みますか？\n「いいえ」はこのまま読み込みます。",
+                $"\n\nReserve {size:X}h bytes ({start:X5}-BFBFF) for machine code first, then load?\nNo loads it as it is.")
+            : where + L.T(
+                tooLarge
+                    ? "\n\n空きが足りないため、ここまでは確保できません。このまま読み込みますか？"
+                    : "\n\n確保は BASIC の RUN か PRO の表示でできます。このまま読み込みますか？",
+                tooLarge
+                    ? "\n\nThere is not enough free RAM to reserve that much. Load it as it is?"
+                    : "\n\nReserving needs BASIC's RUN or PRO prompt. Load it as it is?");
+        var answer = await ask(MachineCodeTitle, question, canReserve);
+        if (answer == Answer.Cancel || (!canReserve && answer == Answer.No))
+            throw new OperationCanceledException(Cancelled);
+        if (!canReserve || answer != Answer.Yes)
+            return null;
         Reserve(size);
-        return L.T($"機械語エリアを {size:X}h バイト確保してから、{name} を読み込みます。",$"Reserving {size:X}h bytes for machine code, then loading {name}.");
+        return ReservingThenLoading(size, name);
     }
+    /// <summary>確保してから読み込むことを知らせるメッセージ。</summary>
+    /// <param name="size">確保する大きさ（バイト）。</param>
+    /// <param name="name">ファイル名。</param>
+    /// <returns>メッセージ（表示中の言語）。</returns>
+    static string ReservingThenLoading(int size, string name) => L.T(
+        $"機械語エリアを {size:X}h バイト確保してから、{name} を読み込みます。",
+        $"Reserving {size:X}h bytes for machine code, then loading {name}.");
     // Once the typed reservation has gone through (nothing left to type), the BIN
     // goes in if the area came out as asked; otherwise nothing is written.
     /// <summary>確保を待っている BIN があれば、確保が終わったところで書き込む。</summary>
+    /// <remarks>
+    /// MainWindow がコマごとに呼ぶ。キー入力の待ち行列が空になってから、機械語エリアが足りていれば書き込み、
+    /// 結果を <c>notify</c> で知らせる（足りなければ書かない）。
+    /// </remarks>
     internal void Finish() {
-        if(pendingBin is not {} job || getCore() is not {} core || !input.Idle)return;
-        pendingBin=null;
-        if(MachineCodeArea.Read(core) is not {Size:var got} || got<job.Size){notify(L.T($"機械語エリアを確保できなかったため、{job.Name} は読み込みませんでした。",$"The machine-code area was not reserved, so {job.Name} was not loaded."));return;}
+        if (pendingBin is not { } job || getCore() is not { } core || !input.Idle)
+            return;
+        pendingBin = null;
+        if (MachineCodeArea.Read(core) is not { Size: var got } || got < job.Size) {
+            notify(L.T(
+                $"機械語エリアを確保できなかったため、{job.Name} は読み込みませんでした。",
+                $"The machine-code area was not reserved, so {job.Name} was not loaded."));
+            return;
+        }
         try {
-            var (address,length)=BinaryTransfer.Load(core,job.Data,0,true);
+            var (address, length) = BinaryTransfer.Load(core, job.Data, 0, true);
             refreshed();
-            string wrote=L.T($"機械語エリアを確保し、{job.Name} を {address:X5}-{address+length-1:X5} に書き込みました。",$"Reserved the machine-code area and wrote {job.Name} to {address:X5}-{address+length-1:X5}.");
-            if(job.Call is int call) {
-                if(CanCall(core)){TypeCall(call);wrote+=L.T($" CALL &H{call:X5} で実行します。",$" Running it with CALL &H{call:X5}.");}
-                else wrote+=L.T($" 実行は CALL &H{call:X5}（BASIC の RUN か PRO の表示で）。",$" To run it: CALL &H{call:X5} (at BASIC's RUN or PRO prompt).");
+            string wrote = L.T(
+                $"機械語エリアを確保し、{job.Name} を {address:X5}-{address + length - 1:X5} に書き込みました。",
+                $"Reserved the machine-code area and wrote {job.Name} to {address:X5}-{address + length - 1:X5}.");
+            if (job.Call is int call) {
+                if (CanCall(core)) {
+                    TypeCall(call);
+                    wrote += L.T($" CALL &H{call:X5} で実行します。", $" Running it with CALL &H{call:X5}.");
+                } else
+                    wrote += L.T(
+                        $" 実行は CALL &H{call:X5}（BASIC の RUN か PRO の表示で）。",
+                        $" To run it: CALL &H{call:X5} (at BASIC's RUN or PRO prompt).");
             }
             notify(wrote);
-        } catch(Exception ex) {notify(ex.Message);}
+        } catch (Exception ex) { notify(ex.Message); }
     }
-    /// <summary>機械語エリアを size バイトにする（ROM の確保の処理を打ち込み、メインメニューから BASIC に戻す）。</summary>
+    /// <summary>機械語エリアを size バイトにする（ROM の確保の処理を呼ぶ命令を打ち込み、メインメニューから BASIC に戻す）。</summary>
+    /// <param name="size">機械語エリアの大きさ（バイト。0 なら、確保してある分を BASIC に返す）。</param>
     /// <returns>結果のメッセージ</returns>
+    /// <exception cref="InvalidOperationException">
+    /// 本体がない、一時停止中、機械語エリアが読めない、大きすぎる（または負）、プログラムの実行中、BASIC の入力待ちでないとき。
+    /// </exception>
+    /// <remarks>キーを打ち込むだけで、確保が終わるのは本体がそれを処理したあと。今と同じ大きさなら何も打たない。</remarks>
     internal string Reserve(int size) {
-        if(getCore() is not {} core)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
-        if(paused())throw new InvalidOperationException(L.T("一時停止を解除してください。","Resume the machine first."));
-        var area=MachineCodeArea.Read(core);int free=BasicImage.FreeBytes(core);
-        if(area is not {} a || free<0)throw new InvalidOperationException(L.T("今の RAM からは機械語エリアを読めません。","The machine-code area cannot be read from the RAM now."));
-        if(size<0 || size>MachineCodeArea.Largest(a.Size,free))throw new InvalidOperationException(L.T($"大きすぎます。いちばん大きくて {MachineCodeArea.Largest(a.Size,free):X}h バイトです。",$"Too large: the most is {MachineCodeArea.Largest(a.Size,free):X}h bytes."));
-        if(size==a.Size)return L.T("機械語エリアの大きさは変わりません。","The machine-code area stays the size it is.");
-        int mode=Native.e500_symbols(core.Handle,0);
-        if((mode&1)!=0)throw new InvalidOperationException(L.T("プログラムの実行中です。BRK（Esc）で止めてから行ってください。","A program is running. Stop it with BRK (Esc) first."));
-        if((mode&6)==0)throw new InvalidOperationException(L.T("BASIC の RUN モードか PRO モードにしてから行ってください（BASIC キー、PC の F7）。","Switch to BASIC's RUN or PRO mode first (the BASIC key, F7 on the PC)."));
+        if (getCore() is not { } core)
+            throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
+        if (paused())
+            throw new InvalidOperationException(L.T("一時停止を解除してください。", "Resume the machine first."));
+        var read = MachineCodeArea.Read(core);
+        int free = BasicImage.FreeBytes(core);
+        if (read is not { } area || free < 0)
+            throw new InvalidOperationException(L.T(
+                "今の RAM からは機械語エリアを読めません。",
+                "The machine-code area cannot be read from the RAM now."));
+        int largest = MachineCodeArea.Largest(area.Size, free);
+        if (size < 0 || size > largest)
+            throw new InvalidOperationException(L.T(
+                $"大きすぎます。いちばん大きくて {largest:X}h バイトです。",
+                $"Too large: the most is {largest:X}h bytes."));
+        if (size == area.Size)
+            return L.T("機械語エリアの大きさは変わりません。", "The machine-code area stays the size it is.");
+        int symbols = Symbols(core);
+        if (ProgramRunning(symbols))
+            throw new InvalidOperationException(L.T(
+                "プログラムの実行中です。BRK（Esc）で止めてから行ってください。",
+                "A program is running. Stop it with BRK (Esc) first."));
+        if (!AtBasicPrompt(symbols))
+            throw new InvalidOperationException(L.T(
+                "BASIC の RUN モードか PRO モードにしてから行ってください（BASIC キー、PC の F7）。",
+                "Switch to BASIC's RUN or PRO mode first (the BASIC key, F7 on the PC)."));
         input.Tap(Keyboard.Codes["C-CE"]);
-        input.Paste(MachineCodeArea.Command(size)+"\n");
+        input.Paste(MachineCodeArea.Command(size) + "\n");
         // The ROM ends at the main menu; a second later, BASIC brings the prompt back.
-        input.Queue.Enqueue((Keyboard.Codes["BASIC"],false,CpuHz));
+        input.Queue.Enqueue((Keyboard.Codes["BASIC"], false, CpuHz));
         input.Tap(Keyboard.Codes["BASIC"]);
-        return size==0?L.T("機械語エリアを返しています。","Giving the machine-code area back.")
-            :L.T($"機械語エリアを {size:X}h バイト（{size} バイト）にしています。",$"Making the machine-code area {size:X}h bytes ({size} bytes).");
+        return size == 0
+            ? L.T("機械語エリアを返しています。", "Giving the machine-code area back.")
+            : L.T(
+                $"機械語エリアを {size:X}h バイト（{size} バイト）にしています。",
+                $"Making the machine-code area {size:X}h bytes ({size} bytes).");
     }
+    /// <summary>プログラムの実行中で読み込めないときのメッセージ。</summary>
+    static string ProgramRunningOnLoad => L.T(
+        "プログラムの実行中です。BRK（Esc）で止めてから読み込んでください。",
+        "A program is running. Stop it with BRK (Esc) first.");
     // A machine-code file with the SAVE M header goes straight into memory at the
     // address the header gives, in any mode. Anything else is a BASIC program,
     // text or the machine's own tokenised form: the ROM reads either from the
@@ -146,78 +321,172 @@ internal sealed class ProgramLoader(Func<Core?> getCore,IKeyInput input,Func<boo
     /// <param name="path">読み込むファイル</param>
     /// <param name="run">BAS なら読み込んだあと実行する（LOAD "X:...",R）</param>
     /// <returns>結果のメッセージ</returns>
-    internal async Task<string> Load(string path,bool run) {
-        if(getCore() is not {} core)throw new InvalidOperationException(L.T("ROMが読み込まれていません。","No ROM is loaded."));
-        if(paused())throw new InvalidOperationException(L.T("一時停止を解除してから読み込んでください。","Resume the machine before loading."));
+    /// <remarks>
+    /// SAVE M のヘッダーのある機械語はそのアドレスへ書き、本体が保存した形の BASIC は RAM に直接入れ、
+    /// ほかの BAS は CE-140F のフォルダに置いて LOAD を打つ。UI のスレッドから呼ぶ。
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// 本体がない、一時停止中、前の読み込みのキー入力が残っている、プログラムの実行中、CE-140F がない、BASIC の入力待ちでないとき。
+    /// </exception>
+    /// <exception cref="FileNotFoundException">ファイルがないとき。</exception>
+    /// <exception cref="InvalidDataException">
+    /// 1MB を超えるとき、ヘッダーのない BIN、書く範囲が RAM にないか使用中の所に重なるとき。
+    /// </exception>
+    /// <exception cref="OperationCanceledException">機械語エリアの質問で読み込みをやめたとき。</exception>
+    internal async Task<string> Load(string path, bool run) {
+        if (getCore() is not { } core)
+            throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
+        if (paused())
+            throw new InvalidOperationException(L.T(
+                "一時停止を解除してから読み込んでください。",
+                "Resume the machine before loading."));
         // One load at a time: the last one may still be typing (a reservation, a LOAD).
         // 読み込みは1つずつ（前の読み込みが、確保や LOAD をまだ打っていることがある）。
-        if(pendingBin is not null || input.Queue.Count>0)throw new InvalidOperationException(L.T("前の読み込み（キー入力）が終わってから読み込んでください。","Wait for the last load (keys still being typed) to finish."));
-        var info=new FileInfo(path);
-        if(!info.Exists)throw new FileNotFoundException(L.T("ファイルが見つかりません。","The file was not found."),path);
-        if(info.Length>0x100000+BinaryTransfer.HeaderLength)throw new InvalidDataException(L.T("1MBを超えるファイルは読み込めません。","Files larger than 1MB cannot be loaded."));
-        byte[] data=File.ReadAllBytes(path);
-        bool bin=string.Equals(info.Extension,".bin",StringComparison.OrdinalIgnoreCase);
-        if(BinaryTransfer.TryReadHeader(data,out int binStart,out int binLength)) {
-            // Machine code outside the machine-code area sits in BASIC's free space,
-            // where the program, the variables or a later reservation can overwrite
-            // it: offer to take the area down to its start first, then load.
-            // 機械語エリアの外の機械語は BASIC の空きにあり、上書きされうるので、先に確保してから読み込むかを聞く。
-            string? reserving=await MachineCodeOffer(core,info.Name,binStart,binLength);
-            // Where to CALL it is settled now, while the BASIC program is as it was.
-            // CALL する番地はここで決める（BASIC のプログラムがまだそのままのうちに）。
-            var (call,note)=await RunPlan(core,info.Name,data,binStart,binLength,run);
-            if(reserving is not null){pendingBin=(info.Name,data,0xbfc00-binStart,call);return reserving;}
-            var (address,length)=BinaryTransfer.Load(core,data,0,true);
-            refreshed();
-            if(call is int c)TypeCall(c);
-            return L.T($"{info.Name} を {address:X5}-{address+length-1:X5} に書き込みました（{length}バイト）。",$"Wrote {info.Name} to {address:X5}-{address+length-1:X5} ({length} bytes).")+note;
-        }
+        if (pendingBin is not null || input.Queue.Count > 0)
+            throw new InvalidOperationException(L.T(
+                "前の読み込み（キー入力）が終わってから読み込んでください。",
+                "Wait for the last load (keys still being typed) to finish."));
+        var info = new FileInfo(path);
+        if (!info.Exists)
+            throw new FileNotFoundException(L.T("ファイルが見つかりません。", "The file was not found."), path);
+        if (info.Length > 0x100000 + BinaryTransfer.HeaderLength)
+            throw new InvalidDataException(L.T(
+                "1MBを超えるファイルは読み込めません。",
+                "Files larger than 1MB cannot be loaded."));
+        byte[] data = File.ReadAllBytes(path);
+        bool bin = string.Equals(info.Extension, ".bin", StringComparison.OrdinalIgnoreCase);
+        if (BinaryTransfer.TryReadHeader(data, out int binStart, out int binLength))
+            return await LoadMachineCode(core, info.Name, data, binStart, binLength, run);
         // A program the machine saved goes straight into RAM: no LOAD, no CE-140F,
         // any mode. A layout this does not know, or a text file, goes on to LOAD.
         // 本体が保存した形のプログラムは RAM に直接入れる（LOAD も CE-140F も使わず、どのモードでも）。
-        if(!bin && BasicImage.IsSaved(data)) {
-            if((Native.e500_symbols(core.Handle,0)&1)!=0)throw new InvalidOperationException(L.T("プログラムの実行中です。BRK（Esc）で止めてから読み込んでください。","A program is running. Stop it with BRK (Esc) first."));
-            if(BasicImage.Load(core,data)) {
+        if (!bin && BasicImage.IsSaved(data)) {
+            if (ProgramRunning(Symbols(core)))
+                throw new InvalidOperationException(ProgramRunningOnLoad);
+            if (BasicImage.Load(core, data)) {
                 refreshed();
-                string loaded=L.T($"{info.Name} を RAM に直接読み込みました（{data.Length}バイト）。",$"Loaded {info.Name} straight into RAM ({data.Length} bytes).");
-                if(!run)return loaded;
+                string loaded = L.T(
+                    $"{info.Name} を RAM に直接読み込みました（{data.Length}バイト）。",
+                    $"Loaded {info.Name} straight into RAM ({data.Length} bytes).");
+                if (!run)
+                    return loaded;
                 // RUN is typed at BASIC's prompt only; elsewhere it would be a stray key.
-                if((Native.e500_symbols(core.Handle,0)&6)==0)return loaded+L.T(" 実行は BASIC の RUN か PRO モードで RUN と打ってください。"," To run it, type RUN in BASIC's RUN or PRO mode.");
-                input.Tap(Keyboard.Codes["C-CE"]);input.Paste("RUN\n");
-                return L.T($"{info.Name} を RAM に直接読み込んで実行します。",$"Loaded {info.Name} straight into RAM and running it.");
+                if (!AtBasicPrompt(Symbols(core)))
+                    return loaded + L.T(
+                        " 実行は BASIC の RUN か PRO モードで RUN と打ってください。",
+                        " To run it, type RUN in BASIC's RUN or PRO mode.");
+                input.Tap(Keyboard.Codes["C-CE"]);
+                input.Paste("RUN\n");
+                return L.T(
+                    $"{info.Name} を RAM に直接読み込んで実行します。",
+                    $"Loaded {info.Name} straight into RAM and running it.");
             }
         }
-        if(bin)throw new InvalidDataException(L.T("SAVE M のヘッダーがない BIN は、書き込むアドレスが分かりません。デバッグ（Ctrl+D）の「BIN書込み」でアドレスを指定してください。","A BIN without the SAVE M header does not say where it goes. Use BIN load in the debugger (Ctrl+D) and give the address."));
+        if (bin)
+            throw new InvalidDataException(L.T(
+                "SAVE M のヘッダーがない BIN は、書き込むアドレスが分かりません。デバッグ（Ctrl+D）の「BIN書込み」でアドレスを指定してください。",
+                "A BIN without the SAVE M header does not say where it goes. Use BIN load in the debugger (Ctrl+D) and give the address."));
+        return await LoadThroughDrive(core, info, data, run);
+    }
+    /// <summary>SAVE M のヘッダーがある BIN を、ヘッダーのアドレスへ書く（先に機械語エリアを確保するなら、確保のあとで書く）。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="fileName">ファイル名。</param>
+    /// <param name="data">ファイルの中身（ヘッダーを含む）。</param>
+    /// <param name="binStart">ヘッダーの書く先頭の番地。</param>
+    /// <param name="binLength">ヘッダーの書くバイト数。</param>
+    /// <param name="run">「読み込んだら実行する」か。</param>
+    /// <returns>結果のメッセージ。</returns>
+    /// <exception cref="InvalidDataException">書く範囲が RAM にないか、使用中の所に重なるとき。</exception>
+    /// <exception cref="OperationCanceledException">質問で読み込みをやめたとき。</exception>
+    async Task<string> LoadMachineCode(Core core, string fileName, byte[] data, int binStart, int binLength, bool run) {
+        // Machine code outside the machine-code area sits in BASIC's free space,
+        // where the program, the variables or a later reservation can overwrite
+        // it: offer to take the area down to its start first, then load.
+        // 機械語エリアの外の機械語は BASIC の空きにあり、上書きされうるので、先に確保してから読み込むかを聞く。
+        string? reserving = await MachineCodeOffer(core, fileName, binStart, binLength);
+        // Where to CALL it is settled now, while the BASIC program is as it was.
+        // CALL する番地はここで決める（BASIC のプログラムがまだそのままのうちに）。
+        var (call, note) = await RunPlan(core, fileName, data, binStart, binLength, run);
+        if (reserving is not null) {
+            pendingBin = (fileName, data, SystemBytesStart - binStart, call);
+            return reserving;
+        }
+        var (address, length) = BinaryTransfer.Load(core, data, 0, true);
+        refreshed();
+        if (call is int callAddress)
+            TypeCall(callAddress);
+        return L.T(
+            $"{fileName} を {address:X5}-{address + length - 1:X5} に書き込みました（{length}バイト）。",
+            $"Wrote {fileName} to {address:X5}-{address + length - 1:X5} ({length} bytes).") + note;
+    }
+    /// <summary>BASIC のプログラムを CE-140F のフォルダに置き、LOAD "X:..." を打つ。</summary>
+    /// <remarks>フォルダに中身の違う同じ名前のファイルがあれば、上書きするかを聞く。</remarks>
+    /// <param name="core">本体。</param>
+    /// <param name="info">読み込むファイル。</param>
+    /// <param name="data">ファイルの中身。</param>
+    /// <param name="run">読み込んだあと実行するか（LOAD に ,R を付ける）。</param>
+    /// <returns>結果のメッセージ。上書きしないと答えたら、やめたことのメッセージ。</returns>
+    /// <exception cref="InvalidOperationException">CE-140F がない、プログラムの実行中、BASIC の入力待ちでないとき。</exception>
+    async Task<string> LoadThroughDrive(Core core, FileInfo info, byte[] data, bool run) {
         // A BASIC program goes through the CE-140F, with the machine at its BASIC prompt.
-        if((Native.e500_disk_status(core.Handle)&1)==0)throw new InvalidOperationException(L.T("BAS の読み込みには CE-140F を使います。「設定」で CE-140F を接続してください。","A BAS file loads through the CE-140F. Connect the CE-140F in Settings."));
-        int mode=Native.e500_symbols(core.Handle,0);
-        if((mode&1)!=0)throw new InvalidOperationException(L.T("プログラムの実行中です。BRK（Esc）で止めてから読み込んでください。","A program is running. Stop it with BRK (Esc) first."));
-        if((mode&6)==0)throw new InvalidOperationException(L.T("BASIC の RUN モードか PRO モードにしてから読み込んでください（BASIC キー、PC の F7）。","Switch to BASIC's RUN or PRO mode first (the BASIC key, F7 on the PC)."));
-        string name=DriveName(info.Name),target=Path.Combine(driveFolder(),name);
-        if(!string.Equals(Path.GetFullPath(target),info.FullName,StringComparison.OrdinalIgnoreCase)) {
-            if(File.Exists(target) && !File.ReadAllBytes(target).AsSpan().SequenceEqual(data) &&
-                await ask(L.T("プログラム読込","Load program"),L.T($"CE-140F のフォルダに、中身の違う {name} があります。上書きしますか？",$"The CE-140F folder has another {name}. Overwrite it?"),false)!=Answer.Yes)
-                return L.T("読み込みをやめました。","Loading was cancelled.");
-            File.WriteAllBytes(target,data);
+        if ((Native.e500_disk_status(core.Handle) & DiskConnected) == 0)
+            throw new InvalidOperationException(L.T(
+                "BAS の読み込みには CE-140F を使います。「設定」で CE-140F を接続してください。",
+                "A BAS file loads through the CE-140F. Connect the CE-140F in Settings."));
+        int symbols = Symbols(core);
+        if (ProgramRunning(symbols))
+            throw new InvalidOperationException(ProgramRunningOnLoad);
+        if (!AtBasicPrompt(symbols))
+            throw new InvalidOperationException(L.T(
+                "BASIC の RUN モードか PRO モードにしてから読み込んでください（BASIC キー、PC の F7）。",
+                "Switch to BASIC's RUN or PRO mode first (the BASIC key, F7 on the PC)."));
+        string name = DriveName(info.Name), target = Path.Combine(driveFolder(), name);
+        if (!string.Equals(Path.GetFullPath(target), info.FullName, StringComparison.OrdinalIgnoreCase)) {
+            if (File.Exists(target) && !File.ReadAllBytes(target).AsSpan().SequenceEqual(data)) {
+                string question = L.T(
+                    $"CE-140F のフォルダに、中身の違う {name} があります。上書きしますか？",
+                    $"The CE-140F folder has another {name}. Overwrite it?");
+                if (await ask(L.T("プログラム読込", "Load program"), question, false) != Answer.Yes)
+                    return Cancelled;
+            }
+            File.WriteAllBytes(target, data);
         }
         // C-CE first: whatever is on the line is not run together with the command.
         input.Tap(Keyboard.Codes["C-CE"]);
         // ,R runs the program once it is in (the ROM's own LOAD option).
-        string command=$"LOAD \"X:{name}\""+(run?",R":"");
-        input.Paste(command+"\n");
-        return run?L.T($"{name} を CE-140F から読み込んで実行します（{command}）。",$"Loading and running {name} from the CE-140F ({command}).")
-            :L.T($"{name} を CE-140F から読み込んでいます（{command}）。",$"Loading {name} from the CE-140F ({command}).");
+        string command = $"LOAD \"X:{name}\"" + (run ? ",R" : "");
+        input.Paste(command + "\n");
+        return run
+            ? L.T(
+                $"{name} を CE-140F から読み込んで実行します（{command}）。",
+                $"Loading and running {name} from the CE-140F ({command}).")
+            : L.T($"{name} を CE-140F から読み込んでいます（{command}）。", $"Loading {name} from the CE-140F ({command}).");
     }
     // The CE-140F takes an 8.3 name of A-Z, 0-9, _ and -. A PC name is cut down to
     // that: "my prog.bas" is MYPROG.BAS; one with nothing left is LOAD.BAS.
     /// <summary>PC のファイル名を、CE-140F が受け付ける 8.3 の名前（英大文字・数字・_・-）にする。</summary>
     /// <param name="fileName">PC のファイル名</param>
+    /// <returns>"MYPROG.BAS" の形の名前。拡張子がなければ .BAS、名前が残らなければ LOAD、デバイス名なら前に _ を付ける。</returns>
     internal static string DriveName(string fileName) {
-        static string Keep(string s,int max)=>new string(s.ToUpperInvariant().Where(c=>c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-').Take(max).ToArray());
-        string stem=Keep(Path.GetFileNameWithoutExtension(fileName),8),extension=Keep(Path.GetExtension(fileName).TrimStart('.'),3);
-        if(stem.Length==0)stem="LOAD";
+        // 大文字にし、使える文字だけを max 文字まで残す。
+        static string Keep(string text, int max) => new string(text.ToUpperInvariant()
+            .Where(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-')
+            .Take(max)
+            .ToArray());
+        string stem = Keep(Path.GetFileNameWithoutExtension(fileName), 8);
+        string extension = Keep(Path.GetExtension(fileName).TrimStart('.'), 3);
+        if (stem.Length == 0)
+            stem = "LOAD";
         // The device names are refused by the drive.
-        if(stem is "CON" or "PRN" or "AUX" or "NUL" || (stem.Length==4 && (stem.StartsWith("COM",StringComparison.Ordinal) || stem.StartsWith("LPT",StringComparison.Ordinal)) && stem[3] is >= '1' and <= '9'))stem="_"+stem;
-        return extension.Length==0?stem+".BAS":stem+"."+extension;
+        if (stem is "CON" or "PRN" or "AUX" or "NUL" || IsNumberedDevice(stem))
+            stem = "_" + stem;
+        return extension.Length == 0 ? stem + ".BAS" : stem + "." + extension;
     }
+    /// <summary>COM1〜COM9・LPT1〜LPT9 か。</summary>
+    /// <param name="stem">名前（拡張子なし、大文字）。</param>
+    /// <returns>そのデバイス名なら <c>true</c>。</returns>
+    static bool IsNumberedDevice(string stem) =>
+        stem.Length == 4
+        && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal))
+        && stem[3] is >= '1' and <= '9';
 }

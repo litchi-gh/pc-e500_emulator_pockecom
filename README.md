@@ -10,11 +10,12 @@
 
 | 機種 | ROM | 本体の外観 |
 |---|---|---|
-| PC-E500・PC-E550・PC-1480U・PC-1490U・PC-1490UII | 256KB | PC-E500 |
-| PC-E500S | 384KB（本体の S3A と拡張の S3B を結合） | PC-E500 |
-| PC-E650・PC-U6000 | 384KB（本体の S3A と拡張の S3B を結合） | PC-E650 |
+| PC-E500・PC-E500BL(PJ)・PC-E550・PC-1480U・PC-1490U・PC-1490UII | 256KB | 機種ごと（PC-E500 の形のケース） |
+| PC-E500S・PC-E650・PC-U6000 | 384KB（本体の S3A と拡張の S3B を結合） | 機種ごと（PC-E650 の形のケース） |
 
-**ROM は含まれていません。** お手持ちの実機から吸い出してください。周辺機器がなくても、ブザーの音をスマホで録音して吸い出せる [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper) があります（[吸い出しの手順](docs/manual/04_ROM.md#実機からromを吸い出す)）。PC-E500・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。
+本体の外観は開いた ROM の機種に自動で合わせます。「設定」で型番を選ぶこともできます。
+
+**ROM は含まれていません。** お手持ちの実機から吸い出してください。周辺機器がなくても、ブザーの音をスマホで録音して吸い出せる [PC-E500 BEEP ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper) があります（[吸い出しの手順](docs/manual/04_ROM.md#実機からromを吸い出す)）。PC-E500・PC-E500BL(PJ)・PC-E500S・PC-E550・PC-1480U・PC-1490UII・PC-E650・PC-U6000 の ROM で動作確認済みです。
 
 ## 動作環境
 
@@ -30,19 +31,28 @@ Windows 版の詳細です。
 |---|---|
 | OS | **Windows 10 / 11（64ビット版、x64）**。.NET のランタイムを同梱しているので、別に入れるものはありません |
 | CPU | x64 の CPU。目安は 2コア・2GHz 程度以上（ここ10年ほどの PC なら足ります） |
-| メモリ | アプリが使うのは 150MB 程度です。PC としては 4GB 以上を推奨します |
-| ディスク | 約 120MB（ROM・RAM カードなどのデータは別） |
+| メモリ | アプリが使うのは 300MB 程度です（サブウィンドウをいくつも開くと 400MB 近く）。PC としては 4GB 以上を推奨します |
+| ディスク | 約 110MB（ROM・RAM カードなどのデータは別） |
 | 画面 | 1280×800 以上を推奨します（ウィンドウの大きさは変えられます） |
 | 音 | BEEP を鳴らすときはサウンドデバイスが要ります（なくても動きます） |
 
-- Core i5-1235U での実測では、エミュレーションの処理は1コアで実機の約50倍の速さで進みます。等速なら CPU の1コアの2%ほど、4倍速でも1割ほどです。アプリが使ったメモリは、最大で約130MBでした。
+- Core i5-1235U での実測では、エミュレーションの処理は1コアで実機の約40〜90倍の速さで進みます（BASIC のプログラムによって違います）。等速で BASIC を動かしているとき、アプリ全体で CPU の1コアの1割ほどです。アプリが使ったメモリは約280MB、サブウィンドウを4つ開いて「実機に近い残像」にしたときで最大約370MBでした。
 - 動作を確かめたのは Windows 11（x64）です。Windows 10 と ARM 版の Windows（x64 のエミュレーションで動くはずのもの）は確かめていません。
 
 ## 見どころ
 
 ### 実機そっくりの本体
 
-キーの配置・形・印字、液晶の表示シンボルは、実機の写真で測った位置に合わせています。外観は PC-E500 と PC-E650 の2種類です。キーはマウスでも PC のキーボードでも押せます。
+キーの配置・形・印字、液晶の表示シンボルは、実機の写真で測った位置に合わせています。外観はシリーズの 9 機種分あり、ケースとキーの色、上の帯の型番やロゴも、それぞれの実機の写真に合わせています。キーはマウスでも PC のキーボードでも押せます。
+
+| | | |
+|---|---|---|
+| ![PC-E500](app/manual/images/case-pc-e500.png) | ![PC-E500BL(PJ)](app/manual/images/case-pc-e500bl.png) | ![PC-E550](app/manual/images/case-pc-e550.png) |
+| PC-E500 | PC-E500BL(PJ) | PC-E550 |
+| ![PC-1480U](app/manual/images/case-pc-1480u.png) | ![PC-1490U](app/manual/images/case-pc-1490u.png) | ![PC-1490UII](app/manual/images/case-pc-1490uii.png) |
+| PC-1480U | PC-1490U | PC-1490UII |
+| ![PC-E500S](app/manual/images/case-pc-e500s.png) | ![PC-E650](app/manual/images/case-pc-e650.png) | ![PC-U6000](app/manual/images/case-pc-u6000.png) |
+| PC-E500S | PC-E650 | PC-U6000 |
 
 | | |
 |---|---|
@@ -55,7 +65,11 @@ Windows 版の詳細です。
 
 ### フレーム補完でなめらかな動き
 
-「残像（フレーム補完）」を入れると、1ドットずつ動くもの（ゲームの自機や流れる星など）を、前の位置から次の位置へなめらかに滑らせて描きます。ゲームが1秒に数回しか画面を書き換えなくても、動きがカクカクしません。リアル表示のドットの間の線は動きません。
+「画面」の「液晶の残像」で「見やすい残像（フレーム補完）」（既定）を選ぶと、1ドットずつ動くもの（ゲームの自機や流れる星など）を、前の位置から次の位置へなめらかに滑らせて描きます。ゲームが1秒に数回しか画面を書き換えなくても、動きがカクカクしません。リアル表示のドットの間の線は動きません。
+
+### 実機に近い残像
+
+「実機に近い残像」を選ぶと、PC-E500 と PC-E650 の実機の液晶を毎秒120コマで撮って測った速さと濃さで、ドットを濃くしたり薄くしたりします。動くものは尾を引き、点滅は実機と同じ濃さの灰色や、ゆっくりした明暗のうねりになります。PC-E650・PC-E500S・PC-U6000 の ROM では PC-E650 の液晶、ほかの ROM では PC-E500 の液晶の値を使います。
 
 ### ゲームパッドで遊ぶ
 
@@ -142,6 +156,15 @@ curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom
 2. 実機から吸い出した ROM（[ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper) などで）を、データフォルダの `rom` に置きます。右クリックのメニューの「データフォルダを開く」で開けます。
 3. 起動して **PF1**（PC の F1）でメモリを初期化し、**BASIC**（F7）を押せば使えます。
 
+## 0.4.0 の主な変更（0.3.0 から）
+
+- 15 ピンのシリアル：本体の `COM:` と PC の間で、ファイルや文字をやり取りできます。PC の COM ポートを通して、実機ともつなげます（レベル変換器が要ります）。コマンドラインと MCP からも使えます。
+- 液晶：「実機に近い残像」を選べるようにしました。動くものの尾や、点滅で出す灰色が実機に近く見えます。液晶の色も、黄ばみを抑えました。
+- 外観：9 機種のケースをそろえました。「自動（ROM に合わせる）」にすると、開いた ROM の機種のケースになります。
+- 対応機種：PC-E500BL(PJ) の ROM（6.2）に対応しました。
+- Windows：ウィンドウを Ubuntu 版と同じ作りにしました。機能と操作は変わりません。
+- 修正：起動し直したときに違う ROM になることがあったのと、Ubuntu 版でエラーの知らせが出ないことがあったのを直しました。
+
 ## 0.3.0 の主な変更（0.2.1 から）
 
 - BIN の CALL 番地：「プログラム読込」で BIN を読み込むと、CALL する番地を探します。探す順は、ファイルのヘッダーの実行アドレス、RAM の BASIC にある `CALL &H…`、BIN の中身からの推定です。「読み込んだら実行する」に印があれば、そのまま `CALL` して実行します（推定の番地は聞いてから）。配布されていた BIN 95 本のうち 93 本で、説明書にある番地を推定できました。
@@ -185,7 +208,8 @@ curl -fsSL https://raw.githubusercontent.com/litchi-gh/pc-e500_emulator_pockecom
 |---|---|
 | 本プロジェクトのソースコード（`src/`、`tests/`、`tools/`） | [GNU General Public License v2.0 or later](LICENSE) |
 | SC62015 CPUコア（`src/native/sc62015.*`、`third_party/pockemul/`） | GPL-2.0。[matsumo/PockEmul](https://github.com/matsumo/PockEmul/tree/898c891abb25da94df8951f13a9fc4a0b986c69d) から移植。Copyright (C) Matsumo 1998,1999 |
-| ビルド済みアプリに同梱する .NET ランタイム / Windows Forms | MIT。通知は `app/DOTNET-LICENSE.txt`、`app/DOTNET-THIRD-PARTY-NOTICES.txt`、`app/WINDOWSDESKTOP-LICENSE.txt` |
+| ビルド済みアプリに同梱する .NET ランタイム | MIT。通知は `third_party/dotnet/` の `DOTNET-LICENSE.txt`、`DOTNET-THIRD-PARTY-NOTICES.txt`（配るファイルにも同梱） |
+| ビルド済みアプリに同梱する Avalonia、SkiaSharp、HarfBuzzSharp、Tmds.DBus、MicroCom | MIT。Windows 版の ANGLE（`av_libglesv2.dll`）は BSD-3-Clause。通知は `third_party/avalonia/`（配るファイルにも同梱）と [THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md) |
 | 内蔵ROM・テクニカルリファレンスマニュアル | 本プロジェクトに**含まれません**。シャープ株式会社の著作物であり、利用者が所有する実機から各自で吸い出してください。ROMのダウンロード・埋め込み・再配布は行いません |
 
 詳細な由来は [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md) にまとめています。SHARP、PC-E500、CE-140F などの名称は各権利者の商標です。本プロジェクトはシャープ株式会社とは無関係です。

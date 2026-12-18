@@ -34,7 +34,7 @@ ROM は含まれていません。お手持ちの実機から吸い出したも�
 3. 録音ファイルを BeepDump に読み込ませ、そろったら「ROM を保存」で保存します。PC-E650・PC-U6000 は結合した 384KB のファイルになります。
 4. できたファイルを `PC-E500(7.2).ROM` のような名前にして、`rom` フォルダに置きます。結合やヘッダーの除去は要りません。
 
-対応機種は PC-E500・PC-E500PJ・PC-1480U・PC-1490UII・PC-E550・PC-E650・PC-U6000 です。**実験的なツールです。** くわしい手順、確かめられていること、足りない所の録り直しかたは、[ROMDump の説明](https://github.com/litchi-gh/pc-e500_beep_romdumper)を見てください。
+対応機種は PC-E500・PC-E500BL(PJ)・PC-1480U・PC-1490UII・PC-E550・PC-E650・PC-U6000 です。**実験的なツールです。** くわしい手順、確かめられていること、足りない所の録り直しかたは、[ROMDump の説明](https://github.com/litchi-gh/pc-e500_beep_romdumper)を見てください。
 
 ### SAVEM で吸い出す（`tools/merge_savem_rom.py`）
 

@@ -34,7 +34,7 @@ There are two ways.
 3. Give the recordings to BeepDump and, when everything has been read, save the ROM. For a PC-E650 or PC-U6000 it is the merged 384 KB file.
 4. Name the file for its model and version, as `PC-E500(7.2).ROM`, and put it in the `rom` folder. Nothing needs merging or stripping.
 
-It takes the PC-E500, PC-E500PJ, PC-1480U, PC-1490UII, PC-E550, PC-E650 and PC-U6000. **It is an experimental tool**: [its own page](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) has the steps in full, what has been confirmed, and how to record what is missing.
+It takes the PC-E500, PC-E500BL(PJ), PC-1480U, PC-1490UII, PC-E550, PC-E650 and PC-U6000. **It is an experimental tool**: [its own page](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md) has the steps in full, what has been confirmed, and how to record what is missing.
 
 ### With SAVEM (`tools/merge_savem_rom.py`)
 
