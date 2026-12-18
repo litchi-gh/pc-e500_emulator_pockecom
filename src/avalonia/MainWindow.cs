@@ -417,15 +417,14 @@ internal sealed partial class MainWindow : Window
     /// <param name="Text">ボタンと項目の文字。</param>
     /// <param name="Icon">アイコンの名前（<see cref="Icons"/>）。</param>
     /// <param name="Action">押したときの処理。</param>
-    /// <param name="Checked">チェックの付く項目なら、その状態を返す処理（今はどのコマンドも null で、どこからも読まない）。</param>
     /// <param name="Pause">一時停止のコマンドか（文字とアイコンを「再開」と切り替える）。</param>
-    sealed record Command(string Text, string Icon, Action Action, Func<bool>? Checked = null, bool Pause = false);
+    sealed record Command(string Text, string Icon, Action Action, bool Pause = false);
     /// <summary>ツールバーと右クリックのメニューに並べるコマンド（並べる順）。</summary>
     /// <returns>今の言語で作ったコマンド。</returns>
     Command[] Commands() => [
         new(L.T("ROMを開く", "Open ROM"), Icons.OpenFolder, () => _ = OpenRom()),
         new(L.T("プログラム読込", "Load program"), Icons.Import, () => _ = LoadFile()),
-        new(L.T("一時停止", "Pause"), Icons.Pause, TogglePause, null, true),
+        new(L.T("一時停止", "Pause"), Icons.Pause, TogglePause, true),
         new(L.T("ステータス保存", "Save state"), Icons.Save, () => _ = SaveState()),
         new(L.T("ステータス読込", "Load state"), Icons.Load, () => _ = LoadState()),
         new(L.T("設定", "Settings"), Icons.Settings, ShowSettings),

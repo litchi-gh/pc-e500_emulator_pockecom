@@ -138,17 +138,26 @@ internal sealed class AudioOutput : IDisposable
     int inFlight;
     // Kept for the smoke test: it is the only way to see the starvation collapse,
     // which is silent from the outside apart from the audio being wrong.
-    /// <summary>デバイスに渡したサンプル数と、デバイスが空になって再開した回数（テスト用）。</summary>
-    internal long Delivered;
-    /// <summary>デバイスが空になり、最初から渡し直した回数（テスト用）。</summary>
-    internal int Restarts;
+    // Written by the writer thread, read by the UI thread.
+    // 書き込み用のスレッドが書き、UI のスレッドが読む。
+    /// <summary><see cref="Delivered"/> の中身。</summary>
+    long delivered;
+    /// <summary><see cref="Restarts"/> の中身。</summary>
+    int restarts;
+    /// <summary><see cref="Error"/> の中身。</summary>
+    volatile string? error;
+    /// <summary>デバイスに渡したサンプル数（テスト用）。どのスレッドから読んでもよい。</summary>
+    internal long Delivered => Interlocked.Read(ref delivered);
+    /// <summary>デバイスが空になり、最初から渡し直した回数（テスト用）。どのスレッドから読んでもよい。</summary>
+    internal int Restarts => Volatile.Read(ref restarts);
     /// <summary>消音するか。</summary>
     internal bool Muted;
     /// <summary>音量（0〜1）。</summary>
     internal float Volume = 0.5f;
-    /// <summary>再生のエラー（なければ null）。</summary>
+    /// <summary>再生のエラー（なければ null）。書き込み用のスレッドが書き換える。</summary>
     internal string? Error {
-        get; private set;
+        get => error;
+        private set => error = value;
     }
     // What the device is holding, and everything buffered ahead of it.
     /// <summary>デバイスが持っているバッファの数（1つ <see cref="Chunk"/> サンプル）。</summary>
@@ -237,7 +246,7 @@ internal sealed class AudioOutput : IDisposable
             bool wrote = false;
             if (pending.Count == 0 && primed) {
                 primed = false;
-                Restarts++;
+                Interlocked.Increment(ref restarts);
             }
             while (device != IntPtr.Zero && pending.Count < Cushion && Take() is { } chunk) {
                 Write(chunk);
@@ -309,7 +318,7 @@ internal sealed class AudioOutput : IDisposable
             inFlight--;
             outstanding = pending.Count;
         }
-        Delivered += pcm.Length;
+        Interlocked.Add(ref delivered, pcm.Length);
     }
 
     /// <summary>再生が終わったバッファを解放する。</summary>
