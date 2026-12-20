@@ -1409,6 +1409,15 @@ internal static class SmokeTest
             }
             var display = (DisplayWindow)form.TestWindow("display");
             await Task.Delay(300);
+            // What is picked is what is set, both ways. A radio button says it is picked before the other of its
+            // group is let go; the contrast is left alone here, as moving it sets the LCD again.
+            // どちら向きでも、選んだものになる。ラジオボタンは、同じ組のほかの選択が外れる前に選ばれたと知らせる。
+            // コントラストを動かすと液晶の表示も入れ直されるので、ここでは動かさない。
+            foreach (bool pick in (bool[])[false, true, false, true, false]) {
+                display.TestLcd(pick);
+                if (surface.RealLcd != pick || form.TestSettings.LcdDotLines != pick)
+                    throw new Exception($"Display window: {(pick ? "Real" : "Standard")} was picked, but not set");
+            }
             display.TestSet(false, LcdGlass.DefaultContrast);
             var packed = await Sample();
             display.TestSet(true, LcdGlass.DefaultContrast);

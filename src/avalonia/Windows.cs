@@ -430,21 +430,23 @@ internal sealed class DisplayWindow : AppWindow
             }
         };
         Fill(body, Ui.Footer(null, Ui.Button(L.T("閉じる", "Close"), Close)));
-        // コントラストの数字を書き直し、合わせている最中でなければ液晶の表示とコントラストを知らせる。
-        void Lcd() {
+        // コントラストの数字を書き直し、合わせている最中でなければ液晶の表示（dots ならリアル）とコントラストを知らせる。
+        // Each choice says what it is: when one is picked, the other of the group is still checked.
+        // どちらを選んだかは、選ばれた本人が伝える（選ばれたと知らせる時点では、同じ組のほかの選択はまだ外れていない）。
+        void Lcd(bool dots) {
             contrastText.Text = ((int)contrast.Value).ToString();
             if (!syncing)
-                LcdChanged?.Invoke(real.IsChecked == true, (int)contrast.Value);
+                LcdChanged?.Invoke(dots, (int)contrast.Value);
         }
         packed.IsCheckedChanged += (_, _) => {
             if (packed.IsChecked == true)
-                Lcd();
+                Lcd(false);
         };
         real.IsCheckedChanged += (_, _) => {
             if (real.IsChecked == true)
-                Lcd();
+                Lcd(true);
         };
-        contrast.ValueChanged += (_, _) => Lcd();
+        contrast.ValueChanged += (_, _) => Lcd(real.IsChecked == true);
         foreach (var choice in (RadioButton[])[noAfterimage, smoothAfterimage, realAfterimage])
             choice.IsCheckedChanged += (_, _) => {
                 if (!syncing && choice.IsChecked == true)
@@ -466,6 +468,9 @@ internal sealed class DisplayWindow : AppWindow
         (realLcd ? real : packed).IsChecked = true;
         contrast.Value = lcdContrast;
     }
+    /// <summary>テスト用：液晶の表示だけを選ぶ（コントラストは動かさない）。</summary>
+    /// <param name="realLcd"><c>true</c> ならリアル、<c>false</c> なら標準。</param>
+    internal void TestLcd(bool realLcd) => (realLcd ? real : packed).IsChecked = true;
     /// <summary>テスト用：ウィンドウの表示を選ぶ。</summary>
     /// <param name="view">選ぶ表示（押したときと同じに <see cref="ViewChanged"/> へ知らせる）。</param>
     internal void TestView(WindowView view) => views[(int)view].IsChecked = true;
