@@ -936,9 +936,11 @@ Bytes Ce140f::commandPrintData(Bytes b) {
         throw DiskError(WrongMode, "File not writable");
     if (!b.empty() && b.back() == 0)
         b.pop_back();
-    f.bytes.insert(f.bytes.end(), b.begin(), b.end());
-    if (f.bytes.size() > MaxFile)
+    // Checked first: a buffer over the limit could never be written, not even by CLOSE.
+    // 先に確かめる：上限を超えてためると、CLOSE でも書けず、それまでの分も失う。
+    if (f.bytes.size() + b.size() > MaxFile)
         throw DiskError(DiskFull, "File too large");
+    f.bytes.insert(f.bytes.end(), b.begin(), b.end());
     f.dirty = true;
     f.position = f.bytes.size();
     return {0};

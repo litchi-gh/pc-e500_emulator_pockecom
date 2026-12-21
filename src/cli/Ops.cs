@@ -232,7 +232,7 @@ internal sealed class Ops : IDisposable
     internal void StartFrom(string state) {
         var loaded = new Session(setup);
         try {
-            loaded.Core.Load(state);
+            loaded.Load(state);
         } catch {
             loaded.Dispose();
             throw;
@@ -845,7 +845,7 @@ internal sealed class Ops : IDisposable
         s.Core.Release();
         if (!s.Core.CanLoad)
             throw new InvalidOperationException(Core.CannotLoad);
-        s.Core.Load(path);
+        s.Load(path);
         return new();
     }
     /// <summary>run：プログラムを読み込んで実行する（BIN なら <see cref="RunBin"/>）。</summary>
@@ -896,8 +896,9 @@ internal sealed class Ops : IDisposable
     }
     /// <summary>program：今の BASIC のプログラムを取り出し、見せるかファイルに書く。</summary>
     /// <param name="v">to（書くファイル）、saved（本体で保存した形。to が要る）。</param>
-    /// <returns>プログラムのテキストか、保存したパスの知らせ（画面は見せない）。</returns>
+    /// <returns>プログラムのテキストか、保存したパスの知らせ（画面は見せない）。プログラムがなければその知らせだけで、ファイルは書かない。</returns>
     /// <exception cref="ArgumentException">saved なのに to がない。</exception>
+    /// <exception cref="InvalidOperationException">取り出せない（<see cref="Session.SaveBasic"/>）。</exception>
     Reply ShowProgram(Values v) {
         bool saved = v.Flag("saved") == true;
         string? to = v.Text("to");
@@ -905,8 +906,12 @@ internal sealed class Ops : IDisposable
             throw new ArgumentException(L.T("saved には to が要ります。", "saved needs to."));
         byte[] data = Machine.SaveBasic(saved);
         string text = saved ? "" : Session.FromMachine(data);
+        // Nothing to write: the file named by to is left as it is.
+        // 書くものがなければ、to のファイルには触れない。
+        if (saved ? data.Length == 0 : text.Length == 0)
+            return new(L.T("（プログラムはありません）", "(no program)"), false);
         if (to is null)
-            return new(text.Length > 0 ? text : L.T("（プログラムはありません）", "(no program)"), false);
+            return new(text, false);
         Save(to, saved ? data : Encoding.UTF8.GetBytes(text + "\n"));
         return new(L.T("保存しました: ", "Saved ") + to, false);
     }

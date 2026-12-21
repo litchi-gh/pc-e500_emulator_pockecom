@@ -121,6 +121,16 @@ internal sealed class Session : IDisposable
             throw;
         }
     }
+    /// <summary>状態ファイルを読み、構成の内蔵 RAM の容量をその状態のものにする。</summary>
+    /// <remarks>構成が古い容量のままだと、次の <see cref="Configure"/> で RAM の中身が消える。</remarks>
+    /// <param name="path">状態ファイル（*.e500state）のパス。</param>
+    /// <exception cref="InvalidDataException">ファイルが不正、ROM が違う、またはカードの容量が違う（<see cref="Core.Load"/>）。</exception>
+    internal void Load(string path) {
+        Core.Load(path);
+        Setup = Setup with {
+            Ram = Core.InternalKB
+        };
+    }
     /// <summary>構成どおりに CE-140F をつなぐ（接続しないなら外す。フォルダが空なら一時フォルダ）。</summary>
     /// <param name="core">つなぐ先のコア。</param>
     /// <param name="s">構成（<see cref="PokeCom.Setup.DiskConnected"/>・<see cref="PokeCom.Setup.Disk"/>・<see cref="PokeCom.Setup.DiskReadOnly"/> を見る）。</param>
@@ -639,26 +649,31 @@ internal sealed class Session : IDisposable
     /// </remarks>
     /// <param name="saved">本体で保存した形か（false ならテキスト）</param>
     /// <returns>中身（プログラムがなければ空）</returns>
-    /// <exception cref="InvalidOperationException">今は状態を保存・読み込みできない、または SAVE が時間内に終わらなかった。</exception>
+    /// <exception cref="InvalidOperationException">
+    /// 今は状態を保存・読み込みできない、SAVE が時間内に終わらなかった、または BASIC のエラーになった（PASS のあるプログラムなど）。
+    /// </exception>
     internal byte[] SaveBasic(bool saved) {
         byte[] state = Core.Snapshot();
         byte[] result = [];
+        string? failure = null;
         WithScratchDrive(() => {
             Prompt("RUN");
             string path = Path.Combine(scratch, "PROG.BAS");
             Type("SAVE \"X:PROG.BAS\"" + (saved ? "" : ",A") + "\n");
-            bool done = Finish(120);
-            if (done && BasicError() is null && File.Exists(path))
+            if (!Finish(120))
+                failure = L.T("プログラムを取り出せませんでした。", "The program could not be read.") + "\n" + Screen();
+            else if (BasicError() is string error)
+                failure = L.T("プログラムを取り出せませんでした: ", "The program could not be read: ") + error;
+            else if (File.Exists(path))
                 result = File.ReadAllBytes(path);
-            else if (!done)
-                throw new InvalidOperationException(
-                    L.T("プログラムを取り出せませんでした。", "The program could not be read.") + "\n" + Screen());
         });
         byte[]? card = Core.CardKB > 0 ? Core.CardImage() : null;
         if (Native.e500_load(Core.Handle, state, state.Length) == 0)
-            throw new InvalidOperationException(Core.CannotLoad);
+            throw new InvalidOperationException(failure ?? Core.CannotLoad);
         if (card is not null)
             Native.e500_memory(Core.Handle, 1, card, card.Length, 1);
+        if (failure is not null)
+            throw new InvalidOperationException(failure);
         return result;
     }
     /// <summary>本体の文字コードのテキストを、Unicode にする（改行は LF）。</summary>

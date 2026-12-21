@@ -759,6 +759,21 @@ void testCe140fReviewFixes(Ce140f &disk, const std::filesystem::path &path) {
     check(fs::file_size(path / "LOG.TXT") == 0, "PRINT# is kept until CLOSE");
     check(disk.command(withChecksum({0x04, 2})) == std::vector<BYTE>{0} && fs::file_size(path / "LOG.TXT") == 4,
           "CLOSE writes what PRINT# kept");
+    // PRINT# past 1MB is refused, and CLOSE still writes the lines before it.
+    {
+        const std::vector<BYTE> ok{0}, full{0x34};
+        std::vector<BYTE> block(250, 'A');
+        block.push_back(0);
+        bool taken = opened("LONG", "TXT", 2, 2) == ok;
+        size_t kept = 0;
+        for (; kept + 250 <= 1024 * 1024; kept += 250)
+            taken = taken && disk.command(withChecksum({0x15, 2})) == ok && disk.command(withChecksum(block)) == ok;
+        disk.command(withChecksum({0x15, 2}));
+        check(taken && disk.command(withChecksum(block)) == full, "PRINT# past 1MB");
+        check(disk.command(withChecksum({0x04, 2})) == ok && fs::file_size(path / "LONG.TXT") == kept,
+              "CLOSE after PRINT# past 1MB keeps the lines before it");
+        fs::remove(path / "LONG.TXT");
+    }
     // A line ends at a CR with no LF after it.
     std::ofstream(path / "CR.TXT", std::ios::binary) << "A\rB\r";
     check(opened("CR", "TXT", 1, 3) == std::vector<BYTE>{0}, "OPEN a file with CR line ends");

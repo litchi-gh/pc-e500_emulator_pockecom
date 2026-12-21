@@ -464,6 +464,16 @@ class Scripts(Folder):
         self.assertIn('20 PRINT "HELLO"', out)
         self.assertIn('no program', self.script('program\n'))
 
+    # PASS を付けたプログラムは取り出せないと知らせ、--to のファイルを書き換えない。プログラムがないときも書き換えない。
+    def test_program_not_read(self):
+        kept = self.dir / 'kept.bas'
+        kept.write_text('MY COPY\n', encoding='utf-8')
+        locked = 'load --program "10 PRINT 6*7"\nexec "PASS ""ABC"""\n'
+        for saved in ('', ' --saved'):
+            self.assertIn('Invisible program', self.script(f'{locked}program{saved} --to "{kept}"\n', code=1))
+            self.assertIn('no program', self.script(f'program{saved} --to "{kept}"\n'))
+        self.assertEqual(kept.read_text(encoding='utf-8'), 'MY COPY\n')
+
     # 機械語の BIN の読み込み（機械語エリアの確保、使用中や RAM のない番地の拒否）、load-bin と save-bin。
     def test_machine_code(self):
         # MV A,5 / MV [BE100],A / RETF at BE000.
@@ -697,6 +707,18 @@ class Scripts(Folder):
         out = self.script(f'exec "Z=5"\nsave-state "{state}"\nexec "Z=6"\nload-state "{state}"\nexec "PRINT Z+100"\n')
         self.assertIn('105', out.split())
         self.assertIn('105', cli('exec', 'PRINT Z+100', '--state', state)[1].split())
+
+    # 起動時と違う RAM の容量の状態を読んだあとも、カードを替えてプログラムが残り、configure --ram が効く。
+    def test_state_of_another_ram_size(self):
+        state, card = self.path('b.e500state'), self.path('c.img')
+        self.script(f'load --program "10 PRINT 5"\nsave-state "{state}"\ncard-create "{card}" 32\n', '--ram', '64')
+        out = self.script(f'load-state "{state}"\nconfigure --ram 32\n')
+        self.assertIn('Internal RAM: 32KB', out)
+        # Last: --state writes the state back, with the card.
+        swap = f'configure --card "{card}"\ninfo\nprogram\n'
+        for out in (self.script(f'load-state "{state}"\n{swap}'), self.script(swap, '--state', state)):
+            self.assertIn('Internal RAM: 64KB', out)
+            self.assertIn('10 PRINT 5', out)
 
 
 class Client:

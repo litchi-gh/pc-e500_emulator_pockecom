@@ -1111,7 +1111,12 @@ internal static class AtomicFile
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
-            File.WriteAllBytes(temp, bytes);
+            // On the disk before the rename: a power cut could leave the new name with no contents.
+            // 名前を替える前にディスクまで書く（直後の停電で、中身のないファイルが残らないように）。
+            using (var file = File.Create(temp)) {
+                file.Write(bytes);
+                file.Flush(true);
+            }
             var time = File.GetLastWriteTimeUtc(temp);
             File.Move(temp, path, true);
             return time;

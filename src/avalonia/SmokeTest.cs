@@ -2685,15 +2685,15 @@ sealed class FailingStream : MemoryStream
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
         Task.FromException(new IOException("write failed"));
 }
-/// <summary>書き込みが終わらないストリーム（テスト用。取り消しで終わる）。</summary>
+/// <summary>書き込みが終わらないストリーム（テスト用。Linux の /dev/usb/lp* のように、取り消しても終わらない）。</summary>
 sealed class HangingStream : MemoryStream
 {
-    /// <summary>書かずに、取り消されるまで終わらないタスクを返す。</summary>
+    /// <summary>書かずに、終わらないタスクを返す。</summary>
     /// <param name="buffer">書くはずのバイト（使わない）。</param>
     /// <param name="offset">buffer の中の始まり（使わない）。</param>
     /// <param name="count">書くはずのバイト数（使わない）。</param>
-    /// <param name="token">これが取り消されると、タスクは取り消しで終わる。</param>
-    /// <returns><paramref name="token"/> が取り消されるまで終わらないタスク。</returns>
+    /// <param name="token">取り消し（使わない）。</param>
+    /// <returns>終わらないタスク。</returns>
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
-        Task.Delay(Timeout.Infinite, token);
+        Task.Delay(Timeout.Infinite, CancellationToken.None);
 }

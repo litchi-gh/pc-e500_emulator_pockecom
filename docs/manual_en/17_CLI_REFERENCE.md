@@ -161,6 +161,8 @@ Reads the BASIC program in the machine, changing nothing.
 | `--to` | Write it to this file instead of showing it |
 | `--saved` | In the form the machine saves (with to) |
 
+A program protected with `PASS` cannot be read: that is an error (exit code 1). Then, and when there is no program, the `--to` file is not written.
+
 ### exec
 
 ```

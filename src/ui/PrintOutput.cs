@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Printing;
@@ -253,220 +252,26 @@ internal static class PagePrint
     }
 }
 
-// Writing to a printer can take its time - a USB write waits for the head, a
-// print job for the spooler, and a PDF printer asks for a file name - so it is
-// done on a thread of its own, never on the one that runs the machine. A USB
-// printer is fed after printing has paused for three seconds, to bring the last
-// line out to the cutter, and let go of until the next line. An ordinary
-// printer gets the lines gathered since its last job as one job at the same
-// pause, so a program's output is one printout, not a sheet per line. Lines
-// printed while the target cannot be reached are dropped, as on the device.
-// 印字の送り出し：専用のスレッドで送る（エミュレータを止めない）。USB は、印字が3秒止まったら紙を送って機器を放す。
-// ふつうのプリンタは、印字が3秒止まったら、それまでの行をまとめて1つの印刷にする。送れない間の行は捨てる。
-/// <summary>CE-126P の印字を、選んだプリンタへ送る。</summary>
+/// <summary>CE-126P の印字を、USB のサーマルプリンタか Windows のプリンタへ送る（送り方は <see cref="PrintWorker"/>）。</summary>
 [SupportedOSPlatform("windows")]
-internal sealed class PrintOutput : IPrintOut
+internal sealed class PrintOutput() : PrintWorker(OpenDevice)
 {
-    /// <summary>印字が止まってから、USB は紙を送り、ふつうのプリンタは印刷するまでの時間（ミリ秒）。</summary>
-    internal const int IdleMs = 3000;
-    /// <summary>送り出しのスレッドにさせる仕事。</summary>
-    abstract record Work;
-    /// <summary>1行を送る仕事。</summary>
-    /// <param name="Line">PC-E500 の文字コードの1行。</param>
-    /// <param name="Font">ROM の文字フォント。</param>
-    sealed record LineWork(byte[] Line, byte[] Font) : Work;
-    /// <summary>紙の全体を送る仕事。</summary>
-    /// <param name="Lines">紙の行（写したもの）。</param>
-    /// <param name="Font">ROM の文字フォント。</param>
-    sealed record SheetWork(byte[][] Lines, byte[] Font) : Work;
-    /// <summary>送り先を変える仕事。</summary>
-    /// <param name="Target">新しい送り先（null なら送らない）。</param>
-    sealed record TargetWork(PrintTarget? Target) : Work;
-    /// <summary>たまった分を出し切り、終わったら知らせる仕事。</summary>
-    /// <param name="Done">出し切ったときに Set する。</param>
-    sealed record FlushWork(ManualResetEventSlim Done) : Work;
-    /// <summary>送り出しのスレッドにさせる仕事の待ち行列。</summary>
-    readonly BlockingCollection<Work> queue = new();
-    /// <summary>送り出しのスレッド（<see cref="Run"/>）。</summary>
-    readonly Thread worker;
-    /// <summary>ウィンドウで選んだ送り先（どのスレッドからも読む）。</summary>
-    volatile PrintTarget? target;
-    /// <summary>今の送り先（null なら送らない）。</summary>
-    public PrintTarget? Target => target;
-    // Replaceable for the tests, which must not spend the user's paper.
-    /// <summary>USB の機器を開く処理（テストでは差し替える）。</summary>
-    internal Func<string, Stream> OpenUsb = OpenDevice;
     /// <summary>USB プリンタの機器を書き込み用に開く（テスト用：開けるかを確かめる）。</summary>
     /// <param name="path">機器のパス（<see cref="PrintTarget.Id"/>）。</param>
     /// <returns>書き込み用のストリーム。呼んだ側が Dispose する。</returns>
     /// <exception cref="IOException">開けないとき（つながっていない、ほかで使用中）。</exception>
     internal static Stream TestOpen(string path) => OpenDevice(path);
+    // Replaceable for the tests, which must not spend the user's paper.
     /// <summary>ふつうのプリンタで印刷する処理（テストでは差し替える）。</summary>
     internal Action<PrintDocument> PrintPages = document => document.Print();
-    /// <summary>送り出しの状態（エラーなら理由）。</summary>
-    public string Status { get; private set; } = L.T("送り先なし", "No printer");
-    /// <summary>送り先へ送った行の数。</summary>
-    internal int Sent {
-        get; private set;
-    }
-    /// <summary>最後の送り出しが失敗したか。</summary>
-    internal bool Failed {
-        get; private set;
-    }
-    // Worker's own state.
-    /// <summary>開いている USB プリンタ。手放している間は null。</summary>
-    Stream? device;
-    /// <summary>USB プリンタに印字したあと、まだ紙を送っていないか。</summary>
-    bool unfed;
-    /// <summary>ふつうのプリンタへ1つの印刷として出す、たまった行。</summary>
-    readonly List<byte[]> job = [];
-    /// <summary>たまった行を描くフォント。</summary>
-    byte[] jobFont = [];
-    /// <summary>最後に行を受けた時刻と、たまった印刷の最初の行の時刻（UTC）。</summary>
-    DateTime last, jobStarted;
-    /// <summary>送り出しのスレッドが使っている送り先。</summary>
-    PrintTarget? current;
-    // A program that prints more often than the pause never paused: nothing came
-    // out until it ended. A page's worth, or half a minute, prints all the same.
-    // 3秒より短い間隔で印字し続けても、1ページ分（60行）か30秒で印刷する。
-    /// <summary>1つの印刷にまとめる最大の行数と、最初の行からの最大の秒数。</summary>
-    const int JobLines = 60, JobSeconds = 30;
-    // A USB write that the printer does not take (out of paper, cover open) gives up
-    // after this, instead of holding the thread - and every later line - for good.
-    /// <summary>USB の書き込みを待つ時間の上限（ミリ秒）。</summary>
-    internal int WriteTimeout = 10000;
-    /// <summary>送り出しのスレッドを始める。</summary>
-    internal PrintOutput() {
-        // STA: a printer that asks where to save (a PDF printer) shows a dialog.
-        worker = new Thread(Run) { IsBackground = true, Name = "PokeCom printer" };
-        worker.SetApartmentState(ApartmentState.STA);
-        worker.Start();
-    }
-    /// <summary>送り先を変える（前の送り先にたまった分は先に出す）。</summary>
-    /// <param name="next">新しい送り先。null なら送るのをやめる。</param>
-    public void Select(PrintTarget? next) {
-        target = next;
-        Add(new TargetWork(next));
-    }
-    /// <summary>印字された1行を送る（送り先がなければ何もしない）。</summary>
-    /// <param name="line">PC-E500 の文字コードの1行。</param>
-    /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
-    public void Line(byte[] line, byte[] font) {
-        if (target is not null)
-            Add(new LineWork(line, font));
-    }
-    /// <summary>紙の全体を今の送り先へ送る。</summary>
-    /// <param name="lines">紙の行（古い順）。呼んだときに写すので、あとで変わってよい。</param>
-    /// <param name="font">ROM の文字フォント。</param>
-    public void Sheet(IReadOnlyList<byte[]> lines, byte[] font) {
-        if (lines.Count > 0)
-            Add(new SheetWork([.. lines], font));
-    }
-    /// <summary>たまった分をすぐに出し、終わるまで待つ（テストと、プログラムの終了時に使う）。</summary>
-    /// <param name="timeout">待つ長さの上限（ミリ秒）。</param>
-    /// <returns>出し終えたら <c>true</c>。時間切れか、閉じたあとなら <c>false</c>。</returns>
-    public bool Flush(int timeout) {
-        using var done = new ManualResetEventSlim();
-        if (!Add(new FlushWork(done)))
-            return false;
-        return done.Wait(timeout);
-    }
-    /// <summary>送り出しのスレッドに仕事を渡す。</summary>
-    /// <param name="work">させる仕事。</param>
-    /// <returns>渡せたか（閉じたあとなら <c>false</c>）。</returns>
-    bool Add(Work work) {
-        try {
-            queue.Add(work);
-            return true;
-        } catch (InvalidOperationException) { return false; }
-    }
-    /// <summary>
-    /// 送り出しのスレッドの本体：仕事を順にこなし、印字が止まって <see cref="IdleMs"/> たつか、
-    /// たまった行が行数か時間の上限に達したら出し切る。
-    /// </summary>
-    void Run() {
-        try {
-            while (!queue.IsCompleted) {
-                if (queue.TryTake(out var work, 200))
-                    Do(work);
-                else if ((unfed || job.Count > 0) && (DateTime.UtcNow - last).TotalMilliseconds >= IdleMs)
-                    Settle();
-                bool jobFull = job.Count >= JobLines;
-                if (jobFull || (job.Count > 0 && (DateTime.UtcNow - jobStarted).TotalSeconds >= JobSeconds))
-                    Settle();
-            }
-        } catch (InvalidOperationException) { }
-        Settle();
-    }
-    /// <summary>仕事1つをこなす（送り出しのスレッドから呼ぶ）。</summary>
-    /// <param name="work">仕事。</param>
-    void Do(Work work) {
-        switch (work) {
-            case TargetWork select:
-                Settle();
-                current = select.Target;
-                Status = current is null ? L.T("送り先なし", "No printer") : L.T("待機中: ", "Ready: ") + current.Label;
-                Failed = false;
-                break;
-            case LineWork line:
-                Send([line.Line], line.Font);
-                break;
-            // Lines waiting for a job go out first: the sheet holds them too, and added
-            // to the same job they printed twice.
-            case SheetWork sheet:
-                Settle();
-                Send(sheet.Lines, sheet.Font);
-                Settle();
-                break;
-            case FlushWork flush:
-                Settle();
-                flush.Done.Set();
-                break;
-        }
-    }
-    /// <summary>行を送り先へ送る（USB はすぐ印字し、ふつうのプリンタは1つの印刷にするためにためる）。</summary>
-    /// <remarks>USB に書けなければ状態に理由を入れ、プリンタを手放す（その行は捨てる）。</remarks>
-    /// <param name="lines">送る行。</param>
-    /// <param name="font">ROM の文字フォント（空なら ASCII の文字で送る）。</param>
-    void Send(IReadOnlyList<byte[]> lines, byte[] font) {
-        if (current is null)
-            return;
-        last = DateTime.UtcNow;
-        if (current.Kind == PrintTarget.Windows) {
-            if (job.Count == 0)
-                jobStarted = DateTime.UtcNow;
-            job.AddRange(lines);
-            jobFont = font;
-            return;
-        }
-        try {
-            if (device is null) {
-                device = Open(current);
-                Write(ThermalRaster.Reset);
-            }
-            foreach (var line in lines) {
-                Write(font.Length > 0 ? ThermalRaster.Line(line, font) : ThermalRaster.PlainText(line));
-                Sent++;
-            }
-            unfed = true;
-            Failed = false;
-            Status = L.T($"印字しました（{Sent}行）: ", $"Printed ({Sent} lines): ") + current.Label;
-        } catch (Exception ex) {
-            // A device that failed is let go of: kept, every later line went to the dead handle.
-            Fail(ex);
-            unfed = false;
-            device?.Dispose();
-            device = null;
-        }
-    }
     // A printer moved to another USB port is there under another path: looked
     // for by its name once, and used from then on.
     /// <summary>USB の送り先を開く（開けなければ、同じ名前の機器を探して開き直す）。</summary>
-    /// <remarks>別のパスで見つかれば、それを今の送り先にして <see cref="Moved"/> を起こす。</remarks>
+    /// <remarks>別のパスで見つかれば、それを今の送り先にする（<see cref="PrintWorker.MoveTo"/>）。</remarks>
     /// <param name="at">送り先。</param>
     /// <returns>書き込み用のストリーム。</returns>
-    /// <exception cref="IOException">どちらのパスでも開けないとき（<see cref="OpenUsb"/> の例外がそのまま出る）。</exception>
-    Stream Open(PrintTarget at) {
+    /// <exception cref="IOException">どちらのパスでも開けないとき（<see cref="PrintWorker.OpenUsb"/> の例外がそのまま出る）。</exception>
+    protected override Stream Open(PrintTarget at) {
         try {
             return OpenUsb(at.Id);
         } catch (Exception) {
@@ -474,65 +279,14 @@ internal sealed class PrintOutput : IPrintOut
             if (moved is null || moved == at || moved.Kind != PrintTarget.Usb)
                 throw;
             var stream = OpenUsb(moved.Id);
-            current = moved;
-            target = moved;
-            Moved?.Invoke(moved);
+            MoveTo(moved);
             return stream;
         }
     }
-    /// <summary>USB の送り先が別の差し込み口（別のパス）で見つかったとき（設定に残すため。送り出しのスレッドから呼ぶ）。</summary>
-    public event Action<PrintTarget>? Moved;
-    /// <summary>開いている USB プリンタにバイトを書く（<see cref="WriteTimeout"/> まで待つ）。</summary>
-    /// <param name="bytes">書くバイト。</param>
-    /// <exception cref="IOException">時間内に受け付けられないとき（紙切れ、カバーが開いているなど）や、書けないとき。</exception>
-    void Write(byte[] bytes) {
-        using var cancel = new CancellationTokenSource(WriteTimeout);
-        try {
-            device!.WriteAsync(bytes, 0, bytes.Length, cancel.Token).GetAwaiter().GetResult();
-            device.Flush();
-        } catch (OperationCanceledException) {
-            throw new IOException(L.T(
-                "プリンタが受け付けません（紙切れ、カバーが開いている、など）。",
-                "The printer is not taking data (out of paper, cover open...)."));
-        }
-    }
-    /// <summary>印字が止まったときの後始末：USB は紙を送って機器を放し、ふつうのプリンタはためた行を印刷する。</summary>
-    void Settle() {
-        FeedAndRelease();
-        PrintJob();
-    }
-    /// <summary>USB プリンタに印字したあとなら紙を <see cref="ThermalRaster.FeedDots"/> ドット送り、プリンタを閉じる。</summary>
-    void FeedAndRelease() {
-        try {
-            if (device is not null && unfed)
-                Write(ThermalRaster.Feed(ThermalRaster.FeedDots));
-        } catch (Exception ex) {
-            Fail(ex);
-        } finally {
-            unfed = false;
-            device?.Dispose();
-            device = null;
-        }
-    }
-    /// <summary>たまった行を、ふつうのプリンタへ1つの印刷として出す（<see cref="PrintPages"/>）。失敗すれば状態に理由を入れる。</summary>
-    void PrintJob() {
-        if (job.Count == 0 || current is not { Kind: PrintTarget.Windows } printer)
-            return;
-        var lines = job.ToArray();
-        job.Clear();
-        try {
-            using var document = PagePrint.Document(printer.Id, lines, jobFont);
-            PrintPages(document);
-            Sent += lines.Length;
-            Failed = false;
-            Status = L.T($"印刷しました（{lines.Length}行）: ", $"Printed ({lines.Length} lines): ") + printer.Label;
-        } catch (Exception ex) { Fail(ex); }
-    }
-    /// <summary>失敗したことを記録し、状態を「印刷できません」に理由を続けた文にする。</summary>
-    /// <param name="ex">起きた例外。</param>
-    void Fail(Exception ex) {
-        Failed = true;
-        Status = L.T("印刷できません: ", "Could not print: ") + ex.Message;
+    /// <inheritdoc/>
+    protected override void Print(PrintTarget printer, byte[][] lines, byte[] font) {
+        using var document = PagePrint.Document(printer.Id, lines, font);
+        PrintPages(document);
     }
     // A raw write to the printer class's interface, the way the device works
     // with it: no driver, no queue. Shared, so a print queue on it is not blocked.
@@ -569,11 +323,5 @@ internal sealed class PrintOutput : IPrintOut
         }
         // Overlapped, so a write that hangs can be given up (WriteTimeout).
         return new FileStream(handle, FileAccess.Write, 1, true);
-    }
-    /// <summary>送り出しを止める（たまった分は出してから）。</summary>
-    /// <remarks>仕事の受け付けを終え、送り出しのスレッドの終わりを最大5秒待つ。</remarks>
-    public void Dispose() {
-        queue.CompleteAdding();
-        worker.Join(5000);
     }
 }

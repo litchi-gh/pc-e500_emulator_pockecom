@@ -12,6 +12,8 @@ Push-Location $PSScriptRoot
 try {
     & cmd /d /c tools\test-native.cmd
     if ($LASTEXITCODE -ne 0) { throw 'Native tests failed.' }
+    & cmd /d /c tools\test-cassette.cmd
+    if ($LASTEXITCODE -ne 0) { throw 'Cassette tests failed.' }
     # The PC-E500 ROM Ver.7.2, named model(version).ROM, or the older PC-E500.rom.
     $romPath = @('PC-E500(7.2).ROM', 'PC-E500.rom') | ForEach-Object { Join-Path $PSScriptRoot ('app/rom/' + $_) } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $romPath) { throw 'app/rom has no PC-E500(7.2).ROM (or PC-E500.rom).' }
@@ -27,4 +29,10 @@ try {
     # Every ROM image in app/rom through the same steps (screens in tests/output/roms).
     & $python tests/test_roms.py
     if ($LASTEXITCODE -ne 0) { throw 'Per-ROM tests failed.' }
+    # The command line and the MCP server, built from the sources as they are now.
+    # コマンドラインと MCP（今のソースからビルドして試す）。
+    dotnet build src/cli/PokeCom.Cli.csproj -c Release
+    if ($LASTEXITCODE -ne 0) { throw 'Command-line build failed.' }
+    & $python tests/test_cli.py
+    if ($LASTEXITCODE -ne 0) { throw 'Command-line tests failed.' }
 } finally { Pop-Location }
