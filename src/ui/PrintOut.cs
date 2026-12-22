@@ -92,6 +92,17 @@ internal abstract class PrintWorker : IPrintOut
     Stream? device;
     /// <summary>USB プリンタに印字したあと、まだ紙を送っていないか。</summary>
     bool unfed;
+    // After a write that timed out, lines are dropped at once until printing pauses or the
+    // target changes: tried one by one, each waited WriteTimeout and held the queue for minutes.
+    // 時間切れのあとは、印字が止まるか送り先が替わるまで、開き直さずに行をすぐ捨てる
+    // （1行ずつ試すと1行ごとに WriteTimeout 待ち、送り先の切り替えも何分も待たされた）。
+    /// <summary>USB の書き込みが時間切れになり、行を捨てているか。</summary>
+    bool jammed;
+    // Linux cannot cancel a write that has started: it goes on in the background, and each
+    // reopen left one more, all printed late once the paper was back.
+    // Linux では始まった書き込みを取り消せず、裏で続く。開き直すたびに増え、紙を戻すとまとめて遅れて印字された。
+    /// <summary>時間切れになったあとも終わっていない USB の書き込み。これが終わるまで、その送り先は開き直さない。</summary>
+    Task? stuck;
     /// <summary>ふつうのプリンタへ1つの印刷として出す、たまった行。</summary>
     readonly List<byte[]> job = [];
     /// <summary>たまった行を描くフォント。</summary>
@@ -129,6 +140,8 @@ internal abstract class PrintWorker : IPrintOut
         target = next;
         Post(() => {
             Settle();
+            if (next?.Id != current?.Id)
+                stuck = null;
             current = next;
             Status = next is null ? L.T("送り先なし", "No printer") : L.T("待機中: ", "Ready: ") + next.Label;
             Failed = false;
@@ -177,7 +190,7 @@ internal abstract class PrintWorker : IPrintOut
             while (!queue.IsCompleted) {
                 if (queue.TryTake(out var work, 200))
                     work();
-                else if ((unfed || job.Count > 0) && (DateTime.UtcNow - last).TotalMilliseconds >= IdleMs)
+                else if ((unfed || jammed || job.Count > 0) && (DateTime.UtcNow - last).TotalMilliseconds >= IdleMs)
                     Settle();
                 bool jobFull = job.Count >= JobLines;
                 if (jobFull || (job.Count > 0 && (DateTime.UtcNow - jobStarted).TotalSeconds >= JobSeconds))
@@ -201,6 +214,8 @@ internal abstract class PrintWorker : IPrintOut
             jobFont = font;
             return;
         }
+        if (jammed || stuck is { IsCompleted: false })
+            return;
         try {
             if (device is null) {
                 device = Open(current);
@@ -225,12 +240,15 @@ internal abstract class PrintWorker : IPrintOut
     /// <exception cref="IOException">時間内に受け付けられないとき（紙切れ、カバーが開いているなど）や、書けないとき。</exception>
     void Write(byte[] bytes) {
         using var cancel = new CancellationTokenSource(WriteTimeout);
+        var write = device!.WriteAsync(bytes, 0, bytes.Length, cancel.Token);
         try {
             // WaitAsync too: Linux cannot cancel a write that has started, only stop waiting for it.
             // Linux では始まった書き込みを取り消せないので、待つのをやめる（WaitAsync）。
-            device!.WriteAsync(bytes, 0, bytes.Length, cancel.Token).WaitAsync(cancel.Token).GetAwaiter().GetResult();
+            write.WaitAsync(cancel.Token).GetAwaiter().GetResult();
             device.Flush();
         } catch (OperationCanceledException) {
+            jammed = true;
+            stuck = write;
             throw new IOException(L.T(
                 "プリンタが受け付けません（紙切れ、カバーが開いている、など）。",
                 "The printer is not taking data (out of paper, cover open...)."));
@@ -238,6 +256,7 @@ internal abstract class PrintWorker : IPrintOut
     }
     /// <summary>印字が止まったときの後始末：USB は紙を送って機器を放し、ふつうのプリンタはためた行を印刷する。</summary>
     void Settle() {
+        jammed = false;
         FeedAndRelease();
         PrintJob();
     }
