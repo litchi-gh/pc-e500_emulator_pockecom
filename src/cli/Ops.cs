@@ -239,6 +239,9 @@ internal sealed class Ops : IDisposable
         }
         session?.Dispose();
         session = loaded;
+        // start with no arguments boots the RAM size of the state, not the one given at launch.
+        // 引数なしの start が、起動時でなく状態ファイルの RAM の容量で起動するように。
+        setup = loaded.Setup;
     }
     /// <summary>名前から操作を探す（- は _ と同じ）。</summary>
     /// <param name="name">操作の名前（例：<c>all-reset</c>、<c>all_reset</c>）。</param>
@@ -846,6 +849,7 @@ internal sealed class Ops : IDisposable
         if (!s.Core.CanLoad)
             throw new InvalidOperationException(Core.CannotLoad);
         s.Load(path);
+        setup = s.Setup;
         return new();
     }
     /// <summary>run：プログラムを読み込んで実行する（BIN なら <see cref="RunBin"/>）。</summary>

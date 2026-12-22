@@ -714,6 +714,11 @@ class Scripts(Folder):
         self.script(f'load --program "10 PRINT 5"\nsave-state "{state}"\ncard-create "{card}" 32\n', '--ram', '64')
         out = self.script(f'load-state "{state}"\nconfigure --ram 32\n')
         self.assertIn('Internal RAM: 32KB', out)
+        # start with no arguments boots the RAM size of the state (a copy: --state writes it back).
+        copy = self.path('d.e500state')
+        shutil.copyfile(state, copy)
+        for out in (self.script(f'load-state "{state}"\nstart\n'), self.script('start\n', '--state', copy)):
+            self.assertIn('Internal RAM: 64KB', out)
         # Last: --state writes the state back, with the card.
         swap = f'configure --card "{card}"\ninfo\nprogram\n'
         for out in (self.script(f'load-state "{state}"\n{swap}'), self.script(swap, '--state', state)):
