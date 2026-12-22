@@ -2614,6 +2614,12 @@ internal static class SmokeTest
                 throw new Exception("A write the printer never took held the printer thread");
             if (hangs != 1 || waited.ElapsedMilliseconds > 3000)
                 throw new Exception($"A printer that did not take a write was opened {hangs} times ({waited.ElapsedMilliseconds} ms)");
+            // Selecting it again shows "Ready", but its old write still hangs: the next line says so.
+            usb.Select(new PrintTarget(PrintTarget.Usb, @"\\?\test", "Test"));
+            usb.Line(sample[0], font);
+            usb.Flush(5000);
+            if (!usb.Failed || hangs != 1)
+                throw new Exception($"A line dropped behind a hanging write was not reported ({hangs} opens): " + usb.Status);
         } finally { usb.Dispose(); }
         // A Windows printer: the lines gathered into one job, page after page at 4 mm a line.
         string? queue = System.Drawing.Printing.PrinterSettings.InstalledPrinters.Cast<string>().FirstOrDefault();

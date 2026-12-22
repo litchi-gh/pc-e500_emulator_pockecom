@@ -214,8 +214,13 @@ internal abstract class PrintWorker : IPrintOut
             jobFont = font;
             return;
         }
-        if (jammed || stuck is { IsCompleted: false })
+        if (jammed || stuck is { IsCompleted: false }) {
+            // Selecting the printer again showed "Ready" while its old write still hangs.
+            // 選び直すと「待機中」に戻るが、前の書き込みがまだ止まっているので、捨てていることを示す。
+            if (!Failed)
+                Fail(new IOException(NotTaking()));
             return;
+        }
         try {
             if (device is null) {
                 device = Open(current);
@@ -249,11 +254,13 @@ internal abstract class PrintWorker : IPrintOut
         } catch (OperationCanceledException) {
             jammed = true;
             stuck = write;
-            throw new IOException(L.T(
-                "プリンタが受け付けません（紙切れ、カバーが開いている、など）。",
-                "The printer is not taking data (out of paper, cover open...)."));
+            throw new IOException(NotTaking());
         }
     }
+    /// <summary>プリンタが書き込みを受け付けないときの理由の文。</summary>
+    static string NotTaking() => L.T(
+        "プリンタが受け付けません（紙切れ、カバーが開いている、など）。",
+        "The printer is not taking data (out of paper, cover open...).");
     /// <summary>印字が止まったときの後始末：USB は紙を送って機器を放し、ふつうのプリンタはためた行を印刷する。</summary>
     void Settle() {
         jammed = false;
