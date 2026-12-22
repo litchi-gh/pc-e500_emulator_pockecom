@@ -2620,6 +2620,13 @@ internal static class SmokeTest
             usb.Flush(5000);
             if (!usb.Failed || hangs != 1)
                 throw new Exception($"A line dropped behind a hanging write was not reported ({hangs} opens): " + usb.Status);
+            // Another printer and back: the old write is not forgotten, the printer is not opened again.
+            usb.Select(new PrintTarget(PrintTarget.Usb, @"\\?\other", "Other"));
+            usb.Select(new PrintTarget(PrintTarget.Usb, @"\\?\test", "Test"));
+            usb.Line(sample[0], font);
+            usb.Flush(5000);
+            if (hangs != 1)
+                throw new Exception($"A printer with a hanging write was opened again after another was selected ({hangs} opens)");
         } finally { usb.Dispose(); }
         // A Windows printer: the lines gathered into one job, page after page at 4 mm a line.
         string? queue = System.Drawing.Printing.PrinterSettings.InstalledPrinters.Cast<string>().FirstOrDefault();

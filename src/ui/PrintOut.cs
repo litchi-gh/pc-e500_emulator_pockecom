@@ -101,8 +101,10 @@ internal abstract class PrintWorker : IPrintOut
     // Linux cannot cancel a write that has started: it goes on in the background, and each
     // reopen left one more, all printed late once the paper was back.
     // Linux では始まった書き込みを取り消せず、裏で続く。開き直すたびに増え、紙を戻すとまとめて遅れて印字された。
-    /// <summary>時間切れになったあとも終わっていない USB の書き込み。これが終わるまで、その送り先は開き直さない。</summary>
-    Task? stuck;
+    // Kept per printer: selecting another one and back still finds it.
+    // 送り先ごとに持つ。別の送り先を選んで戻っても忘れない。
+    /// <summary>送り先の ID ごとの、時間切れになった USB の書き込み。終わるまで、その送り先は開き直さない。</summary>
+    readonly Dictionary<string, Task> stuck = [];
     /// <summary>ふつうのプリンタへ1つの印刷として出す、たまった行。</summary>
     readonly List<byte[]> job = [];
     /// <summary>たまった行を描くフォント。</summary>
@@ -140,8 +142,6 @@ internal abstract class PrintWorker : IPrintOut
         target = next;
         Post(() => {
             Settle();
-            if (next?.Id != current?.Id)
-                stuck = null;
             current = next;
             Status = next is null ? L.T("送り先なし", "No printer") : L.T("待機中: ", "Ready: ") + next.Label;
             Failed = false;
@@ -214,7 +214,7 @@ internal abstract class PrintWorker : IPrintOut
             jobFont = font;
             return;
         }
-        if (jammed || stuck is { IsCompleted: false }) {
+        if (jammed || (stuck.TryGetValue(current.Id, out var old) && !old.IsCompleted)) {
             // Selecting the printer again showed "Ready" while its old write still hangs.
             // 選び直すと「待機中」に戻るが、前の書き込みがまだ止まっているので、捨てていることを示す。
             if (!Failed)
@@ -253,7 +253,7 @@ internal abstract class PrintWorker : IPrintOut
             device.Flush();
         } catch (OperationCanceledException) {
             jammed = true;
-            stuck = write;
+            stuck[current!.Id] = write;
             throw new IOException(NotTaking());
         }
     }
