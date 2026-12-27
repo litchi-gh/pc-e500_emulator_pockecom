@@ -959,7 +959,7 @@ API int e500_tape_play(Machine *m) {
 /// 録音（CO = XOUT のレベルの記録）を始める。今の XOUT のレベルが最初の区間になる。
 /// </summary>
 /// <remarks>
-/// 記録した区間は <see cref="e500_tape_read"/> で取り出す。録音中は、状態保存と状態の読み込みを断る。
+/// 記録した区間は <see cref="e500_tape_read"/> で取り出す。録音中も状態保存はでき、状態を読み込むと録音は終わる。
 /// </remarks>
 /// <param name="m">本体。</param>
 /// <returns>1：始めた。0：m が null、デッキがつながっていない、再生中・録音中。</returns>
@@ -1636,6 +1636,14 @@ API int e500_state_same(const BYTE *a, const BYTE *b, int size) {
     x->cycles = y->cycles = x->ticks = y->ticks = x->ticks2 = y->ticks2 = 0;
     return memcmp(x.get(), y.get(), sizeof(SnapshotV5)) == 0;
 }
+// A tape being played (or waiting to be) is not in a snapshot, so it holds one
+// off; recording is not: saving leaves it running, and restoring ends it first.
+/// <summary>カセットが再生中か、再生を待つ区間があるか（状態の保存と読み込みを断る理由）。</summary>
+/// <param name="m">本体（null でない）。</param>
+/// <returns>再生中か、再生を待つ区間があれば true。</returns>
+static bool tapePlaying(const Machine *m) {
+    return m->tape.playing() || m->tape.pendingInput() != 0;
+}
 // The one place that says when a snapshot may be taken or restored; the
 // desktop asks these too instead of keeping its own copy of the rule. The
 // printer, and the CE-140F's part in its codes, go into the snapshot, so the
@@ -1644,26 +1652,27 @@ API int e500_state_same(const BYTE *a, const BYTE *b, int size) {
 /// 状態保存してよいか（CPU のエラー中や CE-140F の転送中・ファイルを開いている間は不可）。
 /// </summary>
 /// <remarks>
-/// ほかにも、UART が文字を送受信している間（<see cref="SerialPort::quiescent"/>）と、カセットが再生中・録音中か
-/// 再生を待つ区間がある間は不可。<see cref="e500_save"/> も同じ規則で断る。
+/// ほかにも、UART が文字を送受信している間（<see cref="SerialPort::quiescent"/>）と、カセットが再生中か
+/// 再生を待つ区間がある間は不可。録音中は保存できる（録音は続く）。<see cref="e500_save"/> も同じ規則で断る。
 /// </remarks>
 /// <param name="m">本体。</param>
 /// <returns>1：保存してよい。0：保存できない状態か、m が null。</returns>
 API int e500_can_save(Machine *m) {
-    return m && !m->cpu.fault && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !m->tape.busy();
+    return m && !m->cpu.fault && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !tapePlaying(m);
 }
 // Restoring cannot resume a CE-140F transfer or open file.
 /// <summary>
 /// 状態を読み込んでよいか（CE-140F の転送中・ファイルを開いている間は不可）。
 /// </summary>
 /// <remarks>
-/// ほかにも、UART が文字を送受信している間と、カセットが再生中・録音中か再生を待つ区間がある間は不可。
+/// ほかにも、UART が文字を送受信している間と、カセットが再生中か再生を待つ区間がある間は不可。
+/// 録音中なら、録音を終えてから読み込む（<see cref="restoreSnapshot"/>）。
 /// CPU のエラー中でも読み込める。<see cref="e500_load"/> も同じ規則で断る。
 /// </remarks>
 /// <param name="m">本体。</param>
 /// <returns>1：読み込んでよい。0：読み込めない状態か、m が null。</returns>
 API int e500_can_load(Machine *m) {
-    return m && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !m->tape.busy();
+    return m && m->disk.canSnapshot() && m->serial.quiescent(m->cpu.imem) && !tapePlaying(m);
 }
 /// <summary>
 /// 状態を out に保存する。size は e500_state_size と同じであること。保存できない状態なら 0。

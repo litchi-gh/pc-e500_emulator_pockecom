@@ -961,6 +961,19 @@ internal sealed class BinWindow : AppWindow
     /// </summary>
     readonly TextBox length = new() { Width = 100, FontFamily = Ui.Mono, Text = "100" };
     /// <summary>
+    /// 書き出す範囲を、長さ（byLength）か終了アドレス（byEnd。その番地も含む）のどちらで決めるかの選択。
+    /// </summary>
+    readonly RadioButton byLength = new() { Content = L.T("長さ (16進)", "Length (hex)"), GroupName = "binRange", Width = 120, IsChecked = true },
+        byEnd = new() { Content = L.T("終了アドレス (16進)", "End address (hex)"), GroupName = "binRange", Width = 120 };
+    /// <summary>
+    /// 書き出す範囲の終わりの番地の欄（16進。その番地も含む）。
+    /// </summary>
+    readonly TextBox end = new() { Width = 100, FontFamily = Ui.Mono, IsEnabled = false };
+    /// <summary>
+    /// SAVE M のヘッダーに書く実行アドレスの欄（16進。空なら指定なし）。
+    /// </summary>
+    readonly TextBox exec = new() { Width = 100, FontFamily = Ui.Mono };
+    /// <summary>
     /// SAVE M のヘッダー（16 バイト）を付ける・使うか。書込みでは、ヘッダーのあるファイルを調べたときだけ選べる。
     /// </summary>
     readonly CheckBox header = new();
@@ -992,6 +1005,7 @@ internal sealed class BinWindow : AppWindow
         this.read = read;
         this.saving = saving;
         address.Text = suggested.ToString("X5");
+        end.Text = Math.Min(suggested + 0xff, 0xfffff).ToString("X5");
         header.Content = saving
             ? L.T("SAVEMヘッダー(16バイト)を付けて書き出す", "Write with a 16-byte SAVEM header")
             : L.T("SAVEMヘッダーを除き、ヘッダーの開始アドレスへ書き込む", "Strip the SAVEM header and load at its start address");
@@ -999,8 +1013,8 @@ internal sealed class BinWindow : AppWindow
         header.IsEnabled = saving;
         info = Ui.Note(saving
             ? L.T(
-                "指定した範囲のメモリをそのままファイルへ書き出します。",
-                "Writes the selected memory range to a file as it is.")
+                "指定した範囲のメモリをファイルへ書き出します。範囲は長さか終了アドレス（その番地も含む）で決めます。実行アドレスは、ヘッダーを付けるときに書きます（空なら指定なし）。",
+                "Writes the selected memory range to a file. Give the range by its length or its end address (which is included). The run address goes in the header, when there is one (empty: none).")
             : L.T(
                 "ファイルの内容を指定アドレスから書き込みます。内蔵RAM・RAMカードの範囲のみです。",
                 "Writes the file from the given address: internal RAM and the RAM card only."));
@@ -1011,9 +1025,15 @@ internal sealed class BinWindow : AppWindow
         var rows = Ui.Stack(
             Ui.Row(Ui.Label(L.T("ファイル", "File"), 120), file, browse),
             Ui.Row(Ui.Label(L.T("アドレス (16進)", "Address (hex)"), 120), address));
-        if (saving)
-            rows.Children.Add(Ui.Row(Ui.Label(L.T("長さ (16進)", "Length (hex)"), 120), length));
+        if (saving) {
+            byLength.IsCheckedChanged += (_, _) => (length.IsEnabled, end.IsEnabled) = (byLength.IsChecked == true, byLength.IsChecked != true);
+            header.IsCheckedChanged += (_, _) => exec.IsEnabled = header.IsChecked == true;
+            rows.Children.Add(Ui.Row(byLength, length));
+            rows.Children.Add(Ui.Row(byEnd, end));
+        }
         rows.Children.Add(header);
+        if (saving)
+            rows.Children.Add(Ui.Row(Ui.Label(L.T("実行アドレス (16進)", "Run address (hex)"), 120), exec));
         rows.Children.Add(info);
         var ok = Ui.Button(saving ? L.T("書出し", "Save") : L.T("書込み", "Load"), async () => {
             try {
@@ -1095,11 +1115,25 @@ internal sealed class BinWindow : AppWindow
         if (!DebugWindow.TryParse(address.Text ?? "", out int at))
             throw new FormatException(L.T("アドレスは16進で入力してください。", "Enter the address in hex."));
         if (saving) {
-            if (!DebugWindow.TryParse(length.Text ?? "", out int count))
+            int count;
+            if (byEnd.IsChecked == true) {
+                if (!DebugWindow.TryParse(end.Text ?? "", out int last))
+                    throw new FormatException(L.T("終了アドレスは16進で入力してください。", "Enter the end address in hex."));
+                if (last < at)
+                    throw new FormatException(L.T("終了アドレスは開始アドレス以上にしてください。", "The end address must not be below the start."));
+                count = last - at + 1;
+            } else if (!DebugWindow.TryParse(length.Text ?? "", out count))
                 throw new FormatException(L.T("長さは16進で入力してください。", "Enter the length in hex."));
+            bool withHeader = header.IsChecked == true;
+            int? run = null;
+            if (withHeader && !string.IsNullOrWhiteSpace(exec.Text)) {
+                if (!DebugWindow.TryParse(exec.Text, out int given))
+                    throw new FormatException(L.T("実行アドレスは16進で入力してください。", "Enter the run address in hex."));
+                run = given;
+            }
             if (string.IsNullOrWhiteSpace(file.Text))
                 throw new InvalidOperationException(L.T("書き出すファイルを指定してください。", "Choose the file to save to."));
-            AtomicFile.Write(file.Text, BinaryTransfer.Save(core, at, count, header.IsChecked == true));
+            AtomicFile.Write(file.Text, BinaryTransfer.Save(core, at, count, withHeader, run));
             Done = at;
         } else {
             if (loaded is null) {
@@ -1122,7 +1156,9 @@ internal sealed class BinWindow : AppWindow
     /// <param name="at">アドレスの欄に入れる文字（16進）。</param>
     /// <param name="useHeader">SAVE M のヘッダーを使うか（書込みでは、ヘッダーのあるファイルのときだけ入れる）。</param>
     /// <param name="count">長さの欄に入れる文字（16進。null なら変えない）。</param>
-    internal void TestSet(string path, string at, bool useHeader, string? count = null) {
+    /// <param name="last">終了アドレスの欄に入れる文字（16進。null でなければ、範囲を終了アドレスで決める）。</param>
+    /// <param name="run">実行アドレスの欄に入れる文字（16進。null なら変えない）。</param>
+    internal void TestSet(string path, string at, bool useHeader, string? count = null, string? last = null, string? run = null) {
         file.Text = path;
         if (!saving)
             Inspect();
@@ -1130,6 +1166,12 @@ internal sealed class BinWindow : AppWindow
         header.IsChecked = useHeader && (saving || header.IsEnabled);
         if (count is not null)
             length.Text = count;
+        if (last is not null) {
+            byEnd.IsChecked = true;
+            end.Text = last;
+        }
+        if (run is not null)
+            exec.Text = run;
     }
     /// <summary>テスト用：書込み・書出しを実行する。</summary>
     /// <returns><see cref="Run"/> の結果（例外もそのまま出る）。</returns>

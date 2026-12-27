@@ -14,7 +14,7 @@ When the window is narrow (or the display is scaled up), the fields at the right
 
 ![Right-click menu](../../app/manual/images-en/context-menu.png)
 
-Right-click anywhere on the case, the toolbar or the status line for a menu with the toolbar's commands, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., Open the data folder, Minimize and Exit. In the views without a title bar and buttons, this menu is how you operate the emulator.
+Right-click anywhere on the case, the toolbar or the status line for a menu with the toolbar's commands, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., Take out the tape (while a tape is in), Open the data folder, Minimize and Exit. In the views without a title bar and buttons, this menu is how you operate the emulator.
 
 ## Window views (double-click to switch)
 
@@ -43,6 +43,13 @@ Double-click the case away from the keys to step through **normal → case only 
   - **Easy-to-read afterimage (frame interpolation)**: a dot turning on or off changes over a few frames instead of at once (most of the way in about 0.01 s on, 0.02 s off; a dot going off is gone in about two frames). It is close to the slow response of the real LCD and keeps a picture caught half redrawn from flickering. Something that moves a dot at a time (a game's ship, scrolling stars) is drawn sliding smoothly from its last place to the next. The lines between the dots in the Real look do not move. A moving picture shows up to one step late.
   - **Afterimage like the real LCD**: dots darken and fade as fast and as far as on the real PC-E500 and PC-E650 LCDs, filmed at 120 frames a second. Moving things leave a trail, and blinking gives the same greys, or a slow swell of light and dark, as on the real glass. PC-E650, PC-E500S and PC-U6000 ROMs use the PC-E650's LCD; other ROMs the PC-E500's. Moving things are not slid.
 - Changes show at once. The afterimage is saved in the settings when you choose it, the LCD look and contrast when the window closes.
+
+## Recording (Record)
+
+Record on the toolbar records the machine's picture and sound as an MP4 video. The video is 1280×720 at 60 frames a second, the same whatever the window's size. It shows the view you see (the case or the screen alone) and the keys held down. While recording, the button turns into Stop with the time so far; pressing it stops the recording and asks where to save it. A recording lasts up to 10 minutes and stops there. Closing the window while recording also stops it and asks where to save it before the window closes.
+
+- The video's time is the machine's time. Nothing is recorded while paused, and at a speed other than 1x the video moves at that speed.
+- On Windows the system makes the video. On Ubuntu ffmpeg does; if it is missing, run `sudo apt install ffmpeg` in a terminal.
 
 ## Sub-windows
 

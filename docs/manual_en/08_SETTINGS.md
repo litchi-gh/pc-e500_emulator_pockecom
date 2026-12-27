@@ -1,6 +1,6 @@
 # 8. Settings and sound
 
-Settings is split into Display, Machine, CE-140F, and Sound, power and more. It covers the UI language, the theme (as the system, light or dark; a new language or theme restarts the emulator when applied), the appearance (automatic, or one of nine models), internal RAM size, RAM card creation/attach/detach, CE-140F connection, folder and write protection, volume and mute, the auto power off, and always on top. With "Always on top" ticked, the main window is never hidden under other windows (the right-click menu switches it too).
+Settings is split into Display, Machine, CE-140F, Cassette, and Sound, power and more. It covers the UI language, the theme (as the system, light or dark; a new language or theme restarts the emulator when applied), the appearance (automatic, or one of nine models), internal RAM size, RAM card creation/attach/detach, CE-140F connection, folder and write protection, whether CLOAD is typed after loading a WAV ([chapter 10](10_PROGRAMS.md#cassette-csave-cload)), volume and mute, the auto power off, and always on top. With "Always on top" ticked, the main window is never hidden under other windows (the right-click menu switches it too).
 
 With "Auto power off" cleared, the machine no longer switches itself off when left without a key (the real one does after about 11 minutes): once a second of the machine's time, the count the ROM runs down is put back to its start, as a key press does.
 

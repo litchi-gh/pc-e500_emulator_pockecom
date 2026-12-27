@@ -387,8 +387,8 @@ void testCassetteRecorder() {
     std::vector<BYTE> saved(e500_state_size());
     check(e500_save(recorder.get(), saved.data(), int(saved.size())) == 1, "idle cassette permits snapshot");
     r.imem[IMEM_SCR] = 0;
-    check(e500_tape_record(recorder.get()) == 1 && !e500_can_save(recorder.get()),
-          "cassette recording rejects rollback snapshot");
+    check(e500_tape_record(recorder.get()) == 1 && e500_can_save(recorder.get()) && e500_can_load(recorder.get()),
+          "cassette recording permits snapshots");
     r.AddState(10);
     r.imem[IMEM_SCR] = 0x10;
     r.AddState(1);

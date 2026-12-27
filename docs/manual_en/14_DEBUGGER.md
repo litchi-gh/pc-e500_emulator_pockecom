@@ -36,7 +36,7 @@ After each ":" in the memory view is the low byte of the sum of the eight bytes 
 |---|---|
 
 - **Load BIN** writes a file into memory at the given address. The 16-byte header written by the CE-140F `SAVE M` is detected automatically and the data returns to the start address recorded in it (untick to load anywhere). The whole range must be RAM; if a single byte would land in ROM or unmapped space nothing is written.
-- **Save BIN** writes the given length from the given address to a file, by default with the same 16-byte header as `SAVE M`, so `LOAD M` or Load BIN can put it back where it came from.
+- **Save BIN** writes memory from the given address to a file. Give the range as a length or as an end address (that byte included). By default the file gets the same 16-byte header as `SAVE M`, so `LOAD M` or Load BIN can put it back where it came from. The header can also carry a run address (blank means none).
 
 Memory reads bypass the LCD controller, so looking at `2000-3FFF` does not disturb the display.
 

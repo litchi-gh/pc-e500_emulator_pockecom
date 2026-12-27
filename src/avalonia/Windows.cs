@@ -45,6 +45,12 @@ internal sealed class SettingsWindow : AppWindow
     readonly CheckBox autoOff = new() { Content = L.T("自動電源OFF（実機と同じ）", "Auto power off (as the real one)") };
     readonly CheckBox topMost = new() { Content = L.T("常に手前に表示", "Always on top") };
     /// <summary>
+    /// 「プログラム読込」で WAV を選んだら CLOAD を打つか。
+    /// </summary>
+    readonly CheckBox tapeAuto = new() {
+        Content = L.T("WAV を読み込んだら CLOAD（CLOAD M）を打つ", "Type CLOAD (CLOAD M) after loading a WAV")
+    };
+    /// <summary>
     /// 「起動時に新しいバージョンを確認する」。
     /// </summary>
     readonly CheckBox checkUpdates = new() {
@@ -115,6 +121,7 @@ internal sealed class SettingsWindow : AppWindow
         CheckUpdates = checkUpdates.IsChecked == true,
         AutoPowerOff = autoOff.IsChecked == true,
         TopMost = topMost.IsChecked == true,
+        TapeAutoLoad = tapeAuto.IsChecked == true,
         Appearance = appearance.SelectedIndex <= 0
             ? HardwareSettings.Auto
             : HardwareSettings.Appearances[appearance.SelectedIndex - 1],
@@ -156,9 +163,17 @@ internal sealed class SettingsWindow : AppWindow
         checkUpdates.IsChecked = settings.CheckUpdates;
         autoOff.IsChecked = settings.AutoPowerOff;
         topMost.IsChecked = settings.TopMost;
+        tapeAuto.IsChecked = settings.TapeAutoLoad;
         volume.Value = settings.Volume;
         folder.Text = settings.DiskFolder;
         body.Children.Add(DiskCard());
+        body.Children.Add(Ui.CardOf(L.T("カセット", "Cassette"), Ui.Stack(
+            tapeAuto,
+            Ui.Note(
+                L.T(
+                    "WAV は「プログラム読込」でテープとして入れます。チェックしないときは入れるだけで、自分で CLOAD を打つと読み込みます。CSAVE の音が終わると、WAV の保存先を聞きます。",
+                    "Load program puts a WAV in as a tape. Unticked, it is only put in, and is read when you type CLOAD. When a CSAVE ends, you are asked where to save it as a WAV."),
+                560))));
         body.Children.Add(SoundAndPowerCard());
         var ok = Ui.Button(L.T("適用", "Apply"), async () => {
             if (Apply is null || await Apply(Over))

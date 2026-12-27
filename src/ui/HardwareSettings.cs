@@ -63,6 +63,7 @@ internal sealed partial record PrintTarget(string Kind, string Id, string Name)
 /// <param name="Theme">見た目のテーマ（System は Windows に合わせる、Light、Dark）</param>
 /// <param name="TopMost">メインウィンドウを常にほかのウィンドウより手前に出すか</param>
 /// <param name="LcdAfterimageReal">残像を、見やすい残像（フレーム補完）ではなく、実機に近い残像にするか</param>
+/// <param name="TapeAutoLoad">「プログラム読込」で WAV を選んだら、テープを入れたうえで CLOAD（CLOAD M）を打つか（false ならテープを入れるだけ）</param>
 internal sealed record HardwareSettings(
     int InternalKB = 32,
     string CardPath = "",
@@ -90,7 +91,8 @@ internal sealed record HardwareSettings(
     bool LoadRun = false,
     string Theme = "System",
     bool TopMost = false,
-    bool LcdAfterimageReal = false)
+    bool LcdAfterimageReal = false,
+    bool TapeAutoLoad = true)
 {
     /// <summary>選べる RAM の容量（KB）。機種ごとの一覧と直し方は RamSizes。</summary>
     internal static int[] Sizes => RamSizes.Sizes;
