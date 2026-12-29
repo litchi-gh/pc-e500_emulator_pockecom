@@ -82,8 +82,15 @@ internal static class BinaryTransfer
         if (exec is < 0 or > 0xfffff)
             throw new ArgumentOutOfRangeException(nameof(exec), L.T("実行アドレスが範囲外です。", "Run address out of range."));
         byte[] data = core.Dump(address, length);
-        if (!withHeader)
-            return data;
+        return withHeader ? WithHeader(address, data, exec) : data;
+    }
+    /// <summary>バイト列の前に SAVE M のヘッダー（16 バイト）を付ける。</summary>
+    /// <param name="address">書く先頭の番地。</param>
+    /// <param name="data">中身（1 バイト以上）。</param>
+    /// <param name="exec">実行アドレス。null なら FFFFFFh（指定なし）。</param>
+    /// <returns>ヘッダーと中身。</returns>
+    internal static byte[] WithHeader(int address, byte[] data, int? exec = null) {
+        int length = data.Length;
         byte[] file = new byte[HeaderLength + length];
         file[0] = 0xff;
         file[1] = 0;

@@ -162,7 +162,7 @@ Type <code>1+2</code> and press <kbd>Enter</kbd>. The result is displayed.
 <div class="box tip">Clicking <b>SHIFT</b> or <b>CTRL</b> on the screen holds it down until the next key. Click again to release.</div>
 <p>The real machine scans the keyboard about every 16 ms (about 64 times a second), so about 18 keys per second is the limit. While a PC key is down, the machine's key is held down, and it comes up when you let go, as on the real keys. Only the keys the ROM repeats (BS, DEL, left and right) repeat when held. Input through a Japanese IME is not supported.</p>
 <h3 id="pad">Game controller</h3>
-<p><b>Controller</b> on the toolbar maps the machine's keys to the buttons of a gamepad. XInput (Xbox-style) pads and Windows game controllers (DirectInput) work. While a pad button is down, the machine's key is held down.</p>
+<p>The controller field of the status bar (or "Controller..." in the right-click menu) maps the machine's keys to the buttons of a gamepad. XInput (Xbox-style) pads and Windows game controllers (DirectInput) work. While a pad button is down, the machine's key is held down.</p>
 <figure><img src="images-en/controller.png" alt="Controller window"><figcaption>The Controller window. A pressed button lights up both on the picture and in the list</figcaption></figure>
 <table>
 <tr><th>Item</th><th>What it does</th></tr>
@@ -183,17 +183,14 @@ Type <code>1+2</code> and press <kbd>Enter</kbd>. The result is displayed.
 <table>
 <tr><th>Button</th><th>What it does</th></tr>
 <tr><td>Open ROM</td><td>Switches to another ROM image (256KB PC-E500, E500BL(PJ), E550, 1480U, 1490U or 1490UII, or 384KB PC-E500S/PC-E650/PC-U6000)</td></tr>
-<tr><td>Load program</td><td>Loads a BAS, BIN or WAV file from the PC into the machine; dropping a file on the window does the same (<a href="#load-file">chapter 7</a>)</td></tr>
+<tr><td>Load program</td><td>Loads a BAS, BIN, WAV or E500 file from the PC into the machine; dropping a file on the window does the same (<a href="#load-file">chapter 7</a>)</td></tr>
 <tr><td>Save BASIC</td><td>Saves the BASIC program in RAM to a text file on the PC (<a href="#save-basic">chapter 7</a>)</td></tr>
 <tr><td>Pause / Resume</td><td>Stops the machine. Keys are not accepted while paused</td></tr>
 <tr><td>Record / Stop</td><td>Records the machine's picture and sound as an MP4 video (<a href="#record">below</a>)</td></tr>
-<tr><td>Save state / Load state</td><td>Saves the current state to a snapshot file, or restores one (<a href="#save">chapter 11</a>)</td></tr>
+<tr><td>Save state / Load state</td><td>Saves the machine-code area and the BASIC program (.e500) or a snapshot of the current state (.e500state) to a file, or loads one back (<a href="#save">chapter 11</a>)</td></tr>
 <tr><td>Settings</td><td>Language, appearance, internal RAM, RAM card, CE-140F, volume and more (<a href="#settings">chapter 6</a>)</td></tr>
 <tr><td>Display</td><td>The real LCD look, the LCD contrast and the window view (<a href="#display">chapter 6</a>)</td></tr>
-<tr><td>CE-140F</td><td>Shows the drive X: transfer log and opens its folder (<a href="#disk">chapter 7</a>)</td></tr>
-<tr><td>CE-126P</td><td>Shows the printer's paper, saved or copied as text or a picture; the printer is connected or disconnected here (<a href="#printer">chapter 7</a>)</td></tr>
 <tr><td>Text I/O</td><td>Copies the LCD text or types clipboard text into the machine (<a href="#text">chapter 8</a>)</td></tr>
-<tr><td>Controller</td><td>Maps the machine's keys to the buttons of a gamepad (<a href="#pad">chapter 3</a>)</td></tr>
 <tr><td>All Reset</td><td>The real machine's ON+RESET (<a href="#reset">chapter 9</a>)</td></tr>
 <tr><td>Debug</td><td>CPU registers, memory view and editing, BIN load/save (<a href="#debug">chapter 10</a>)</td></tr>
 <tr><td>Help</td><td>Opens this manual</td></tr>
@@ -207,7 +204,7 @@ Type <code>1+2</code> and press <kbd>Enter</kbd>. The result is displayed.
 <li>On Windows the system makes the video. On Ubuntu ffmpeg does; if it is missing, run <code>sudo apt install ffmpeg</code> in a terminal.</li>
 </ul>
 <h3 id="menu">Right-click menu and views</h3>
-<p>Right-click the case (or anywhere in the window) for a menu with the same commands as the toolbar, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., Take out the tape (while a tape is in), Open the data folder, Minimize and Exit. The menu is the same in every view, so it is always the way back from a view without the toolbar or title bar.</p>
+<p>Right-click the case (or anywhere in the window) for a menu with the same commands as the toolbar, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., CE-140F..., CE-126P..., Controller..., Take out the tape (while a tape is in), Open the data folder, Minimize and Exit. The menu is the same in every view, so it is always the way back from a view without the toolbar or title bar.</p>
 <figure><img src="images-en/context-menu.png" alt="Right-click menu"><figcaption>The right-click menu</figcaption></figure>
 <p>A double-click on the case away from the keys steps through the window views. A double-click on a key is simply two keystrokes.</p>
 <table>
@@ -346,7 +343,7 @@ FILES "X:"               ' list</pre>
 <pre>LPRINT "HELLO"           ' print a line
 LLIST                    ' print the program listing
 PRINT=LPRINT             ' send PRINT to the printer (PRINT=PRINT undoes it)</pre>
-<p><b>CE-126P</b> on the toolbar shows the paper, drawn in the ROM's character font. <b>Copy text</b>, <b>Save text</b> and <b>Save image</b> (PNG) keep it; <b>Clear</b> empties the paper.</p>
+<p>The CE-126P field of the status bar (or "CE-126P..." in the right-click menu) shows the paper, drawn in the ROM's character font. <b>Copy text</b>, <b>Save text</b> and <b>Save image</b> (PNG) keep it; <b>Clear</b> empties the paper.</p>
 <p><b>Print to</b> sends the lines on to a printer as well (kept in the settings). A <b>USB thermal printer</b> (58 mm, 384 dots, ESC/POS, such as the MPT-II) prints each line as it comes, with no driver, and the paper is fed 12 mm once printing has paused for 3 seconds. A <b>Windows printer</b> gets the lines since its last job as one job, at their real size (2 mm a character, 4 mm a line), once printing has paused for 3 seconds. <b>Print paper</b> sends the whole paper. A printer that cannot be reached is reported at the bottom of the window; the machine goes on.</p>
 <figure><img src="images-en/printer.png" alt="CE-126P window"><figcaption>The CE-126P window, after LPRINT and LLIST</figcaption></figure>
 <ul>
@@ -443,7 +440,8 @@ PRINT=LPRINT             ' send PRINT to the printer (PRINT=PRINT undoes it)</pr
 <tr><th>Settings</th><td><code>state\settings.json</code> (also the window view, the LCD contrast, the printer connection and so on)</td></tr>
 <tr><th>Controller</th><td><code>state\controller.json</code> (the presets and mappings)</td></tr>
 </table>
-<p><b>Save state</b> and <b>Load state</b> on the toolbar keep and restore a snapshot (<code>.e500state</code>) of your choice.</p>
+<p><b>Save state</b> on the toolbar offers "Machine code and BASIC (.e500)" first. It saves only the machine-code area and the BASIC program, and the web version's "Load program" loads it too. Variables and the files on E: are not in it. Loading a <code>.e500</code> with <b>Load state</b> or <b>Load program</b> replaces the BASIC program, widens the machine-code area if it is smaller than when saved, then writes the machine code; the rest of the machine stays as it is. Load it at BASIC's RUN or PRO prompt.</p>
+<p>Named <code>.e500state</code>, the file keeps a snapshot of your choice, which <b>Load state</b> restores.</p>
 <div class="box tip">A snapshot holds the CPU and internal RAM. The RAM card is not part of it: after a load the card keeps what its image file holds. A snapshot cannot be loaded with a card of a different capacity in the slot (one saved without a card is loaded without a card).</div>
 <p>Snapshots cannot be saved or loaded during a CE-140F transfer or with a file OPEN. <code>CLOSE</code> first. While the printer prints, saving works at any time.</p>
 <p>A file saved by a newer version cannot be loaded by an older one (it says it was made by a newer version); files from older versions load in newer ones.</p>

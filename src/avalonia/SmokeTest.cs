@@ -1184,7 +1184,7 @@ internal static class SmokeTest
                     + "settings/dialog, Windows waveOut and its bounded backlog, focus-free toolbar, key input budget, "
                     + "modeless sub-windows, debug register/memory window with in-place hex editing, "
                     + "8- and 16-byte rows with per-8-byte checksums, BIN load/save, CSAVE/SAVE \"CAS:\"/CLOAD through WAV tapes, "
-                    + "BASIC program save as text, MP4 recording, and UI renders.\n");
+                    + "BASIC program save as text, .e500 (machine-code area and BASIC) save and load, MP4 recording, and UI renders.\n");
         } catch (Exception ex) {
             File.WriteAllText(Path.Combine(output, "smoke-result.txt"), ex.ToString());
             Environment.ExitCode = 1;
@@ -1817,6 +1817,42 @@ internal static class SmokeTest
                         + said
                         + " / "
                         + core.ScreenText().Replace(Environment.NewLine, " / "));
+            // A .e500 holds the BASIC program and the machine-code area: taken out, read back the same, and
+            // loaded with the area given back, it widens the area again, writes the code and RUNs the program.
+            // .e500 は BASIC のプログラムと機械語エリア：取り出して読み直すと同じ。エリアを返してから読み込むと、エリアを広げ直し、機械語を書いて RUN する。
+            {
+                byte[] code = [0x9a, 0x01, 0x02];
+                form.TestReserveMachineCode(0x100);
+                core.Write(0xbfb00, [.. code, .. new byte[0xfd]]);
+                var taken = ProgramPackage.Take(core);
+                var back = ProgramPackage.Parse(taken.ToBytes());
+                if (back.AreaSize != 0x100 || !back.Code.SequenceEqual(code)
+                    || !back.Basic.SequenceEqual(BasicImage.Saved(core) ?? []) || back.Basic.Length == 0)
+                    throw new Exception(".e500 did not hold the machine-code area and the BASIC program");
+                string package = Path.Combine(output, "package.e500");
+                File.WriteAllBytes(package, taken.ToBytes());
+                form.TestReserveMachineCode(0);
+                core.Write(0xbfb00, new byte[3]);
+                Type("CLS");
+                said = await form.TestLoadFile(package, true);
+                form.TestSettle();
+                core.Run(768000 * 2);
+                if (MachineCodeArea.Read(core) is not { Size: 0x100 } || !core.Dump(0xbfb00, 3).SequenceEqual(code)
+                    || !core.ScreenText().Contains("4071", StringComparison.Ordinal))
+                    throw new Exception(
+                        ".e500 did not widen the area, write the code and run the program: "
+                            + said
+                            + " / "
+                            + core.ScreenText().Replace(Environment.NewLine, " / "));
+                // package.e500 stays for the browser version's test (tests/loader.test.mjs).
+                string broken = Path.Combine(output, "broken.e500");
+                File.WriteAllBytes(broken, taken.ToBytes()[..^1]);
+                try {
+                    await form.TestLoadFile(broken);
+                    throw new Exception("A cut .e500 was loaded");
+                } catch (InvalidDataException) { }
+                form.TestReserveMachineCode(0);
+            }
             try {
                 await form.TestLoadFile(source);
                 throw new Exception("A text BAS loaded with no CE-140F");
