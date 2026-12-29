@@ -14,7 +14,7 @@ When the window is narrow (or the display is scaled up), the fields at the right
 
 ![Right-click menu](../../app/manual/images-en/context-menu.png)
 
-Right-click anywhere on the case, the toolbar or the status line for a menu with the toolbar's commands, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., Take out the tape (while a tape is in), Open the data folder, Minimize and Exit. In the views without a title bar and buttons, this menu is how you operate the emulator.
+Right-click anywhere on the case, the toolbar or the status line for a menu with the toolbar's commands, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., CE-140F..., CE-126P..., Controller..., Take out the tape (while a tape is in), Open the data folder, Minimize and Exit. In the views without a title bar and buttons, this menu is how you operate the emulator.
 
 ## Window views (double-click to switch)
 

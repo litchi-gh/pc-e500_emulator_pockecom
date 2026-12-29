@@ -443,10 +443,7 @@ internal sealed partial class MainWindow : Window
         new(L.T("ステータス読込", "Load state"), Icons.Load, () => _ = LoadState()),
         new(L.T("設定", "Settings"), Icons.Settings, ShowSettings),
         new(L.T("画面", "Display"), Icons.Display, ShowDisplay),
-        new("CE-140F", Icons.Drive, ShowDisk),
-        new("CE-126P", Icons.Print, ShowPrinter),
         new(L.T("文字入出力", "Text I/O"), Icons.Text, ShowText),
-        new(L.T("コントローラー", "Controller"), Icons.Game, ShowPad),
         new(L.T("オールリセット", "All Reset"), Icons.Reset, () => Try(AllReset)),
         new(L.T("デバッグ", "Debug"), Icons.Bug, ShowDebugger),
         new(L.T("使い方", "Help"), Icons.Help, () => Try(Help))];
@@ -553,6 +550,11 @@ internal sealed partial class MainWindow : Window
             () => _ = CheckForUpdate(true)));
         menu.Items.Add(Item(L.T("機械語エリア...", "Machine-code area..."), Icons.Code, () => Try(ShowMachineCode)));
         menu.Items.Add(Item(L.T("15ピン通信（シリアル）...", "15-pin serial..."), Icons.Serial, () => Try(ShowSio)));
+        // Off the toolbar, as the status bar opens them; the controller's field goes when it is turned off.
+        // ツールバーにはない（ステータスバーから開ける）。コントローラーの欄は使わない設定で消えるので、ここにも置く。
+        menu.Items.Add(Item("CE-140F...", Icons.Drive, ShowDisk));
+        menu.Items.Add(Item("CE-126P...", Icons.Print, ShowPrinter));
+        menu.Items.Add(Item(L.T("コントローラー...", "Controller..."), Icons.Game, ShowPad));
         menu.Items.Add(Item(L.T("データフォルダを開く", "Open the data folder"), Icons.Folder,
             () => Try(() => Ui.Launch(root))));
         var speeds = Speeds.Select((s, i) => Item(s, null, () => SetSpeed(i), speedIndex == i));
@@ -743,8 +745,8 @@ internal sealed partial class MainWindow : Window
         if (OperatingSystem.IsWindows() && TryGetPlatformHandle() is { } handle) {
             bool check = settings.LoadRun;
             (string Name, string Pattern)[] filters = [
-                (L.T("BASIC・機械語・テープ (*.bas;*.bin;*.txt;*.wav)", "BASIC, machine code and tapes (*.bas;*.bin;*.txt;*.wav)"),
-                    "*.bas;*.bin;*.txt;*.wav"),
+                (L.T("BASIC・機械語・テープ (*.bas;*.bin;*.txt;*.e500;*.wav)", "BASIC, machine code and tapes (*.bas;*.bin;*.txt;*.e500;*.wav)"),
+                    "*.bas;*.bin;*.txt;*.e500;*.wav"),
                 (L.T("すべてのファイル", "All files"), "*.*")];
             string checkText = L.T(
                 "読み込んだら実行する（BAS は RUN、BIN は CALL）",
@@ -755,7 +757,7 @@ internal sealed partial class MainWindow : Window
                 await Load(picked, check);
             return;
         }
-        var programs = Ui.Type(L.T("BASIC・機械語・テープ", "BASIC, machine code and tapes"), "*.bas", "*.bin", "*.txt", "*.wav");
+        var programs = Ui.Type(L.T("BASIC・機械語・テープ", "BASIC, machine code and tapes"), "*.bas", "*.bin", "*.txt", "*.e500", "*.wav");
         if (await Ui.OpenFile(this, settings.DiskFolder, programs) is not string path)
             return;
         // Elsewhere the system's own file window has no room for the check box, so it is asked about after
@@ -809,16 +811,36 @@ internal sealed partial class MainWindow : Window
     Task Load(string path, bool run) => Try(async () => Notify(await loader.Load(path, run)));
     /// <summary>ファイルを選ぶウィンドウに出す状態ファイルの種類（*.e500state）。</summary>
     static FilePickerFileType StateType => Ui.Type(L.T("PC-E500シリーズ state", "PC-E500 series state"), "*.e500state");
-    /// <summary>本体の状態をファイルに保存する（「ステータス保存」）。ROM を開いていなければ何もしない。</summary>
+    /// <summary>ファイルを選ぶウィンドウに出す、機械語と BASIC のファイルの種類（*.e500。<see cref="ProgramPackage"/>）。</summary>
+    static FilePickerFileType PackageType => Ui.Type(L.T("機械語と BASIC (.e500)", "Machine code and BASIC (.e500)"), "*.e500");
+    /// <summary>名前が .e500（機械語と BASIC）か。</summary>
+    /// <param name="path">ファイルのパス。</param>
+    /// <returns>.e500 なら <c>true</c>（ほかは本体の状態）。</returns>
+    static bool IsPackage(string path) => Path.GetExtension(path).Equals(".e500", StringComparison.OrdinalIgnoreCase);
+    // .e500 first, as the PC-G850 emulator's .g850: the machine-code area and the BASIC program alone
+    // (ProgramPackage), to hand to another emulator such as the browser version; a name ending in
+    // .e500state saves the whole state. "Load state" reads a .e500 back as "Load program" does.
+    // 初めは .e500（PC-G850 のエミュレータの .g850 と同じ）：機械語エリアと BASIC のプログラムだけを保存する（ProgramPackage。
+    // ブラウザ版などほかのエミュレータに渡すもの）。名前が .e500state なら、本体の状態を全部保存する。
+    // 「ステータス読込」は .e500 を「プログラム読込」と同じく読み込む（本体の状態はそのまま）。
+    /// <summary>本体の状態（.e500state）か、機械語エリアと BASIC（.e500）をファイルに保存する（「ステータス保存」）。ROM を開いていなければ何もしない。</summary>
     /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
     Task SaveState() => Try(async () => {
         if (core is null)
             return;
         ReleaseKeys();
-        if (await Ui.SaveFile(this, null, Shown + ".e500state", "e500state", StateType) is string path) {
+        if (await Ui.SaveFile(this, null, Shown + ".e500", "e500", PackageType, StateType) is not string path)
+            return;
+        if (!IsPackage(path)) {
             core.Save(path);
             Notify(L.T("保存しました: ", "Saved: ") + path);
+            return;
         }
+        var package = ProgramPackage.Take(core);
+        AtomicFile.Write(path, package.ToBytes());
+        Notify(L.T(
+            $"{Path.GetFileName(path)} に保存しました（BASIC {package.Basic.Length} バイト、機械語エリア {package.AreaSize} バイト）。",
+            $"Saved {Path.GetFileName(path)} (BASIC {package.Basic.Length} bytes, machine-code area {package.AreaSize} bytes)."));
     });
     /// <summary>本体の状態をファイルから読み込む（「ステータス読込」）。ROM を開いていなければ何もしない。</summary>
     /// <remarks>
@@ -834,8 +856,13 @@ internal sealed partial class MainWindow : Window
         // 流しているテープは読み込みを止めるので、ファイルを選んだあとで取り出す。
         if (!core.CanLoad && !cassette.TapePlaying)
             throw new InvalidOperationException(Core.CannotLoad);
-        if (await Ui.OpenFile(this, null, StateType) is not string path)
+        if (await Ui.OpenFile(this, null, Ui.Type(L.T("状態・.e500", "States and .e500"), "*.e500state", "*.e500"),
+                StateType, PackageType) is not string path)
             return;
+        if (IsPackage(path)) {
+            await Load(path, settings.LoadRun);
+            return;
+        }
         cassette.Eject(core);
         SavePersistent();
         core.Load(path);

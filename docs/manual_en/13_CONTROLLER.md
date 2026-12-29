@@ -2,7 +2,7 @@
 
 ![Controller window](../../app/manual/images-en/controller.png)
 
-"Controller" on the toolbar opens it. Map the machine's keys to the buttons of a gamepad to play games and the like. XInput (Xbox-style) pads and Windows game controllers (DirectInput) work.
+The controller field of the status bar, or "Controller..." in the right-click menu, opens it. Map the machine's keys to the buttons of a gamepad to play games and the like. XInput (Xbox-style) pads and Windows game controllers (DirectInput) work.
 
 - **Use**: the pad to use. "Automatic (the first one found)" takes the first one found. After plugging a pad in, press "Search again" (a pad plugged in or out is also found on its own).
 - **The pad picture**: the buttons you press light up, and it shows where the sticks are and how far the triggers are pressed. The "Pressed: …" line below it shows the buttons and the machine's keys. Click a button on the picture to go to its row.
