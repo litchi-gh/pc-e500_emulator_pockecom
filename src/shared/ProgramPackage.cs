@@ -84,11 +84,6 @@ internal sealed record ProgramPackage(int AreaSize, byte[] Code, byte[] Basic)
         }
     }
 
-    /// <summary>.e500 の印で始まるか。</summary>
-    /// <param name="data">ファイルの中身。</param>
-    /// <returns>始まれば <c>true</c>（中身が正しいかは <see cref="Parse"/> で確かめる）。</returns>
-    internal static bool IsPackage(ReadOnlySpan<byte> data) => data.StartsWith(Mark);
-
     /// <summary>ファイルの中身を読む。</summary>
     /// <param name="data">ファイルの中身。</param>
     /// <returns>読んだもの。</returns>
@@ -96,7 +91,7 @@ internal sealed record ProgramPackage(int AreaSize, byte[] Code, byte[] Basic)
     internal static ProgramPackage Parse(byte[] data) {
         static InvalidDataException Bad(string ja, string en) =>
             new(L.T($".e500 ファイルとして読めません（{ja}）。", $"Not a .e500 file ({en})."));
-        if (data.Length < Header || !IsPackage(data))
+        if (data.Length < Header || !data.AsSpan().StartsWith(Mark))
             throw Bad("印がありません", "no mark");
         if (data[4] != Version)
             throw Bad($"形式の版 {data[4]} は読めません", $"format version {data[4]} is not known");

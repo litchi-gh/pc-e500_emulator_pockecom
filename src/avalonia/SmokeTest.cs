@@ -1844,6 +1844,13 @@ internal static class SmokeTest
                             + said
                             + " / "
                             + core.ScreenText().Replace(Environment.NewLine, " / "));
+                // Loaded again into the area as it is, the 00h left out at the end clear what was there.
+                // 今の大きさのエリアにもう一度読み込むと、省いてある終わりの 00h で、そこにあったバイトが消える。
+                core.Write(0xbfb00, Enumerable.Repeat((byte)0xff, 0x100).ToArray());
+                said = await form.TestLoadFile(package, false);
+                form.TestSettle();
+                if (!core.Dump(0xbfb00, 0x100).SequenceEqual([.. code, .. new byte[0xfd]]))
+                    throw new Exception(".e500 left old bytes in the machine-code area: " + said);
                 // package.e500 stays for the browser version's test (tests/loader.test.mjs).
                 string broken = Path.Combine(output, "broken.e500");
                 File.WriteAllBytes(broken, taken.ToBytes()[..^1]);

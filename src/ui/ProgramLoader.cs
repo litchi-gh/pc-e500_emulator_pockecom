@@ -56,9 +56,10 @@ internal sealed class ProgramLoader(
     /// <summary>読み込みをやめたときのメッセージ。</summary>
     static string Cancelled => L.T("読み込みをやめました。", "Loading was cancelled.");
     /// <summary>
-    /// 確保が終わるのを待って書き込む BIN（名前、ヘッダー付きの中身（書くものがなければ null）、確保する大きさ、書いたあと打つ命令）。
+    /// 確保が終わるのを待って書き込む BIN（名前、ヘッダー付きの中身（書くものがなければ null）、確保する大きさ、書いたあと打つ命令、
+    /// 先に RAM に入れる BASIC のプログラム（.e500 のもの。なければ null））。
     /// </summary>
-    (string Name, byte[]? Data, int Size, string? Command)? pendingBin;
+    (string Name, byte[]? Data, int Size, string? Command, byte[]? Basic)? pendingBin;
     /// <summary>表示シンボルのバイト 0（BUSY・RUN・PRO など）を読む。</summary>
     /// <param name="core">本体。</param>
     /// <returns>e500_symbols(0) の値。</returns>
@@ -246,15 +247,22 @@ internal sealed class ProgramLoader(
     internal void Finish() {
         if (pendingBin is not { } job || getCore() is not { } core || !input.Idle)
             return;
-        pendingBin = null;
         if (MachineCodeArea.Read(core) is not { Size: var got } || got < job.Size) {
+            pendingBin = null;
             notify(L.T(
                 $"機械語エリアを確保できなかったため、{job.Name} は読み込みませんでした。",
                 $"The machine-code area was not reserved, so {job.Name} was not loaded."));
             return;
         }
+        // A BASIC program goes in at the prompt only: the ROM may still be busy, or the old program's ARUN started it (BRK stops it).
+        // BASIC のプログラムは入力待ちでだけ入れる（ROM がまだ BUSY のことや、前のプログラムが ARUN で動き出したことがある。BRK で止まる）。
+        if (job.Basic is not null && !CanCall(core))
+            return;
+        pendingBin = null;
         try {
             string wrote = L.T("機械語エリアを確保しました。", "Reserved the machine-code area.");
+            if (job.Basic is { } basic)
+                PutBasic(core, basic);
             if (job.Data is { } data) {
                 var (address, length) = BinaryTransfer.Load(core, data, 0, true);
                 refreshed();
@@ -262,6 +270,8 @@ internal sealed class ProgramLoader(
                     $"機械語エリアを確保し、{job.Name} を {address:X5}-{address + length - 1:X5} に書き込みました。",
                     $"Reserved the machine-code area and wrote {job.Name} to {address:X5}-{address + length - 1:X5}.");
             }
+            if (job.Basic is not null)
+                wrote += L.T(" BASIC のプログラムも RAM に入れました。", " The BASIC program is in RAM too.");
             if (job.Command is string command) {
                 if (CanCall(core)) {
                     TypeLine(command);
@@ -443,37 +453,40 @@ internal sealed class ProgramLoader(
                     $"Not enough free RAM to make the machine-code area {p.AreaSize:X}h bytes (the most is {Math.Max(0, most):X}h)."));
         }
         string done = L.T($"{name} を読み込みました（", $"Loaded {name} (");
-        if (p.Basic.Length > 0) {
-            if (!BasicImage.Load(core, p.Basic))
-                throw new InvalidOperationException(L.T(
-                    "BASIC のプログラムを RAM に入れられませんでした（今の RAM の並びが想定と違います）。",
-                    "The BASIC program could not be put in RAM (the RAM is not laid out as expected)."));
-            refreshed();
+        if (p.Basic.Length > 0)
             done += L.T($"BASIC {p.Basic.Length} バイト", $"BASIC {p.Basic.Length} bytes");
-        }
         if (p.AreaSize > 0)
             done += (p.Basic.Length > 0 ? L.T("、", ", ") : "")
                 + L.T($"機械語エリア {p.AreaStart:X5}〜BFBFF", $"machine-code area {p.AreaStart:X5}-BFBFF");
         done += L.T("）。", ").");
-        byte[]? bin = p.Code.Length > 0 ? BinaryTransfer.WithHeader(p.AreaStart, p.Code) : null;
+        // The whole area is written: the 00h left out at its end clears what an older program left there.
+        // エリアを全部書く（省いてある終わりの 00h で、前のプログラムが残したバイトを消す）。
+        byte[] areaBytes = new byte[p.AreaSize];
+        p.Code.CopyTo(areaBytes, 0);
+        byte[]? bin = p.AreaSize > 0 ? BinaryTransfer.WithHeader(p.AreaStart, areaBytes) : null;
         string? command = null, note = "";
         if (p.Basic.Length > 0) {
             if (run)
                 command = "RUN";
-        } else if (bin is not null) {
-            var (call, said) = await RunPlan(core, name, bin, p.AreaStart, p.Code.Length, run);
+        } else if (p.Code.Length > 0) {
+            var (call, said) = await RunPlan(core, name, bin!, p.AreaStart, p.Code.Length, run);
             command = call is int c ? CallCommand(c) : null;
             note = said;
         }
         if (grow) {
+            // The BASIC program goes in after the reservation: in RAM before it, its ARUN would start it on the way
+            // back to BASIC, with the machine code not written yet.
+            // BASIC は確保のあとで入れる（先に入れると、BASIC に戻るときに ARUN で、機械語を書く前に動き出す）。
             Reserve(p.AreaSize);
-            pendingBin = (name, bin, p.AreaSize, command);
+            pendingBin = (name, bin, p.AreaSize, command, p.Basic.Length > 0 ? p.Basic : null);
             return done + L.T(
-                $" 機械語エリアを {p.AreaSize:X}h バイトに広げてから、機械語を書き込みます。",
-                $" Widening the machine-code area to {p.AreaSize:X}h bytes, then writing the machine code.") + note;
+                $" 機械語エリアを {p.AreaSize:X}h バイトに広げてから、書き込みます。",
+                $" Widening the machine-code area to {p.AreaSize:X}h bytes, then writing it.") + note;
         }
-        if (bin is not null) {
-            core.Write(p.AreaStart, p.Code);
+        if (p.Basic.Length > 0)
+            PutBasic(core, p.Basic);
+        if (p.AreaSize > 0) {
+            core.Write(p.AreaStart, areaBytes);
             refreshed();
         }
         if (command is null)
@@ -481,6 +494,17 @@ internal sealed class ProgramLoader(
         TypeLine(command);
         // RunPlan's note already says which CALL is typed.
         return done + (p.Basic.Length > 0 ? L.T(" RUN で実行します。", " Running it with RUN.") : note);
+    }
+    /// <summary>.e500 の BASIC のプログラムを RAM に入れる（今のプログラムと置き換える）。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="basic">SAVE と同じ形のプログラム。</param>
+    /// <exception cref="InvalidOperationException">入れられないとき。</exception>
+    void PutBasic(Core core, byte[] basic) {
+        if (!BasicImage.Load(core, basic))
+            throw new InvalidOperationException(L.T(
+                "BASIC のプログラムを RAM に入れられませんでした（今の RAM の並びが想定と違います）。",
+                "The BASIC program could not be put in RAM (the RAM is not laid out as expected)."));
+        refreshed();
     }
     /// <summary>SAVE M のヘッダーがある BIN を、ヘッダーのアドレスへ書く（先に機械語エリアを確保するなら、確保のあとで書く）。</summary>
     /// <param name="core">本体。</param>
@@ -502,7 +526,7 @@ internal sealed class ProgramLoader(
         // CALL する番地はここで決める（BASIC のプログラムがまだそのままのうちに）。
         var (call, note) = await RunPlan(core, fileName, data, binStart, binLength, run);
         if (reserving is not null) {
-            pendingBin = (fileName, data, SystemBytesStart - binStart, call is int c ? CallCommand(c) : null);
+            pendingBin = (fileName, data, SystemBytesStart - binStart, call is int c ? CallCommand(c) : null, null);
             return reserving;
         }
         var (address, length) = BinaryTransfer.Load(core, data, 0, true);
