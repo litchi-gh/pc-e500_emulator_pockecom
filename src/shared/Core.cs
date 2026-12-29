@@ -268,6 +268,56 @@ internal static class Native
     /// <returns>サイクル数。ハンドルが <see cref="IntPtr.Zero"/> なら 0。</returns>
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern ulong e500_cycles(IntPtr m);
+    /// <summary>カセットデッキをつなぐ・外す（外すと録音を終え、再生を止める）。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <param name="on">0 以外ならつなぐ。</param>
+    /// <returns>1 なら成功。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_connect(IntPtr m, int on);
+    /// <summary>再生する区間（長さはサイクル数、レベルは 0 か 1）を置き換える。count が 0 なら空にする。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <param name="durations">区間の長さ（1 以上）。</param>
+    /// <param name="levels">区間のレベル。</param>
+    /// <param name="count">区間の数（1048576 まで）。</param>
+    /// <returns>1 なら置き換えた。再生中・録音中、引数が正しくなければ 0。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_load(IntPtr m, uint[]? durations, byte[]? levels, int count);
+    /// <summary>再生を待つ区間の後ろに区間を足す（再生中でも足せる）。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <param name="durations">区間の長さ（1 以上）。</param>
+    /// <param name="levels">区間のレベル。</param>
+    /// <param name="count">区間の数（待っている区間と合わせて 1048576 まで）。</param>
+    /// <returns>1 なら足した。録音中、上限を超える、引数が正しくなければ 0。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_append(IntPtr m, uint[] durations, byte[] levels, int count);
+    /// <summary>再生を始める（最後の区間を再生し終えると止まる）。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <returns>1 なら始めた。つながっていない、再生中・録音中、区間がなければ 0。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_play(IntPtr m);
+    /// <summary>録音（CO のレベルの記録）を始める。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <returns>1 なら始めた。つながっていない、再生中・録音中なら 0。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_record(IntPtr m);
+    /// <summary>録音と再生を止める（録音中なら最後の区間を記録する）。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <returns>1 なら成功。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_stop(IntPtr m);
+    /// <summary>カセットの状態ビット（1 つながっている、2 再生中、4 録音中、8 再生を待つ区間がある、16 記録が上限を超えた）。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <returns>状態ビット。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_status(IntPtr m);
+    /// <summary>録音で記録した区間を古い順に取り出し、取り出した分を消す。</summary>
+    /// <param name="m">本体のハンドル。</param>
+    /// <param name="durations">区間の長さの書き込み先。</param>
+    /// <param name="levels">区間のレベルの書き込み先。</param>
+    /// <param name="count">取り出す数の上限。</param>
+    /// <returns>取り出した区間の数。</returns>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int e500_tape_read(IntPtr m, [Out] uint[] durations, [Out] byte[] levels, int count);
     /// <summary>今の形式の状態（スナップショット）の大きさを返す。<see cref="e500_save"/> に渡す配列はこの大きさにする。</summary>
     /// <returns>バイト数。</returns>
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

@@ -154,7 +154,7 @@ internal sealed class PocketView : Panel
     /// <summary>全部を描き直す。</summary>
     internal void Redraw() {
         InvalidateArrange();
-        caseLayer.InvalidateVisual();
+        InvalidateCase();
         symbolLayer.InvalidateVisual();
         dotLayer.InvalidateVisual();
     }
@@ -164,14 +164,14 @@ internal sealed class PocketView : Panel
     /// <param name="down">押した見た目にするなら <c>true</c>。</param>
     internal void SetPressed(string id, bool down) {
         if (down ? pressed.Add(id) : pressed.Remove(id))
-            caseLayer.InvalidateVisual();
+            InvalidateCase();
     }
     /// <summary>押した見た目のキーを、全部戻す。</summary>
     internal void ReleaseKeys() {
         if (pressed.Count == 0)
             return;
         pressed.Clear();
-        caseLayer.InvalidateVisual();
+        InvalidateCase();
     }
 
     /// <summary>与えられた大きさを全部使う（無限なら 0）。</summary>
@@ -195,27 +195,60 @@ internal sealed class PocketView : Panel
     /// <returns><paramref name="size"/> そのまま。</returns>
     protected override Size ArrangeOverride(Size size) {
         var was = (Zoom, Ox, Oy);
-        if (screenOnly) {
-            var region = LcdRegion;
-            Zoom = Math.Max(0.01, Math.Min(size.Width / region.Width, size.Height / region.Height));
-            Ox = (size.Width - region.Width * Zoom) / 2 - region.X * Zoom;
-            Oy = (size.Height - region.Height * Zoom) / 2 - region.Y * Zoom;
-        } else {
-            double fitWidth = (size.Width - CaseBorder) / CanvasWidth, fitHeight = (size.Height - CaseBorder) / CanvasHeight;
-            Zoom = Math.Max(0.01, Math.Min(fitWidth, fitHeight));
-            var origin = PocketLayout.CanvasOrigin(IsWide);
-            Ox = (size.Width - CanvasWidth * Zoom) / 2 - origin.X * Zoom;
-            Oy = (size.Height - CanvasHeight * Zoom) / 2 - origin.Y * Zoom;
-        }
+        (Zoom, Ox, Oy) = Fit(size);
         foreach (var c in Children)
             c.Arrange(new Rect(size));
         if (was != (Zoom, Ox, Oy)) {
-            caseLayer.InvalidateVisual();
+            InvalidateCase();
             symbolLayer.InvalidateVisual();
             dotLayer.InvalidateVisual();
         }
         return size;
     }
+    /// <summary>その大きさに絵が収まる倍率と位置（<see cref="ArrangeOverride"/> の決め方）。</summary>
+    /// <param name="size">描く先の大きさ。</param>
+    /// <returns><see cref="Zoom"/>、<see cref="Ox"/>、<see cref="Oy"/> にする値。</returns>
+    (double Zoom, double Ox, double Oy) Fit(Size size) {
+        if (screenOnly) {
+            var region = LcdRegion;
+            double zoom = Math.Max(0.01, Math.Min(size.Width / region.Width, size.Height / region.Height));
+            return (zoom, (size.Width - region.Width * zoom) / 2 - region.X * zoom,
+                (size.Height - region.Height * zoom) / 2 - region.Y * zoom);
+        }
+        double fit = Math.Max(0.01, Math.Min((size.Width - CaseBorder) / CanvasWidth, (size.Height - CaseBorder) / CanvasHeight));
+        var origin = PocketLayout.CanvasOrigin(IsWide);
+        return (fit, (size.Width - CanvasWidth * fit) / 2 - origin.X * fit, (size.Height - CanvasHeight * fit) / 2 - origin.Y * fit);
+    }
+    /// <summary>ケースの絵を描き直すたびに増える数（録画がケースの絵を描き直すかを決める）。</summary>
+    internal int CaseVersion { get; private set; }
+    /// <summary>ケースの1枚を描き直させる。</summary>
+    void InvalidateCase() {
+        CaseVersion++;
+        caseLayer.InvalidateVisual();
+    }
+    /// <summary>録画の1コマ：見えているのと同じ絵（ケースか画面だけか）を、その大きさに収めて描く。</summary>
+    /// <remarks>ウィンドウの絵とは別のビットマップで LCD を描くので、ウィンドウの表示は変わらない。UI スレッドから呼ぶ。</remarks>
+    /// <param name="g">描く先（拡大なしのピクセルで描く）。</param>
+    /// <param name="size">描く先の大きさ。</param>
+    /// <param name="body">true ならケースの1枚、false なら表示シンボルと LCD のドットを描く。</param>
+    internal void RenderFrame(DrawingContext g, Size size, bool body) {
+        var was = (Zoom, Ox, Oy);
+        (Zoom, Ox, Oy) = Fit(size);
+        frameSize = size;
+        try {
+            if (body)
+                DrawCase(g);
+            else {
+                DrawSymbolLayer(g);
+                DrawDots(g);
+            }
+        } finally {
+            frameSize = null;
+            (Zoom, Ox, Oy) = was;
+        }
+    }
+    /// <summary>録画の1コマを描いている間だけ、その大きさ（ほかは null）。</summary>
+    Size? frameSize;
     /// <summary>仮想の座標の四角を、コントロールの座標にする。</summary>
     /// <param name="r">仮想の座標の四角。</param>
     /// <returns>コントロールの座標の四角。</returns>
@@ -397,9 +430,9 @@ internal sealed class PocketView : Panel
         return settling;
     }
     /// <summary>LCD のドットの絵（画面の実際のピクセルの大きさ。大きさが変われば作り直す）。</summary>
-    WriteableBitmap? picture;
-    /// <summary>ドットの濃さから、LCD の絵のピクセルを作るもの。</summary>
-    readonly RealLcd real = new();
+    WriteableBitmap? picture, framePicture;
+    /// <summary>ドットの濃さから、LCD の絵のピクセルを作るもの（frameReal は録画の1コマ用）。</summary>
+    readonly RealLcd real = new(), frameReal = new();
     // The pixels are worked out at the screen's own resolution and drawn one to
     // one: scaled by the system, the gaps between the dots would come out uneven.
     /// <summary>LCD の 240×32 ドットを、画面の実際のピクセルで作って等倍で描く。</summary>
@@ -415,7 +448,9 @@ internal sealed class PocketView : Panel
                 Paint.TextAt(g, L.T("ROMを開いてください", "Open a ROM"), DotRegion.X + 6, DotRegion.Y + 10, 12, lit);
             return;
         }
-        double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        double scaling = frameSize is null ? TopLevel.GetTopLevel(this)?.RenderScaling ?? 1 : 1;
+        var lcd = frameSize is null ? real : frameReal;
+        ref var bitmap = ref frameSize is null ? ref picture : ref framePicture;
         var area = ToView(DotRegion);
         // The dots' place in the screen's own pixels.
         // ドットの範囲（画面の実際のピクセル）。
@@ -427,20 +462,20 @@ internal sealed class PocketView : Panel
         bool spaced = realLcd && PokeCom.RealLcd.Fits(pixels.Width, pixels.Height);
         var drawLit = System.Drawing.Color.FromArgb(lit.R, lit.G, lit.B);
         var drawUnlit = System.Drawing.Color.FromArgb(unlit.A, unlit.R, unlit.G, unlit.B);
-        bool changed = real.Update(pixels.Width, pixels.Height, drawLit, drawUnlit, spaced, motion.Shade, motion.Slides);
-        if (picture is null || picture.PixelSize != pixels.Size) {
-            picture?.Dispose();
-            picture = new WriteableBitmap(pixels.Size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        bool changed = lcd.Update(pixels.Width, pixels.Height, drawLit, drawUnlit, spaced, motion.Shade, motion.Slides);
+        if (bitmap is null || bitmap.PixelSize != pixels.Size) {
+            bitmap?.Dispose();
+            bitmap = new WriteableBitmap(pixels.Size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
             changed = true;
         }
         if (changed) {
-            using var frame = picture.Lock();
+            using var frame = bitmap.Lock();
             for (int y = 0; y < pixels.Height; y++)
-                Marshal.Copy(real.Argb, y * pixels.Width, frame.Address + y * frame.RowBytes, pixels.Width);
+                Marshal.Copy(lcd.Argb, y * pixels.Width, frame.Address + y * frame.RowBytes, pixels.Width);
         }
         var source = new Rect(0, 0, pixels.Width, pixels.Height);
         var target = new Rect(pixels.X / scaling, pixels.Y / scaling, pixels.Width / scaling, pixels.Height / scaling);
-        g.DrawImage(picture, source, target);
+        g.DrawImage(bitmap, source, target);
     }
     /// <summary>仮想の座標からコントロールの座標への変換（<see cref="Zoom"/> 倍してから <see cref="Ox"/>, <see cref="Oy"/> だけずらす）。</summary>
     Matrix Transform => Matrix.CreateScale(Zoom, Zoom) * Matrix.CreateTranslation(Ox, Oy);
@@ -506,7 +541,8 @@ internal sealed class PocketView : Panel
         if (screenOnly) {
             // The glass alone, square and out to the edges.
             var (glass, top, bottom) = GlassPanel;
-            var wholeView = new Rect(-Ox / Zoom, -Oy / Zoom, Bounds.Width / Zoom, Bounds.Height / Zoom);
+            var view = frameSize ?? Bounds.Size;
+            var wholeView = new Rect(-Ox / Zoom, -Oy / Zoom, view.Width / Zoom, view.Height / Zoom);
             g.FillRectangle(Paint.Gradient(glass, top, bottom), wholeView);
             return;
         }

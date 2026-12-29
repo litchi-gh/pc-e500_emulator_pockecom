@@ -69,7 +69,7 @@
     <li><a href="#settings">6. Settings</a></li>
     <li class="sub"><a href="#display">Display (LCD look and contrast)</a></li>
     <li class="sub"><a href="#appearances">Appearances (nine models)</a></li>
-    <li><a href="#disk">7. CE-140F, CE-126P and serial</a></li>
+    <li><a href="#disk">7. CE-140F, CE-126P, serial and cassette</a></li>
     <li class="sub"><a href="#printer">CE-126P (printer)</a></li>
     <li class="sub"><a href="#serial">The 15-pin serial port (COM:)</a></li>
     <li><a href="#text">8. Copying and pasting text</a></li>
@@ -183,8 +183,10 @@ Type <code>1+2</code> and press <kbd>Enter</kbd>. The result is displayed.
 <table>
 <tr><th>Button</th><th>What it does</th></tr>
 <tr><td>Open ROM</td><td>Switches to another ROM image (256KB PC-E500, E500BL(PJ), E550, 1480U, 1490U or 1490UII, or 384KB PC-E500S/PC-E650/PC-U6000)</td></tr>
-<tr><td>Load program</td><td>Loads a BAS or BIN file from the PC into the machine; dropping a file on the window does the same (<a href="#load-file">chapter 7</a>)</td></tr>
+<tr><td>Load program</td><td>Loads a BAS, BIN or WAV file from the PC into the machine; dropping a file on the window does the same (<a href="#load-file">chapter 7</a>)</td></tr>
+<tr><td>Save BASIC</td><td>Saves the BASIC program in RAM to a text file on the PC (<a href="#save-basic">chapter 7</a>)</td></tr>
 <tr><td>Pause / Resume</td><td>Stops the machine. Keys are not accepted while paused</td></tr>
+<tr><td>Record / Stop</td><td>Records the machine's picture and sound as an MP4 video (<a href="#record">below</a>)</td></tr>
 <tr><td>Save state / Load state</td><td>Saves the current state to a snapshot file, or restores one (<a href="#save">chapter 11</a>)</td></tr>
 <tr><td>Settings</td><td>Language, appearance, internal RAM, RAM card, CE-140F, volume and more (<a href="#settings">chapter 6</a>)</td></tr>
 <tr><td>Display</td><td>The real LCD look, the LCD contrast and the window view (<a href="#display">chapter 6</a>)</td></tr>
@@ -198,8 +200,14 @@ Type <code>1+2</code> and press <kbd>Enter</kbd>. The result is displayed.
 </table>
 <p>Settings, Display, CE-140F, CE-126P, Text I/O, Controller, Machine-code area, 15-pin serial and Debug stay open while the machine runs. Pressing the same button again brings the open window to the front. Display, 15-pin serial and Machine-code area keep their size. The other sub-windows can be made wider and taller (not smaller than a set size).</p>
 <p>Every sub-window is built the same way: the content on cards with headings, the buttons such as Close in a footer at the bottom right (the one Enter presses, in the accent colour, left of Close), and checks such as Auto refresh and Connected, and result messages, at the left of the footer.</p>
+<h3 id="record">Recording</h3>
+<p><b>Record</b> on the toolbar records the machine's picture and sound as an MP4 video. The video is 1280×720 at 60 frames a second, the same whatever the window's size. It shows the view you see (the case or the screen alone) and the keys held down. While recording, the button turns into Stop with the time so far; pressing it stops the recording and asks where to save it. A recording lasts up to 10 minutes and stops there. Closing the window while recording also stops it and asks where to save it before the window closes.</p>
+<ul>
+<li>The video's time is the machine's time. Nothing is recorded while paused, and at a speed other than 1x the video moves at that speed.</li>
+<li>On Windows the system makes the video. On Ubuntu ffmpeg does; if it is missing, run <code>sudo apt install ffmpeg</code> in a terminal.</li>
+</ul>
 <h3 id="menu">Right-click menu and views</h3>
-<p>Right-click the case (or anywhere in the window) for a menu with the same commands as the toolbar, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., Open the data folder, Minimize and Exit. The menu is the same in every view, so it is always the way back from a view without the toolbar or title bar.</p>
+<p>Right-click the case (or anywhere in the window) for a menu with the same commands as the toolbar, plus the speed, the window view, Always on top, Check for a new version..., Machine-code area..., 15-pin serial..., Take out the tape (while a tape is in), Open the data folder, Minimize and Exit. The menu is the same in every view, so it is always the way back from a view without the toolbar or title bar.</p>
 <figure><img src="images-en/context-menu.png" alt="Right-click menu"><figcaption>The right-click menu</figcaption></figure>
 <p>A double-click on the case away from the keys steps through the window views. A double-click on a key is simply two keystrokes.</p>
 <table>
@@ -257,7 +265,7 @@ Choose a capacity and press <b>OK</b>. You are asked where to save the file; kee
 
 <section id="settings">
 <h2>6. Settings</h2>
-<p>Open with the <b>Settings</b> button. It is split into Display, Machine, CE-140F, and Sound, power and more. Changes take effect with <b>Apply</b>; changes to internal RAM or the RAM card save the current contents and restart the machine.</p>
+<p>Open with the <b>Settings</b> button. It is split into Display, Machine, CE-140F, Cassette, and Sound, power and more. Changes take effect with <b>Apply</b>; changes to internal RAM or the RAM card save the current contents and restart the machine.</p>
 <table>
 <tr><th>Item</th><th>Meaning</th></tr>
 <tr><td>Language / 言語</td><td>Japanese or English for all windows and messages. Applying a new language restarts the emulator (the state is saved first)</td></tr>
@@ -266,6 +274,7 @@ Choose a capacity and press <b>OK</b>. You are asked where to save the file; kee
 <tr><td>Internal RAM (KB)</td><td>8–256KB. Contents are kept per capacity, so switching back restores what that size held. With an E650/U6000 (384KB) ROM the choices are the stock 64KB or the 128KB/256KB expansion mod</td></tr>
 <tr><td>RAM card</td><td>See <a href="#ramcard">chapter 5</a></td></tr>
 <tr><td>Connect CE-140F (X:)</td><td>Drive X: connection, write protection and folder</td></tr>
+<tr><td>Type CLOAD (CLOAD M) after loading a WAV</td><td>Ticked (the default), <code>CLOAD</code> or the like is typed when Load program puts a WAV in. Unticked, the tape is only put in (<a href="#cassette">chapter 7</a>)</td></tr>
 <tr><td>Volume / Mute</td><td>BEEP and key click volume</td></tr>
 <tr><td>Auto power off</td><td>On (the default), the machine switches itself off when left without a key, as the real one does (after about 10 minutes here, about 11 on the real one). Off, it stays on</td></tr>
 <tr><td>Always on top</td><td>The main window is never hidden under other windows. The right-click menu switches it too</td></tr>
@@ -301,7 +310,7 @@ Choose a capacity and press <b>OK</b>. You are asked where to save the file; kee
 </section>
 
 <section id="disk">
-<h2>7. CE-140F, CE-126P and serial</h2>
+<h2>7. CE-140F, CE-126P, serial and cassette</h2>
 <h3 id="disk-x">CE-140F (drive X:)</h3>
 <p>The CE-140F floppy drive is emulated with a PC folder as the disk. The default folder is <code>drive-x\</code> in the data folder (<a href="#start">chapter 1</a>); Settings can point it elsewhere.</p>
 <pre>SAVE "X:TEST.BAS"        ' save a program
@@ -318,9 +327,20 @@ FILES "X:"               ' list</pre>
 <tr><th>File</th><th>How it loads</th></tr>
 <tr><td>BAS (as the machine saves it)</td><td>Written straight into RAM. No <code>LOAD</code> is typed, and neither the CE-140F nor a BASIC mode is needed (not while a program runs). It replaces the program in memory and leaves the variables. With "Run after loading", <code>RUN</code> is typed when BASIC's RUN or PRO prompt is up. A file with a password loads as a text one does</td></tr>
 <tr><td>BAS (text)</td><td>Put in the CE-140F folder, then <code>LOAD "X:name"</code> is typed. Connect the CE-140F and be at BASIC's RUN or PRO prompt (not while a program runs). The name is cut down to the 8.3 form (<code>my prog.bas</code> becomes <code>MYPROG.BAS</code>); another file of that name is overwritten only if you agree</td></tr>
+<tr><td>WAV (the sound of a tape)</td><td>Put in as a tape (<a href="#cassette">below</a>)</td></tr>
 <tr><td>BIN (with the <code>SAVE M</code> header)</td><td>Written straight into memory at the address in the header. The whole range must lie in the internal RAM or the RAM card there now (an address with no RAM is not loaded). When the range lies only in free space outside the machine-code area (BASIC's free space), you are asked whether to reserve the machine-code area first (Yes reserves and then writes, No writes without reserving, Cancel does nothing). When it touches space in use (BASIC's program, variables, stacks, work areas, the system and so on), it is not written as it is; only when that range can be reserved as the machine-code area first are you asked whether to reserve it and then load. Reserving works at BASIC's RUN or PRO prompt. For a BIN that could not be loaded, or one without the header, use Load BIN in the debugger (<a href="#debug-bin">chapter 10</a>) and give the address.<br>Where to <code>CALL</code> it is looked for too: the run address in the header (the fourth value of <code>SAVE M "X:name",start,end,run</code>), the one <code>CALL &amp;H…</code> into it in the BASIC program, or else a guess from its contents. With "Run after loading", an address from the header or the BASIC program is run by typing <code>CALL &amp;H…</code> at BASIC's RUN or PRO prompt; a guessed one is asked about first. Unticked, where to <code>CALL</code> it is only said (with the confidence and the other candidates for a guess)</td></tr>
 </table>
 <div class="box warn"><b>To exchange files with a real machine, use the normal form (no <code>,A</code>).</b> A text (ASCII) LOAD through a hardware CE-140F emulator ends with an error such as "Undefined line", a bug of the hardware emulator (with a line end on every line, all lines do arrive). The normal form and machine code (<code>SAVE M</code>) give the very files the real machine saves, and exchange without trouble. A text file becomes the normal form when the emulator <code>LOAD</code>s it and saves it with <code>SAVE "X:..."</code>.</div>
+<h3 id="save-basic">Saving the BASIC program (Save BASIC)</h3>
+<p><b>Save BASIC</b> on the toolbar saves the BASIC program in the machine's RAM (the one <code>LIST</code> shows) to a text file on the PC: numbered lines, with the characters in the machine's own codes. <b>Load program</b> reads it back as it is. A program with a password cannot be saved.</p>
+<h3 id="cassette">Cassette (CSAVE, CLOAD)</h3>
+<p>WAV files stand in for cassette tapes.</p>
+<ul>
+<li>Saving: when the sound of <code>CSAVE</code>, <code>CSAVE M</code> or <code>SAVE "CAS:"</code> ends, you are asked where to save it as a WAV. The emulator listens to the machine's sound all the time and asks only when one whole tape file has come, so a <code>BEEP</code> never asks.</li>
+<li>Loading: a WAV chosen with <b>Load program</b> is put in as a tape. <code>CLOAD</code>, <code>CLOAD M</code> or <code>LOAD "CAS:name"</code>, whichever fits the file, is typed, and the tape plays once the machine starts reading. It is typed only at BASIC's RUN or PRO prompt. A data file made with <code>OPEN</code> is only put in, for the program's <code>OPEN "CAS:name" FOR INPUT</code> to read. With typing turned off under Cassette in Settings, the tape is only put in, and is read when you type <code>CLOAD</code> or the like.</li>
+<li>A tape that has played to its end is taken out. To take it out before that, use <b>Take out the tape</b> in the right-click menu.</li>
+<li>The WAVs read are PCM (8, 16, 24 or 32 bits) and 32-bit floating point; stereo is read with both channels mixed. WAVs are saved as 44.1 kHz, 8-bit mono.</li>
+</ul>
 <h3 id="printer">CE-126P (printer)</h3>
 <p>The CE-126P thermal printer is emulated. The ROM's own printer routines run unchanged, so <code>LPRINT</code>, <code>LLIST</code> and <code>PRINT=LPRINT</code> work as they are and print 24 columns.</p>
 <pre>LPRINT "HELLO"           ' print a line
@@ -407,7 +427,7 @@ PRINT=LPRINT             ' send PRINT to the printer (PRINT=PRINT undoes it)</pr
 </div>
 <table>
 <tr><th>Load BIN</th><td>Writes a file into memory at the given address. Files made by the CE-140F <code>SAVE M</code> carry a 16-byte header; it is detected and the data goes to the start address recorded in it (untick the box to load anywhere). The target must lie entirely in RAM, otherwise nothing is written</td></tr>
-<tr><th>Save BIN</th><td>Writes the given length (hex) from the given address to a file. By default the same header as <code>SAVE M</code> is added, so the file can be put back with <code>LOAD M</code> or Load BIN</td></tr>
+<tr><th>Save BIN</th><td>Writes memory from the given address to a file. Give the range as a length or an end address (that byte included), in hex. By default the same header as <code>SAVE M</code> is added, so the file can be put back with <code>LOAD M</code> or Load BIN. The header can also carry a run address (blank means none)</td></tr>
 </table>
 <div class="box tip">When trying machine code, reserve an area BASIC does not use rather than writing at the very start of internal RAM (<code>B8000</code> on a 32KB PC-E500, <code>B0000</code> on a 64KB E650/U6000). To reserve one, set the size in the ML field of the status bar (or Machine-code area... in the right-click menu) and press Apply: the machine's own ROM routine (<code>POKE &amp;HBFE03,...:CALL &amp;HFFFD8</code>) is typed for you and takes that many bytes below <code>BFBFF</code>; 0 gives them back (the size given is the size the area ends up). The window shows the internal RAM now and after applying as two bars. Use it at BASIC's RUN or PRO prompt. The ROM ends at the main menu, BASIC comes back, and the BASIC program and variables stay. Loading a BIN reserves nothing, so when Load program puts a BIN outside the area you are asked whether to reserve it first (<a href="#load-file">chapter 7</a>). Edits are autosaved at once; if you break a system area, an All Reset (<a href="#reset">chapter 9</a>) puts things right.</div>
 <figure><img src="images-en/machine-code.png" alt="Machine-code area"><figcaption>The machine-code area window: the internal RAM now and after applying</figcaption></figure>

@@ -97,6 +97,8 @@ internal sealed partial class MainWindow
     internal int TestPadHeld => input.Holding.Keys.Count(h => h.Binding is not null);
     /// <summary>試験用：ツールバー（新しいバージョンのお知らせを含む）。</summary>
     internal WrapPanel TestToolbarPanel => bar;
+    /// <summary>試験用：本体のカセット。</summary>
+    internal Cassette TestCassette => cassette;
     /// <summary>試験用：ツールバーの見えているボタンの文字。</summary>
     internal List<string> TestToolbar => [
         .. bar.Children.Where(c => c.IsVisible).OfType<Button>().Select(b => b.Content is StackPanel row
@@ -139,6 +141,24 @@ internal sealed partial class MainWindow
     /// <summary>試験用：キー入力の待ち行列を進めながら、CPU を動かす（<see cref="RunCycles"/>）。</summary>
     /// <param name="cycles">実行するサイクル数。</param>
     internal void TestRunCycles(int cycles) => RunCycles(cycles);
+    /// <summary>試験用：録画を始め、本体を動かして音と絵を録り、止めたファイルを移す（保存先は聞かない）。</summary>
+    /// <param name="seconds">録る長さ（本体の秒）。</param>
+    /// <param name="path">移す先。</param>
+    /// <returns>移し終えると完了するタスク。</returns>
+    internal async Task TestRecord(double seconds, string path) {
+        // The sound made before the start is not part of the recording.
+        Native.e500_audio(core!.Handle, soundBuffer, soundBuffer.Length);
+        var r = await Recorder.Start();
+        recorder = r;
+        try {
+            for (int i = 0; i < seconds * Recorder.Fps; i++) {
+                RunCycles(KeyInput<HoldBy>.CpuHz / Recorder.Fps);
+                r.Audio(soundBuffer, Native.e500_audio(core!.Handle, soundBuffer, soundBuffer.Length));
+                Draw();
+            }
+        } finally { recorder = null; }
+        File.Move(await r.Stop(), path, true);
+    }
     /// <summary>試験用：自動電源 OFF を止める処理を1回行う（<see cref="KeepPowerOn"/>）。</summary>
     internal void TestKeepPowerOn() => KeepPowerOn();
     /// <summary>試験用：コントローラーの設定を差し替える（ファイルには書かない）。</summary>

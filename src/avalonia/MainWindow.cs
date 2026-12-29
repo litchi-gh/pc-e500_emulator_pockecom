@@ -38,6 +38,16 @@ internal sealed partial class MainWindow : Window
     readonly KeyInput<HoldBy> input;
     /// <summary>「プログラム読込」と機械語エリアの確保を行うもの。</summary>
     readonly ProgramLoader loader;
+    /// <summary>本体のカセット（CSAVE の音を WAV にし、入れた WAV を CLOAD に流す）。</summary>
+    readonly Cassette cassette = new();
+    /// <summary>CSAVE の WAV の保存先を聞いている間か（その間に終わった次のファイルは捨てる）。</summary>
+    bool askingTape;
+    /// <summary>録画（していなければ null）と、録画を始めているか止めている途中か。</summary>
+    Recorder? recorder;
+    bool recordBusy;
+    /// <summary>ツールバーの録画のボタンの文字とアイコン（録画中は止めるボタンと時間にする）。</summary>
+    TextBlock? recordText;
+    Viewbox? recordIcon;
     /// <summary>音声の出力。</summary>
     readonly ISound audio;
     /// <summary>CE-126P の紙（印字された行をためる）。</summary>
@@ -137,7 +147,8 @@ internal sealed partial class MainWindow : Window
         driven = job is not null;
         testing = shot is not null || script is not null || driven;
         input = new(() => core, () => paused, surface.SetPressed);
-        loader = new(() => core, input, () => paused, () => settings.DiskFolder, Notify, Draw, AnswerLoader);
+        loader = new(() => core, input, () => paused, () => settings.DiskFolder, Notify, Draw, AnswerLoader,
+            cassette, () => settings.TapeAutoLoad);
         string? problem = null, kept = null;
         if (AppFolders.IsInstalled(programRoot))
             AppFolders.Prepare(root);
@@ -418,13 +429,16 @@ internal sealed partial class MainWindow : Window
     /// <param name="Icon">アイコンの名前（<see cref="Icons"/>）。</param>
     /// <param name="Action">押したときの処理。</param>
     /// <param name="Pause">一時停止のコマンドか（文字とアイコンを「再開」と切り替える）。</param>
-    sealed record Command(string Text, string Icon, Action Action, bool Pause = false);
+    /// <param name="Record">録画のコマンドか（録画中は文字とアイコンを「停止」と時間にする）。</param>
+    sealed record Command(string Text, string Icon, Action Action, bool Pause = false, bool Record = false);
     /// <summary>ツールバーと右クリックのメニューに並べるコマンド（並べる順）。</summary>
     /// <returns>今の言語で作ったコマンド。</returns>
     Command[] Commands() => [
         new(L.T("ROMを開く", "Open ROM"), Icons.OpenFolder, () => _ = OpenRom()),
         new(L.T("プログラム読込", "Load program"), Icons.Import, () => _ = LoadFile()),
+        new(L.T("BASIC保存", "Save BASIC"), Icons.Export, () => _ = SaveProgram()),
         new(L.T("一時停止", "Pause"), Icons.Pause, TogglePause, true),
+        new(L.T("録画", "Record"), Icons.Record, () => _ = ToggleRecord(), Record: true),
         new(L.T("ステータス保存", "Save state"), Icons.Save, () => _ = SaveState()),
         new(L.T("ステータス読込", "Load state"), Icons.Load, () => _ = LoadState()),
         new(L.T("設定", "Settings"), Icons.Settings, ShowSettings),
@@ -466,6 +480,10 @@ internal sealed partial class MainWindow : Window
                 pauseText = label;
                 pauseIcon = picture;
             }
+            if (c.Record) {
+                recordText = label;
+                recordIcon = picture;
+            }
         }
         updateNotice = Tool("", Icons.Download, () => _ = OpenUpdate(), out _, out _);
         updateNotice.IsVisible = false;
@@ -476,10 +494,16 @@ internal sealed partial class MainWindow : Window
         if (pauseText is null || pauseIcon is null)
             return;
         pauseText.Text = paused ? L.T("再開", "Resume") : L.T("一時停止", "Pause");
-        var now = (Viewbox)Ui.Icon(paused ? Icons.Play : Icons.Pause, 16, Ui.Accent);
+        SetIcon(pauseIcon, paused ? Icons.Play : Icons.Pause);
+    }
+    /// <summary>ツールバーのボタンのアイコンを差し替える。</summary>
+    /// <param name="picture">ボタンのアイコン。</param>
+    /// <param name="icon">新しいアイコンの名前。</param>
+    static void SetIcon(Viewbox picture, string icon) {
+        var now = (Viewbox)Ui.Icon(icon, 16, Ui.Accent);
         var child = now.Child;
         now.Child = null;
-        pauseIcon.Child = child;
+        picture.Child = child;
     }
     /// <summary>
     /// 右クリックのメニューの項目を、今の状態で作り直す（新しいバージョン、コマンド、機械語エリア、15ピン通信、速度、
@@ -521,6 +545,9 @@ internal sealed partial class MainWindow : Window
             else
                 menu.Items.Add(Item(c.Text, c.Icon, c.Action));
         }
+        if (core is not null && cassette.TapeName is { } tape)
+            menu.Items.Add(Item(L.T($"テープを取り出す（{tape}）", $"Take out the tape ({tape})"), Icons.Close,
+                () => EjectTape()));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L.T("新しいバージョンを確認...", "Check for a new version..."), Icons.Download,
             () => _ = CheckForUpdate(true)));
@@ -716,7 +743,8 @@ internal sealed partial class MainWindow : Window
         if (OperatingSystem.IsWindows() && TryGetPlatformHandle() is { } handle) {
             bool check = settings.LoadRun;
             (string Name, string Pattern)[] filters = [
-                (L.T("BASIC・機械語 (*.bas;*.bin;*.txt)", "BASIC and machine code (*.bas;*.bin;*.txt)"), "*.bas;*.bin;*.txt"),
+                (L.T("BASIC・機械語・テープ (*.bas;*.bin;*.txt;*.wav)", "BASIC, machine code and tapes (*.bas;*.bin;*.txt;*.wav)"),
+                    "*.bas;*.bin;*.txt;*.wav"),
                 (L.T("すべてのファイル", "All files"), "*.*")];
             string checkText = L.T(
                 "読み込んだら実行する（BAS は RUN、BIN は CALL）",
@@ -727,7 +755,7 @@ internal sealed partial class MainWindow : Window
                 await Load(picked, check);
             return;
         }
-        var programs = Ui.Type(L.T("BASIC・機械語", "BASIC and machine code"), "*.bas", "*.bin", "*.txt");
+        var programs = Ui.Type(L.T("BASIC・機械語・テープ", "BASIC, machine code and tapes"), "*.bas", "*.bin", "*.txt", "*.wav");
         if (await Ui.OpenFile(this, settings.DiskFolder, programs) is not string path)
             return;
         // Elsewhere the system's own file window has no room for the check box, so it is asked about after
@@ -737,6 +765,32 @@ internal sealed partial class MainWindow : Window
         bool run = await Ask.YesNo(this, question, L.T("プログラム読込", "Load program"));
         RememberLoadRun(run);
         await Load(path, run);
+    });
+    /// <summary>RAM にある BASIC のプログラムを、テキストのファイルに保存する（「BASIC保存」）。</summary>
+    /// <remarks>
+    /// LIST で見えるプログラムを、本体の文字コードのまま SAVE ...,A と同じ形で書く（「プログラム読込」で読み戻せる）。
+    /// プログラムがないとき、パスワードが付いているときは、メッセージで知らせる。
+    /// </remarks>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
+    Task SaveProgram() => Try(async () => {
+        if (core is null)
+            throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
+        if (BasicImage.Saved(core) is not { } saved) {
+            string why = BasicImage.Unreadable(core);
+            throw new InvalidOperationException(why.Length > 0
+                ? L.T($"プログラムを保存できません（{why}）。", $"The program cannot be saved ({why}).")
+                : L.T("保存する BASIC のプログラムがありません。", "There is no BASIC program to save."));
+        }
+        var (text, lost) = BasicText.Text(saved);
+        var type = Ui.Type(L.T("BASIC のテキスト", "BASIC text"), "*.bas", "*.txt");
+        if (await Ui.SaveFile(this, settings.DiskFolder, "PROGRAM.BAS", "bas", type) is not string path)
+            return;
+        File.WriteAllBytes(path, text);
+        Notify(lost == 0
+            ? L.T($"プログラムを保存しました（{text.Length}バイト）: {path}", $"Saved the program ({text.Length} bytes): {path}")
+            : L.T(
+                $"プログラムを保存しました: {path}。知らないキーワード {lost} 個を「?」にしました。",
+                $"Saved the program: {path}. {lost} unknown keywords became \"?\"."));
     });
     /// <summary>「読み込んだら実行する」の選択が変わっていれば、設定に残す。</summary>
     /// <param name="run">読み込んだあと実行するか。</param>
@@ -776,10 +830,13 @@ internal sealed partial class MainWindow : Window
         if (core is null)
             return;
         ReleaseKeys();
-        if (!core.CanLoad)
+        // A tape being played holds a load off; it is taken out once a file is chosen.
+        // 流しているテープは読み込みを止めるので、ファイルを選んだあとで取り出す。
+        if (!core.CanLoad && !cassette.TapePlaying)
             throw new InvalidOperationException(Core.CannotLoad);
         if (await Ui.OpenFile(this, null, StateType) is not string path)
             return;
+        cassette.Eject(core);
         SavePersistent();
         core.Load(path);
         fault = false;
@@ -1192,7 +1249,9 @@ internal sealed partial class MainWindow : Window
         var items = new List<PersistentWriter.Item> { core!.InternalItem(MemoryDirectory(core)) };
         if (core.CardItem() is { } card)
             items.Add(card);
-        if (core.CanSnapshot)
+        // Not in the middle of a CSAVE: the state would come back with the tape lost.
+        // CSAVE の途中では保存しない（戻すと、テープの続きがない）。
+        if (core.CanSnapshot && !cassette.Saving)
             items.Add(new(AutoSavePath(core), core.Snapshot(), core.Hash));
         return items;
     }
@@ -1216,6 +1275,7 @@ internal sealed partial class MainWindow : Window
         if (core is not null) {
             ReleaseKeys();
             SavePersistent();
+            cassette.Eject(core);
         }
         Core next = new(path, settings.InternalKB, settings.CardPath.Length > 0 ? settings.CardPath : null);
         try {
@@ -1346,7 +1406,10 @@ internal sealed partial class MainWindow : Window
             if (rate == 1)
                 rate = audio.Pace();
             RunCycles((int)(elapsed * KeyInput<HoldBy>.CpuHz * rate));
-            audio.Submit(soundBuffer, Native.e500_audio(core.Handle, soundBuffer, soundBuffer.Length));
+            TickTape();
+            int sound = Native.e500_audio(core.Handle, soundBuffer, soundBuffer.Length);
+            audio.Submit(soundBuffer, sound);
+            recorder?.Audio(soundBuffer, sound);
             bool off = (Native.e500_status(core.Handle) & 1) != 0;
             // A round that finds the last write still going is owed, and tried again on the next tick.
             if (!testing && (saveOwed || now - lastSaved >= 5 || (off && !lastOff))) {
@@ -1360,6 +1423,37 @@ internal sealed partial class MainWindow : Window
             // A fault stops the machine with one message, not one a frame.
             Halt(ex);
         }
+    }
+    /// <summary>カセットを進める：CSAVE が終わっていれば保存先を聞き、テープを流し終えたら知らせる。</summary>
+    void TickTape() {
+        if (core is null)
+            return;
+        var file = cassette.Tick(core, name => Notify(L.T($"テープ {name} を最後まで流しました。", $"Tape {name} played to its end.")));
+        if (file is not null && !askingTape)
+            _ = SaveTape(file);
+    }
+    /// <summary>CSAVE などで録音したファイルを、保存先を聞いて WAV にする。</summary>
+    /// <param name="file">録音から見つけたファイル。</param>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
+    Task SaveTape(TapeFile file) => Try(async () => {
+        askingTape = true;
+        try {
+            string name = file.Name.Length > 0 ? file.Name : "TAPE";
+            var type = Ui.Type(L.T("テープ (WAV)", "Tape (WAV)"), "*.wav");
+            if (await Ui.SaveFile(this, settings.DiskFolder, name + ".wav", "wav", type) is not string path) {
+                Notify(L.T("テープの音を保存しませんでした。", "The tape sound was not saved."));
+                return;
+            }
+            File.WriteAllBytes(path, TapeWav.Write(file.Pulses));
+            Notify(L.T("テープの音を保存しました: ", "Saved the tape sound: ") + path);
+        } finally { askingTape = false; }
+    });
+    /// <summary>入れたテープを取り出す（右クリックのメニュー）。</summary>
+    void EjectTape() {
+        if (core is null || cassette.TapeName is not { } name)
+            return;
+        cassette.Eject(core);
+        Notify(L.T($"テープ {name} を取り出しました。", $"Took out the tape {name}."));
     }
     /// <summary>キー入力の待ち行列を進めながら、CPU を cycles サイクル実行する（読み込みの続きと 15 ピンのやりとりも）。</summary>
     /// <param name="cycles">実行するサイクル数。</param>
@@ -1399,8 +1493,70 @@ internal sealed partial class MainWindow : Window
             core.Refresh();
             settling = surface.UpdateLcd();
         }
+        if (recorder is not null && !recordBusy)
+            Record(recorder);
         ShowStatus();
     }
+    /// <summary>録画の1コマを描き、ボタンの時間を進める。上限の長さか失敗で止める。</summary>
+    /// <param name="r">している録画。</param>
+    void Record(Recorder r) {
+        r.Capture(surface);
+        ShowRecord();
+        if (r.Full || r.Failed)
+            _ = ToggleRecord();
+    }
+    /// <summary>ツールバーの録画のボタンを、録画しているか（しているなら時間）に合わせる。</summary>
+    void ShowRecord() {
+        if (recordText is null || recordIcon is null)
+            return;
+        int s = (int)(recorder?.Seconds ?? 0);
+        string text = recorder is null ? L.T("録画", "Record") : L.T($"停止 {s / 60}:{s % 60:00}", $"Stop {s / 60}:{s % 60:00}");
+        if (recordText.Text == text)
+            return;
+        recordText.Text = text;
+        SetIcon(recordIcon, recorder is null ? Icons.Record : Icons.Stop);
+    }
+    /// <summary>録画を始める。録画中なら止め、保存先を聞いて MP4 を移す（「録画」）。</summary>
+    /// <remarks>
+    /// Windows は OS の機能で、ほかの OS は ffmpeg で書く。ffmpeg がなければ入れ方を知らせる。
+    /// 始めたり止めたりしている途中に押しても何もしない。
+    /// </remarks>
+    /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
+    Task ToggleRecord() => Try(async () => {
+        // Stopping needs no machine: a closing window must always get the recording out.
+        if (recordBusy || (core is null && recorder is null))
+            return;
+        recordBusy = true;
+        try {
+            if (recorder is null) {
+                if (!VideoEncoder.Available())
+                    throw new InvalidOperationException(L.T(
+                        "録画には ffmpeg が要ります。Ubuntu なら端末で「sudo apt install ffmpeg」を実行してから、もう一度押してください。",
+                        "Recording needs ffmpeg. On Ubuntu, run \"sudo apt install ffmpeg\" in a terminal, then press Record again."));
+                recorder = await Recorder.Start();
+                Notify(L.T($"録画を始めました（最長 {Recorder.MaxSeconds / 60} 分）。", $"Recording started (up to {Recorder.MaxSeconds / 60} minutes)."));
+                return;
+            }
+            var r = recorder;
+            recorder = null;
+            ShowRecord();
+            string made = await r.Stop();
+            int s = (int)r.Seconds;
+            string folder = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+            var type = Ui.Type(L.T("動画 (MP4)", "Video (MP4)"), "*.mp4");
+            string name = $"PC-E500_{DateTime.Now:yyyyMMdd_HHmmss}.mp4";
+            if (await Ui.SaveFile(this, folder.Length > 0 ? folder : null, name, "mp4", type) is not string path) {
+                File.Delete(made);
+                Notify(L.T("録画を保存しませんでした。", "The recording was not saved."));
+                return;
+            }
+            File.Move(made, path, true);
+            Notify(L.T($"録画を保存しました（{s / 60}:{s % 60:00}）: {path}", $"Saved the recording ({s / 60}:{s % 60:00}): {path}"));
+        } finally {
+            recordBusy = false;
+            ShowRecord();
+        }
+    });
     /// <summary>ステータスバーに出すもの全部。前と同じなら描き直さない。</summary>
     /// <param name="Core">本体。</param>
     /// <param name="Status">e500_status の値（ビット 0 は電源 OFF）。</param>
@@ -1579,10 +1735,21 @@ internal sealed partial class MainWindow : Window
         } catch (Exception) { }
     }
     /// <summary>閉じる前に保存し、印刷の残りを送り終える（15 秒まで待つ）。</summary>
-    /// <remarks>保存できなければ閉じるのをやめ、それでも終了するかを聞く。ROM がないときと試験の起動では何もしない。</remarks>
+    /// <remarks>
+    /// 録画中なら、先に録画を止めて保存先を聞いてから閉じ直す。保存できなければ閉じるのをやめ、それでも終了するかを聞く。
+    /// ROM がないときと試験の起動では、録画のほかは何もしない。
+    /// </remarks>
     /// <param name="sender">このウィンドウ。</param>
     /// <param name="e">閉じるのをやめるときは Cancel を true にする。</param>
     async void OnClosing(object? sender, WindowClosingEventArgs e) {
+        // A recording still going is stopped and offered for saving first, as the Record button does.
+        // 録画中なら、閉じる前に止めて保存先を聞く（「録画」のボタンと同じ）。
+        if (recorder is not null) {
+            e.Cancel = true;
+            await ToggleRecord();
+            Close();
+            return;
+        }
         if (core is null || testing || closing)
             return;
         try {

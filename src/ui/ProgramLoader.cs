@@ -2,7 +2,7 @@
 namespace PokeCom;
 
 /// <summary>
-/// 「プログラム読込」：BAS・BIN のファイルを本体に読み込む。機械語エリアの確保も行う。
+/// 「プログラム読込」：BAS・BIN のファイルを本体に読み込み、WAV はカセットのテープとして入れる。機械語エリアの確保も行う。
 /// </summary>
 /// <param name="getCore">今の本体（なければ null）</param>
 /// <param name="input">キー入力</param>
@@ -11,6 +11,8 @@ namespace PokeCom;
 /// <param name="notify">メッセージを知らせる</param>
 /// <param name="refreshed">メモリを書き換えたあと、画面を更新する</param>
 /// <param name="ask">はい・いいえを聞く（タイトル、質問、取り消しも選べるか）</param>
+/// <param name="cassette">本体のカセット（WAV をテープとして入れる）</param>
+/// <param name="tapeAuto">WAV を入れたあと、CLOAD（CLOAD M）を打つか</param>
 /// <remarks>
 /// MainWindow が1つ持ち、UI のスレッドから使う。読み込みは1つずつ：機械語エリアの確保を待つ BIN は
 /// <see cref="Finish"/>（コマごとに呼ぶ）が確保のあとで書き込む。
@@ -22,7 +24,9 @@ internal sealed class ProgramLoader(
     Func<string> driveFolder,
     Action<string> notify,
     Action refreshed,
-    Func<string, string, bool, Task<ProgramLoader.Answer>> ask)
+    Func<string, string, bool, Task<ProgramLoader.Answer>> ask,
+    Cassette cassette,
+    Func<bool> tapeAuto)
 {
     /// <summary>質問の答え。</summary>
     /// <remarks><c>Cancel</c> は「取り消し」も選べる質問のときだけ返る。</remarks>
@@ -349,6 +353,8 @@ internal sealed class ProgramLoader(
         var info = new FileInfo(path);
         if (!info.Exists)
             throw new FileNotFoundException(L.T("ファイルが見つかりません。", "The file was not found."), path);
+        if (string.Equals(info.Extension, ".wav", StringComparison.OrdinalIgnoreCase))
+            return LoadTape(core, info);
         if (info.Length > 0x100000 + BinaryTransfer.HeaderLength)
             throw new InvalidDataException(L.T(
                 "1MBを超えるファイルは読み込めません。",
@@ -418,6 +424,44 @@ internal sealed class ProgramLoader(
         return L.T(
             $"{fileName} を {address:X5}-{address + length - 1:X5} に書き込みました（{length}バイト）。",
             $"Wrote {fileName} to {address:X5}-{address + length - 1:X5} ({length} bytes).") + note;
+    }
+    // The ROM's own CLOAD reads the tape, as it would a real one. Which command
+    // to type comes from the first header on it: CSAVE M is read by CLOAD M
+    // only, CSAVE by CLOAD only, SAVE "CAS:" by LOAD "CAS:" (each skips the rest).
+    // テープは ROM の CLOAD が読む（実物と同じ）。打つ命令は最初のヘッダで決める：CSAVE M は CLOAD M だけ、
+    // CSAVE は CLOAD だけ、SAVE "CAS:" は LOAD "CAS:" だけが読む（ほかは読み飛ばす）。
+    /// <summary>WAV をカセットのテープとして入れ、設定なら読み込む命令を打つ。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="info">WAV ファイル。</param>
+    /// <returns>結果のメッセージ。</returns>
+    /// <exception cref="InvalidDataException">WAV として読めないとき。</exception>
+    string LoadTape(Core core, FileInfo info) {
+        var wave = TapeWav.Read(File.ReadAllBytes(info.FullName));
+        cassette.Insert(core, wave, info.Name);
+        string inserted = L.T($"{info.Name} をテープとして入れました。", $"Put {info.Name} in as a tape.");
+        var header = TapeReader.FirstHeader(wave);
+        string? command = header switch {
+            { Kind: 1 } => "CLOAD M",
+            { Kind: 2 } => "CLOAD",
+            // Without a name, LOAD "CAS:" passes over the files that have one.
+            { Kind: 4, Extension: "BAS" } h => $"LOAD \"CAS:{h.Name}\"",
+            _ => null
+        };
+        // A data file (OPEN ... FOR OUTPUT) is for the program's own OPEN ... FOR INPUT.
+        // データのファイル（OPEN … FOR OUTPUT）は、プログラムの OPEN … FOR INPUT が読む。
+        string how = command is not null ? L.T($" {command} で読み込めます。", $" {command} reads it.")
+            : header is { Kind: 4 } data ? L.T(
+                $" データのファイルです。プログラムの OPEN \"CAS:{data.Name}\" FOR INPUT で読んでください。",
+                $" It is a data file: read it with OPEN \"CAS:{data.Name}\" FOR INPUT in a program.")
+            : L.T(" CLOAD などで読み込んでください。", " Read it with CLOAD or the like.");
+        if (!tapeAuto() || command is null)
+            return inserted + how;
+        int symbols = Symbols(core);
+        if (ProgramRunning(symbols) || !AtBasicPrompt(symbols) || paused())
+            return inserted + how + L.T(" BASIC の RUN か PRO の表示で打ってください。", " Type it at BASIC's RUN or PRO prompt.");
+        input.Tap(Keyboard.Codes["C-CE"]);
+        input.Paste(command + "\n");
+        return L.T($"{info.Name} をテープとして入れ、{command} で読み込んでいます。", $"Put {info.Name} in as a tape; reading it with {command}.");
     }
     /// <summary>BASIC のプログラムを CE-140F のフォルダに置き、LOAD "X:..." を打つ。</summary>
     /// <remarks>フォルダに中身の違う同じ名前のファイルがあれば、上書きするかを聞く。</remarks>

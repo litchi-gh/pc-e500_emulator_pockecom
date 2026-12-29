@@ -1116,6 +1116,17 @@ internal static class SmokeTest
                     || hl != 5
                     || !savedBin.Skip(16).SequenceEqual(new byte[] { 1, 2, 3, 4, 5 }))
                     throw new Exception("BIN save did not write a SAVEM file");
+                // The same five bytes by their end address, with an address to run.
+                string ranged = Path.Combine(output, "debug-savem-range.bin");
+                {
+                    var transfer = new BinWindow(() => core, true, ramTop + 16);
+                    transfer.TestSet(ranged, (ramTop + 16).ToString("X5"), true,
+                        last: (ramTop + 20).ToString("X5"), run: (ramTop + 17).ToString("X5"));
+                    transfer.TestRun();
+                }
+                if (!File.ReadAllBytes(ranged).SequenceEqual(savedBin.Take(11).Concat(BitConverter.GetBytes(ramTop + 17).Take(3)).Concat(savedBin.Skip(14)))
+                    || BinaryTransfer.ExecAddress(File.ReadAllBytes(ranged)) != ramTop + 17)
+                    throw new Exception("BIN save by the end address did not write the same bytes with the run address");
                 core.Write(ramTop + 16, new byte[5]);
                 {
                     var transfer = new BinWindow(() => core, false, 0);
@@ -1154,6 +1165,10 @@ internal static class SmokeTest
             core.Run(4096000);
             if (core.InternalKB != capacity || (Native.e500_status(core.Handle) & 4) != 0)
                 throw new Exception("Declining the all-reset did not resume the machine");
+            // The cassette: CSAVE and CSAVE M come out as WAV files when their sound ends,
+            // a BEEP does not, and the WAVs put back in are read by CLOAD and CLOAD M.
+            await steps.Tape();
+            await steps.Record();
             steps.Autosave(rom);
             if (form.TestFailure is string failure)
                 throw new Exception("A command failed or the machine stopped during the test:\n" + failure);
@@ -1168,7 +1183,8 @@ internal static class SmokeTest
                     + "all six internal RAM files and card image roundtrips, card image attach/detach/snapshot rules, "
                     + "settings/dialog, Windows waveOut and its bounded backlog, focus-free toolbar, key input budget, "
                     + "modeless sub-windows, debug register/memory window with in-place hex editing, "
-                    + "8- and 16-byte rows with per-8-byte checksums, BIN load/save, and UI renders.\n");
+                    + "8- and 16-byte rows with per-8-byte checksums, BIN load/save, CSAVE/SAVE \"CAS:\"/CLOAD through WAV tapes, "
+                    + "BASIC program save as text, MP4 recording, and UI renders.\n");
         } catch (Exception ex) {
             File.WriteAllText(Path.Combine(output, "smoke-result.txt"), ex.ToString());
             Environment.ExitCode = 1;
@@ -1742,6 +1758,7 @@ internal static class SmokeTest
                         + said
                         + " / "
                         + core.ScreenText().Replace(Environment.NewLine, " / "));
+            await SaveProgram();
             // The file window's check box: Windows' dialog takes it and gives it back as set.
             if (OperatingSystem.IsWindows()
                 && (!FileDialogs.TestPrepare(drivePath, true) || FileDialogs.TestPrepare(drivePath, false)))
@@ -1855,6 +1872,205 @@ internal static class SmokeTest
             } catch (InvalidDataException) { }
             Key("ON/BRK");
             core.Run(1024000);
+        }
+        /// <summary>BASIC の RUN（bit 2）か PRO（bit 4）の表示になるまで BASIC キーを押す。</summary>
+        /// <param name="bit">e500_symbols(0) のビット。</param>
+        /// <exception cref="Exception">4 回押してもならないとき。</exception>
+        void BasicMode(int bit) {
+            for (int i = 0; i < 4 && (Native.e500_symbols(core.Handle, 0) & bit) == 0; i++) {
+                Key("BASIC");
+                core.Run(512000);
+            }
+            if ((Native.e500_symbols(core.Handle, 0) & bit) == 0)
+                throw new Exception("Tape: BASIC did not reach the mode " + bit);
+        }
+        /// <summary>WAV を、実物のテープの録音のようにする：角を丸め、雑音を足し、上下を反転し、16 ビットのステレオにする。</summary>
+        /// <param name="wav">8 ビット・モノラルの WAV（<see cref="TapeWav.Write"/> が書いたもの）。</param>
+        /// <returns>16 ビット・ステレオの WAV。</returns>
+        static byte[] RoughCopy(byte[] wav) {
+            int count = wav.Length - 44;
+            var file = new byte[44 + count * 4];
+            wav.AsSpan(0, 44).CopyTo(file);
+            BitConverter.TryWriteBytes(file.AsSpan(4), 36 + count * 4);
+            BitConverter.TryWriteBytes(file.AsSpan(22), (short)2);
+            BitConverter.TryWriteBytes(file.AsSpan(28), 44100 * 4);
+            BitConverter.TryWriteBytes(file.AsSpan(32), (short)4);
+            BitConverter.TryWriteBytes(file.AsSpan(34), (short)16);
+            BitConverter.TryWriteBytes(file.AsSpan(40), count * 4);
+            var noise = new Random(1);
+            double level = 0;
+            for (int i = 0; i < count; i++) {
+                // About a 50 us time constant, as a recorder's top end rolls off.
+                level += ((wav[44 + i] - 128) / 128.0 - level) * 0.37;
+                double s = -0.4 * level + 0.05 + (noise.NextDouble() - 0.5) * 0.06;
+                BitConverter.TryWriteBytes(file.AsSpan(44 + i * 4), (short)(s * 32767));
+                BitConverter.TryWriteBytes(file.AsSpan(46 + i * 4), (short)(s * 0.8 * 32767));
+            }
+            return file;
+        }
+        /// <summary>カセットを動かしながら、本体を最長 seconds 秒（0.1 秒ずつ）進める。</summary>
+        /// <param name="seconds">進める長さの上限（エミュレータの秒）。</param>
+        /// <param name="until">これが true になったら止める。</param>
+        /// <returns>録音から見つけたファイル（なければ null）。</returns>
+        TapeFile? RunTape(double seconds, Func<bool>? until = null) {
+            TapeFile? found = null;
+            for (int i = 0; i < seconds * 10 && until?.Invoke() != true; i++) {
+                core.Run(76800);
+                found ??= form.TestCassette.Tick(core, _ => { });
+                if (found is not null && until is null)
+                    break;
+            }
+            return found;
+        }
+        /// <summary>
+        /// カセット：CSAVE、SAVE "CAS:"、OPEN "CAS:"、CSAVE M が音の終わりで WAV のファイルになり、BEEP はならないこと。その WAV を
+        /// 「プログラム読込」でテープとして入れると、CLOAD、LOAD "CAS:"、CLOAD M が読み戻すこと（実物の録音のような WAV も）。
+        /// データのファイルは、テープを入れるだけで LOAD を打たないこと。
+        /// </summary>
+        /// <returns>確認が終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確認が通らないとき。</exception>
+        internal async Task Tape() {
+            var cassette = form.TestCassette;
+            Key("ON/BRK");
+            core.Run(512000);
+            BasicMode(2);
+            Type("BEEP 3");
+            if (RunTape(3) is not null)
+                throw new Exception("Tape: a BEEP came out as a tape file");
+            BasicMode(4);
+            Type("NEW");
+            Type("10 PRINT 6*7");
+            Type("20 END");
+            BasicMode(2);
+            Type("CSAVE \"TT\"");
+            var basic = RunTape(40) ?? throw new Exception("Tape: CSAVE did not come out as a file");
+            if (basic.Kind != 2 || basic.Name != "TT")
+                throw new Exception($"Tape: CSAVE came out as kind {basic.Kind}, name {basic.Name}");
+            string basicWav = Path.Combine(output, "tape-basic.wav");
+            File.WriteAllBytes(basicWav, TapeWav.Write(basic.Pulses));
+            RunTape(6);
+            BasicMode(4);
+            Type("NEW");
+            BasicMode(2);
+            string said = await form.TestLoadFile(basicWav);
+            if (cassette.TapeName != "tape-basic.wav" || !said.Contains("CLOAD", StringComparison.Ordinal))
+                throw new Exception("Tape: the WAV was not put in with CLOAD typed: " + said);
+            RunTape(60, () => cassette.TapeName is null);
+            if (cassette.TapeName is not null)
+                throw new Exception("Tape: the tape did not play to its end");
+            RunTape(1);
+            Type("RUN");
+            core.Run(768000);
+            if (!core.ScreenText().Contains("42", StringComparison.Ordinal))
+                throw new Exception("Tape: CLOAD did not bring the program back: " + core.ScreenText().Replace(Environment.NewLine, " / "));
+            // A recording of a real tape: rounded edges, noise, upside down, 16-bit stereo.
+            string roughWav = Path.Combine(output, "tape-rough.wav");
+            File.WriteAllBytes(roughWav, RoughCopy(File.ReadAllBytes(basicWav)));
+            BasicMode(4);
+            Type("NEW");
+            BasicMode(2);
+            await form.TestLoadFile(roughWav);
+            RunTape(60, () => cassette.TapeName is null);
+            RunTape(1);
+            Type("RUN");
+            core.Run(768000);
+            if (!core.ScreenText().Contains("42", StringComparison.Ordinal))
+                throw new Exception("Tape: a rough recording did not CLOAD: " + core.ScreenText().Replace(Environment.NewLine, " / "));
+            // SAVE "CAS:" writes 256-byte blocks; LOAD "CAS:" reads them back.
+            Type("SAVE \"CAS:TX\"");
+            var text = RunTape(60) ?? throw new Exception("Tape: SAVE \"CAS:\" did not come out as a file");
+            if (text.Kind != 4 || text.Name != "TX")
+                throw new Exception($"Tape: SAVE \"CAS:\" came out as kind {text.Kind}, name {text.Name}");
+            string textWav = Path.Combine(output, "tape-text.wav");
+            File.WriteAllBytes(textWav, TapeWav.Write(text.Pulses));
+            RunTape(6);
+            BasicMode(4);
+            Type("NEW");
+            BasicMode(2);
+            said = await form.TestLoadFile(textWav);
+            if (!said.Contains("LOAD \"CAS:TX\"", StringComparison.Ordinal))
+                throw new Exception("Tape: LOAD \"CAS:\" was not typed: " + said);
+            RunTape(60, () => cassette.TapeName is null);
+            RunTape(1);
+            Type("RUN");
+            core.Run(768000);
+            if (!core.ScreenText().Contains("42", StringComparison.Ordinal))
+                throw new Exception("Tape: LOAD \"CAS:\" did not bring the program back: " + core.ScreenText().Replace(Environment.NewLine, " / "));
+            // A data file (OPEN ... FOR OUTPUT) is only put in: LOAD would never find it.
+            BasicMode(4);
+            Type("NEW");
+            Type("10 OPEN \"CAS:DT\" FOR OUTPUT AS #2");
+            Type("20 PRINT #2,\"X\"");
+            Type("30 CLOSE");
+            BasicMode(2);
+            Type("RUN");
+            var data = RunTape(60) ?? throw new Exception("Tape: OPEN \"CAS:\" did not come out as a file");
+            string dataWav = Path.Combine(output, "tape-data.wav");
+            File.WriteAllBytes(dataWav, TapeWav.Write(data.Pulses));
+            RunTape(6);
+            said = await form.TestLoadFile(dataWav);
+            if (data.Kind != 4 || !said.Contains("FOR INPUT", StringComparison.Ordinal) || said.Contains("LOAD", StringComparison.Ordinal))
+                throw new Exception($"Tape: a data file (kind {data.Kind}) was not just put in: " + said);
+            form.TestCassette.Eject(core);
+            // CSAVE M from a free stretch of RAM, which is then wiped and read back by CLOAD M.
+            var free = RamLayout.Internal(core).First(r => r.Kind == RegionKind.Free && r.End - r.Start >= 0x400);
+            int at = free.Start + 0x200;
+            byte[] bytes = [.. Enumerable.Range(0, 16).Select(i => (byte)(0xa5 ^ i * 17))];
+            core.Write(at, bytes);
+            Type($"CSAVE M \"MM\",&H{at:X5},&H{at + 15:X5}");
+            var memory = RunTape(40) ?? throw new Exception("Tape: CSAVE M did not come out as a file");
+            if (memory.Kind != 1 || memory.Name != "MM")
+                throw new Exception($"Tape: CSAVE M came out as kind {memory.Kind}, name {memory.Name}");
+            string memoryWav = Path.Combine(output, "tape-memory.wav");
+            File.WriteAllBytes(memoryWav, TapeWav.Write(memory.Pulses));
+            RunTape(6);
+            core.Write(at, new byte[16]);
+            said = await form.TestLoadFile(memoryWav);
+            if (!said.Contains("CLOAD M", StringComparison.Ordinal))
+                throw new Exception("Tape: CLOAD M was not typed: " + said);
+            RunTape(60, () => cassette.TapeName is null);
+            RunTape(1);
+            if (!core.Dump(at, 16).SequenceEqual(bytes))
+                throw new Exception("Tape: CLOAD M did not bring the bytes back: " + Convert.ToHexString(core.Dump(at, 16)));
+        }
+        /// <summary>「BASIC保存」：RAM のプログラムをテキストにし、CE-140F で読み直すと同じ中間コードに戻る。</summary>
+        /// <remarks><see cref="LoadPrograms"/> から、CE-140F をつないだ状態で呼ぶ。終わるとプログラムは消える。</remarks>
+        /// <returns>確認が終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確認が通らないとき。</exception>
+        async Task SaveProgram() {
+            string source = Path.Combine(output, "save me.bas");
+            File.WriteAllText(source,
+                "10 *ST:A$=\"HI\":REM X\r\n20 IF A$=\"HI\" THEN GOTO *ST\r\n30 GOSUB 10:PRINT USING \"##\";5\r\n");
+            await form.TestLoadFile(source);
+            core.Run(768000 * 3);
+            byte[] program = BasicImage.Saved(core) ?? throw new Exception("Save BASIC: no program found");
+            var (text, lost) = BasicText.Text(program);
+            string shown = System.Text.Encoding.Latin1.GetString(text);
+            if (lost != 0 || !shown.StartsWith("10 *ST:", StringComparison.Ordinal) || !shown.Contains("GOTO *ST", StringComparison.Ordinal))
+                throw new Exception($"Save BASIC: wrong text ({lost} lost): " + shown.Replace("\r\n", " / "));
+            string saved = Path.Combine(output, "saved program.bas");
+            File.WriteAllBytes(saved, text);
+            Type("NEW");
+            await form.TestLoadFile(saved);
+            core.Run(768000 * 3);
+            if (BasicImage.Saved(core) is not { } again || !again.SequenceEqual(program))
+                throw new Exception("Save BASIC: the saved text did not load back to the same program: " + shown.Replace("\r\n", " / "));
+            Type("NEW");
+        }
+        /// <summary>「録画」：本体を 2 秒動かして録り、MP4 のファイルになる。</summary>
+        /// <remarks>Windows 以外で ffmpeg がなければ飛ばす。</remarks>
+        /// <returns>確認が終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確認が通らないとき。</exception>
+        internal async Task Record() {
+            if (!VideoEncoder.Available())
+                return;
+            string video = Path.Combine(output, "record.mp4");
+            Type("BEEP 3");
+            await form.TestRecord(2, video);
+            byte[] head = File.ReadAllBytes(video)[..12];
+            long size = new FileInfo(video).Length;
+            if (System.Text.Encoding.ASCII.GetString(head, 4, 4) != "ftyp" || size < 10000)
+                throw new Exception($"Record: no MP4 came out ({size} bytes)");
         }
         /// <summary>15 ピンのシリアル（COM:）：PC への送信、ウィンドウの表示、PC からの LOAD "COM:"。</summary>
         /// <remarks>

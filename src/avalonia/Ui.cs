@@ -453,6 +453,9 @@ internal static class Icons
     internal const string
         OpenFolder = "M3 19 V6 H9 L11 8 H20 V11 M3 19 L6 11 H22 L19 19 Z",
         Import = "M3 12 H14 M10 8 L14 12 L10 16 M14 5 H20 V19 H14",
+        Export = "M10 12 H21 M17 8 L21 12 L17 16 M10 5 H4 V19 H10",
+        Record = "M12 6 A6 6 0 1 1 11.99 6 Z M12 10 A2 2 0 1 1 11.99 10 Z",
+        Stop = "M7 7 H17 V17 H7 Z",
         Pause = "M9 5 V19 M15 5 V19",
         Play = "M8 5 L19 12 L8 19 Z",
         Save = "M5 4 H16 L20 8 V20 H5 Z M8 4 V9 H15 V4 M8 20 V13 H17 V20",

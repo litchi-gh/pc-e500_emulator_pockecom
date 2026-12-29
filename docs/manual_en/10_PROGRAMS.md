@@ -6,6 +6,7 @@ Load program on the toolbar, or a file dropped on the window, loads a PC file in
 
 - **BAS (as the machine saves it)**: written straight into RAM. No `LOAD` is typed, and neither the CE-140F nor a BASIC mode is needed (not while a program runs). It replaces the program in memory and leaves the variables, as `LOAD` does. With "Run after loading", `RUN` is typed when BASIC's RUN or PRO prompt is up. A file with a password loads as a text one does, below.
 - **BAS (text)**: the file is put in the CE-140F folder and `LOAD "X:name"` is typed. Connect the CE-140F and be at BASIC's RUN or PRO prompt (not while a program runs). The name is cut down to the 8.3 form the CE-140F takes (`my prog.bas` becomes `MYPROG.BAS`); if the folder has another file of that name, you are asked before it is overwritten.
+- **WAV (the sound of a tape)**: put in as a tape (see [Cassette](#cassette-csave-cload) below).
 - **BIN (with the 16-byte `SAVE M` header)**: written straight into memory at the address in the header. The whole range must lie in the internal RAM or the RAM card there now (an address with no RAM is a mirror of another place, so the file is not loaded).
   - When the range lies only in free space outside the machine-code area (BASIC's free space), BASIC can overwrite it, so you are asked whether to reserve the machine-code area from its start up to `BFBFF` first. Yes reserves and writes once that is done, No writes without reserving, Cancel does nothing.
   - When the range touches space in use (BASIC's program, variables, stacks, work areas, the system and so on), it is not written as it is. Only when that range can be reserved as the machine-code area first are you asked whether to reserve it and then load (No does nothing).
@@ -16,6 +17,19 @@ Load program on the toolbar, or a file dropped on the window, loads a PC file in
 BASIC text loads with CR+LF at the line ends or with LF alone (made on Linux or a Mac).
 
 On Ubuntu the question whether to run it comes after the file is chosen; a dropped file follows the last answer.
+
+## Saving the BASIC program (Save BASIC)
+
+Save BASIC on the toolbar saves the BASIC program in the machine's RAM (the one `LIST` shows) to a text file on the PC: numbered lines, with the characters in the machine's own codes. Load program reads it back as it is. A program with a password cannot be saved.
+
+## Cassette (CSAVE, CLOAD)
+
+WAV files stand in for cassette tapes.
+
+- Saving: when the sound of `CSAVE`, `CSAVE M` or `SAVE "CAS:"` ends, you are asked where to save it as a WAV. The emulator listens to the machine's sound all the time and asks only when one whole tape file has come, so a `BEEP` never asks.
+- Loading: a WAV chosen with Load program is put in as a tape. `CLOAD`, `CLOAD M` or `LOAD "CAS:name"`, whichever fits the file, is typed, and the tape plays once the machine starts reading. It is typed only at BASIC's RUN or PRO prompt. A data file made with `OPEN` is only put in, for the program's `OPEN "CAS:name" FOR INPUT` to read. With typing turned off under Cassette in Settings, the tape is only put in, and is read when you type `CLOAD` or the like.
+- A tape that has played to its end is taken out. To take it out before that, use Take out the tape in the right-click menu.
+- The WAVs read are PCM (8, 16, 24 or 32 bits) and 32-bit floating point; stereo is read with both channels mixed. WAVs are saved as 44.1 kHz, 8-bit mono.
 
 ## Copying and pasting screen text
 

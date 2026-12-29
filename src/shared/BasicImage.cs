@@ -146,6 +146,54 @@ internal static class BasicImage
         }
         return found;
     }
+    /// <summary>
+    /// FormAt：区画の先頭からプログラムの形のバイトまで（そのビット 3（TextForm）が、TEXT コマンドで文字の形になっている印）。
+    /// PasswordAt：区画の先頭からパスワードの 8 バイトまで（なければすべて 0）。
+    /// </summary>
+    const int FormAt = BlockHeader + 2, TextForm = 8, PasswordAt = BlockHeader + 10;
+    // The ROM tidies the blocks when it switches off, and keeps CBh-CDh at 0 after
+    // a reset until BASIC is entered; then the one TEXT block is the program's.
+    // ROM は電源を切るときに区画を並べ直し、リセットのあとは BASIC に入るまで CBh〜CDh を 0 にしておく。そのときは、1 つしかない TEXT の区画とする。
+    /// <summary>ROM がプログラムの区画としている TEXT の区画（内部 RAM の CBh〜CDh が指すもの）。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="blocks">区画の並び。</param>
+    /// <returns>プログラムの区画。なければ null。</returns>
+    static Block? ProgramBlock(Core core, List<Block> blocks) {
+        int at = Le3(core.InternalMemory().AsSpan(0xcb));
+        var texts = blocks.FindAll(b => b.Text);
+        if (texts.Find(b => b.At == at) is { Text: true } pointed)
+            return pointed;
+        bool off = (Native.e500_status(core.Handle) & 1) != 0;
+        return (at == 0 || off) && texts.Count == 1 ? texts[0] : null;
+    }
+    /// <summary>RAM にある BASIC のプログラムを、本体が保存した形（SAVE と同じ）で取り出す。</summary>
+    /// <remarks>実行して書き換わった飛び先は、打ち込んだときの形に戻す（<see cref="BasicText.RestoreTargets"/>）。</remarks>
+    /// <param name="core">本体。</param>
+    /// <returns>保存した形のバイト列。プログラムがない、パスワードが付いている、形が合わなければ null。</returns>
+    internal static byte[]? Saved(Core core) {
+        // A program of no lines is the 13h bytes before the lines and FF.
+        // 行のないプログラムは、行の前の 13h バイトと FF だけ。
+        if (Chain(core) is not { } blocks || ProgramBlock(core, blocks) is not { } text
+            || text.Used <= BlockHeader + 0x14)
+            return null;
+        byte[] file = core.Dump(text.At + BlockHeader, text.Used - BlockHeader);
+        return IsSaved(file) ? BasicText.RestoreTargets(file) : null;
+    }
+    /// <summary><see cref="Saved"/> が null を返した理由：プログラムはあるが、今の形では取り出せないとき。</summary>
+    /// <param name="core">本体。</param>
+    /// <returns>短い説明。プログラムがない（か理由が分からない）なら ""。</returns>
+    internal static string Unreadable(Core core) {
+        if (Chain(core) is not { } blocks)
+            return "";
+        // A password changes the block's name too, so it is looked for by CBh-CDh alone.
+        // パスワードが付くと区画の名前も変わるので、CBh〜CDh だけで探す。
+        int at = Le3(core.InternalMemory().AsSpan(0xcb));
+        if (blocks.Exists(b => b.At == at) && core.Dump(at + PasswordAt, 8).Any(b => b != 0))
+            return L.T("パスワードが付いています", "it has a password");
+        if (ProgramBlock(core, blocks) is { } text && (core.Dump(text.At + FormAt, 1)[0] & TextForm) != 0)
+            return L.T("TEXT コマンドで文字の形になっています", "it is in text form, by the TEXT command");
+        return "";
+    }
     /// <summary>区画の並びの空き領域（バイト。並びが読めなければ -1）。</summary>
     /// <param name="core">本体。</param>
     /// <returns>各区画の、大きさと使っている大きさの差の合計（バイト）。並びが読めなければ -1。</returns>

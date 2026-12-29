@@ -71,13 +71,16 @@ internal static class BinaryTransfer
     /// <param name="address">先頭アドレス</param>
     /// <param name="length">バイト数</param>
     /// <param name="withHeader">SAVEM ヘッダーを付けるか</param>
-    /// <returns>ファイルの中身。ヘッダー付きなら、先頭に 16 バイトのヘッダー（実行アドレスは FFFFFFh＝指定なし）。</returns>
-    /// <exception cref="ArgumentOutOfRangeException">長さが 0 以下、または範囲が 00000h〜FFFFFh に収まらない。</exception>
-    internal static byte[] Save(Core core, int address, int length, bool withHeader) {
+    /// <param name="exec">ヘッダーに書く実行アドレス（SAVE M の4つ目の値）。null なら FFFFFFh（指定なし）。</param>
+    /// <returns>ファイルの中身。ヘッダー付きなら、先頭に 16 バイトのヘッダー。</returns>
+    /// <exception cref="ArgumentOutOfRangeException">長さが 0 以下、範囲が 00000h〜FFFFFh に収まらない、または実行アドレスが範囲外。</exception>
+    internal static byte[] Save(Core core, int address, int length, bool withHeader, int? exec = null) {
         if (length <= 0 || address < 0 || address > 0xfffff || length > 0x100000 - address)
             throw new ArgumentOutOfRangeException(nameof(length), L.T(
                 "アドレスまたは長さが範囲外です。",
                 "Address or length out of range."));
+        if (exec is < 0 or > 0xfffff)
+            throw new ArgumentOutOfRangeException(nameof(exec), L.T("実行アドレスが範囲外です。", "Run address out of range."));
         byte[] data = core.Dump(address, length);
         if (!withHeader)
             return data;
@@ -93,7 +96,10 @@ internal static class BinaryTransfer
         file[8] = (byte)address;
         file[9] = (byte)(address >> 8);
         file[10] = (byte)(address >> 16);
-        file[11] = file[12] = file[13] = 0xff;
+        int run = exec ?? 0xffffff;
+        file[11] = (byte)run;
+        file[12] = (byte)(run >> 8);
+        file[13] = (byte)(run >> 16);
         file[14] = 0;
         file[15] = 0x0f;
         data.CopyTo(file, HeaderLength);
