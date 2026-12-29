@@ -431,7 +431,7 @@ internal static class Program
         ["all_reset"] = ("オールリセット（yes で全消去、no で残す）", "ON+RESET (yes erases, no keeps)"),
         ["save_state"] = ("状態を保存", "save the machine"),
         ["load_state"] = ("状態を読み込み", "go back to a saved machine"),
-        ["run"] = ("プログラムを読み込んで実行（BAS のテキスト・本体の形、BIN）", "load a program and run it"),
+        ["run"] = ("プログラムを読み込んで実行（BAS のテキスト・本体の形、BIN、Intel HEX）", "load a program and run it"),
         ["load"] = ("プログラム読込（実行はしない）", "load a program"),
         ["program"] = ("今の BASIC のプログラムを取り出す", "read the BASIC program"),
         ["exec"] = ("BASIC の1行を実行", "run one line of BASIC"),

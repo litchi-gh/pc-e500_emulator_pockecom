@@ -661,6 +661,38 @@ internal static class SmokeTest
                         throw new Exception("A broken settings file was not kept aside");
                 } finally { Directory.Delete(folder, true); }
             }
+            // One that cannot be opened now (held by another program) is left as it is and never written over;
+            // a broken controller file is kept aside and told of; so is a RAM file of the wrong size.
+            // 今は開けない設定ファイルは、そのまま残して上書きしない。壊れたコントローラーの設定と、大きさの違う RAM の
+            // ファイルは、別名で残して知らせる。
+            {
+                string folder = Path.Combine(Path.GetTempPath(), "pce500-files-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(folder);
+                try {
+                    string file = Path.Combine(folder, "settings.json"), padFile = Path.Combine(folder, "controller.json");
+                    (new HardwareSettings { Volume = 7 }).Save(file);
+                    HardwareSettings held;
+                    using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) {
+                        held = HardwareSettings.LoadOrReset(file, out string? why, out _);
+                        if (!held.Unread || why is null)
+                            throw new Exception("A settings file held by another program was not marked unread");
+                    }
+                    (held with { Volume = 9 }).Save(file);
+                    if (HardwareSettings.Load(file).Volume != 7)
+                        throw new Exception("Settings that could not be read were written over");
+                    File.WriteAllText(padFile, "{ not json");
+                    PadConfig.Load(padFile, out string? padProblem, out string? padKept);
+                    if (padProblem is null || padKept is null || !File.Exists(Path.Combine(folder, padKept)))
+                        throw new Exception("A broken controller file was not kept aside and told of");
+                    using var machine = new Core(rom, 32);
+                    File.WriteAllBytes(machine.InternalFile(folder), new byte[100]);
+                    string? told = MainWindow.RestoreMemory(machine, folder);
+                    if (told is null || File.Exists(machine.InternalFile(folder))
+                        || Directory.GetFiles(folder, "internal-32KB.ram.bad-*").Length != 1
+                        || MainWindow.RestoreMemory(machine, folder) is not null)
+                        throw new Exception("A RAM file of the wrong size was not kept aside: " + told);
+                } finally { Directory.Delete(folder, true); }
+            }
             // A value this build does not take goes back to its default alone; the rest stays.
             string badValues = File.ReadAllText(config)
                 .Replace($"\"InternalKB\": {settings.InternalKB}", "\"InternalKB\": 7")
@@ -1746,10 +1778,25 @@ internal static class SmokeTest
             Key("ON/BRK");
             core.Run(1024000);
             Type2("JUNK");
-            string said = await form.TestLoadFile(source);
+            // A text goes straight into RAM, made into the machine's form out of sight; nothing is put in the drive's
+            // folder. A second load meanwhile is refused.
+            // テキストは見えない本体で変換して RAM に直接入れ、CE-140F のフォルダには何も置かない。その間の別の読み込みは断る。
+            var first = form.TestLoadFile(source, true);
+            try {
+                await form.TestLoadFile(source);
+                throw new Exception("A second load began before the first had ended");
+            } catch (InvalidOperationException) { }
+            string said = await first;
+            core.Run(768000);
+            if (!said.Contains(L.T("直接", "straight"), StringComparison.Ordinal) || Directory.GetFiles(drivePath).Length > 0)
+                throw new Exception("The BAS file did not go straight into RAM: " + said);
+            // Byte for byte what the same machine's own LOAD gives. 同じ本体の LOAD と、1 バイトも違わない。
+            byte[] direct = BasicImage.Saved(core) ?? [];
+            File.Copy(source, Path.Combine(drivePath, "MYPROG.BAS"));
+            Type("LOAD \"X:MYPROG.BAS\"");
             core.Run(768000 * 3);
-            if (!File.Exists(Path.Combine(drivePath, "MYPROG.BAS")))
-                throw new Exception("The BAS file was not put in the CE-140F folder: " + said);
+            if (direct.Length == 0 || !direct.AsSpan().SequenceEqual(BasicImage.Saved(core)))
+                throw new Exception("A text made into tokens out of sight differs from LOAD");
             Type("RUN");
             core.Run(768000);
             if (!core.ScreenText().Contains("8642", StringComparison.Ordinal))
@@ -1763,12 +1810,12 @@ internal static class SmokeTest
             if (OperatingSystem.IsWindows()
                 && (!FileDialogs.TestPrepare(drivePath, true) || FileDialogs.TestPrepare(drivePath, false)))
                 throw new Exception("The file window's check box did not read back as it was set");
-            // "Run after loading" types LOAD ...,R: the program runs with no RUN typed.
+            // "Run after loading" types RUN itself.
             string runSource = Path.Combine(output, "run me.bas");
             File.WriteAllText(runSource, "10 PRINT 1357*3\r\n");
             said = await form.TestLoadFile(runSource, true);
             core.Run(768000 * 4);
-            if (!said.Contains(",R", StringComparison.Ordinal)
+            if (!said.Contains(L.T("実行します", "running"), StringComparison.Ordinal)
                 || !core.ScreenText().Contains("4071", StringComparison.Ordinal))
                 throw new Exception(
                     "Load and run did not run the program: "
@@ -1807,7 +1854,7 @@ internal static class SmokeTest
                 throw new Exception(
                     "The program put straight into RAM did not run: "
                         + core.ScreenText().Replace(Environment.NewLine, " / "));
-            // Run after loading types RUN itself; a text file without the CE-140F is refused as before.
+            // Run after loading types RUN itself.
             Type("CLS");
             said = await form.TestLoadFile(saved, true);
             core.Run(768000 * 2);
@@ -1860,10 +1907,25 @@ internal static class SmokeTest
                 } catch (InvalidDataException) { }
                 form.TestReserveMachineCode(0);
             }
+            // A text needs no CE-140F; one with an error is refused with the ROM's message, and the program stays.
+            // テキストは CE-140F がなくても読める。エラーのあるものは ROM のメッセージで断り、プログラムはそのまま。
+            await form.TestLoadFile(source);
+            byte[] stays = BasicImage.Saved(core) ?? [];
+            string tooLong = Path.Combine(output, "too long.bas");
+            File.WriteAllText(tooLong, "10 PRINT \"" + new string('X', 300) + "\"\r\n");
             try {
-                await form.TestLoadFile(source);
-                throw new Exception("A text BAS loaded with no CE-140F");
-            } catch (InvalidOperationException) { }
+                await form.TestLoadFile(tooLong);
+                throw new Exception("A line too long was loaded");
+            } catch (InvalidOperationException ex) when (ex.Message.Contains("overflow", StringComparison.Ordinal)) { }
+            if (stays.Length == 0 || !stays.AsSpan().SequenceEqual(BasicImage.Saved(core)))
+                throw new Exception("A program that could not be loaded changed the one in memory");
+            // A kind of file that cannot be loaded is refused. 読み込めない種類のファイルは断る。
+            string picture = Path.Combine(output, "picture.png");
+            File.WriteAllBytes(picture, [0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]);
+            try {
+                await form.TestLoadFile(picture);
+                throw new Exception("A picture was loaded as a program");
+            } catch (InvalidDataException) { }
             form.TestApplyHardware(form.TestSettings with {
                 DiskEnabled = true
             });
@@ -1908,11 +1970,41 @@ internal static class SmokeTest
             // about first (Yes in a test) and CALLed; without it, only said. The one
             // CALL &H... into it in the BASIC program is taken as sure.
             await CallAddress(at, bin);
-            File.WriteAllBytes(bin, [1, 2, 3, 4]);
+            // A BIN without a header: its address is asked for, first the one its name gives; an Intel HEX says its own.
+            // ヘッダーのない BIN は番地を聞く（名前が番地なら、それが初めの値）。Intel HEX は中に番地がある。
+            string bare = Path.Combine(output, $"{at:X5}.bin"), hexFile = Path.Combine(output, "code.ihx");
+            File.WriteAllBytes(bare, [1, 2, 3, 4]);
+            said = await form.TestLoadFile(bare);
+            if (core.Dump(at, 4) is not [1, 2, 3, 4])
+                throw new Exception("A BIN without a header was not written to the address given: " + said);
+            File.WriteAllBytes(hexFile, IntelHex.Write(at, [5, 6, 7, 8]));
+            said = await form.TestLoadFile(hexFile);
+            if (core.Dump(at, 4) is not [5, 6, 7, 8])
+                throw new Exception("An Intel HEX was not written to its address: " + said);
+            // A state loaded while a question waits: what was asked about is not done to the machine as it is then.
+            // 質問に答えるあいだに状態を読み込んだら、前の本体について聞いたことはしない。
+            string before = Path.Combine(output, "before-question.e500state");
+            core.Write(at, keep);
+            core.Save(before);
+            form.AskMachineCode = _ => {
+                form.Drop(before).GetAwaiter().GetResult();
+                return ProgramLoader.Answer.No;
+            };
             try {
-                await form.TestLoadFile(bin);
-                throw new Exception("A BIN without a header was written somewhere");
-            } catch (InvalidDataException) { }
+                await form.TestLoadFile(hexFile);
+                throw new Exception("A load went on into another machine");
+            } catch (OperationCanceledException) { } finally { form.AskMachineCode = null; }
+            if (!core.Dump(at, 4).AsSpan().SequenceEqual(keep))
+                throw new Exception("A cancelled load wrote to the machine");
+            // Settings changed elsewhere close the settings window, whose copy would undo them.
+            // ほかの所で設定を変えたら、設定のウィンドウ（古い写しを持つ）は閉じる。
+            form.TestWindow("settings");
+            foreach (bool on in new[] { !form.TestSettings.TopMost, form.TestSettings.TopMost }) {
+                form.TestMenu().Items.OfType<MenuItem>().First(i => i.Header as string == L.T("常に手前に表示", "Always on top"))
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                if (form.TestSettings.TopMost != on || form.TestHasWindow("settings"))
+                    throw new Exception("The settings window stayed open with an old copy of the settings");
+            }
             Key("ON/BRK");
             core.Run(1024000);
         }

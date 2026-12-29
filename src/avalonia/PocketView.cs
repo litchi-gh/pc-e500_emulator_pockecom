@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -40,8 +39,6 @@ internal sealed class PocketView : Panel
     readonly HashSet<string> pressed = [];
     /// <summary>LCD のドットの濃さ（残像と動きの補完）を決めるもの。</summary>
     readonly LcdMotion motion = new();
-    /// <summary>残像の時刻（このコントロールを作ってからの秒数）。</summary>
-    readonly Stopwatch clock = Stopwatch.StartNew();
     /// <summary>重ねた3枚：ケースとキー、表示シンボル、LCD のドット（この順に上へ重ねる）。</summary>
     readonly Layer caseLayer, symbolLayer, dotLayer;
     /// <summary>
@@ -406,9 +403,9 @@ internal sealed class PocketView : Panel
     /// <summary>テスト用：今滑っているドットの数。</summary>
     internal int TestSliding => motion.Slides.Count;
     /// <summary>LCD を読み直したあとに呼ぶ：ドットか表示シンボルが変わっていれば、それだけを描き直させる。</summary>
-    /// <remarks>時刻はこのコントロールを作ってからの秒数。<see cref="Core.Refresh"/> のあとに呼ぶ。</remarks>
+    /// <remarks>時刻は本体の時間（速度を変えたり止めたりしても、残像は本体と同じに進む）。<see cref="Core.Refresh"/> のあとに呼ぶ。</remarks>
     /// <returns>残像のドットがまだ変わっている途中か（途中なら、次のコマでも呼ぶ）</returns>
-    internal bool UpdateLcd() => UpdateLcd(clock.Elapsed.TotalSeconds);
+    internal bool UpdateLcd() => UpdateLcd((Core?.Cycles ?? 0) / (double)Session.CpuHz);
     /// <summary>UpdateLcd を、時刻 now（秒）のこととして行う（テストが時刻を決める）。</summary>
     /// <param name="now">今の時刻（秒。前の呼び出しより後）。</param>
     /// <returns>残像のドットがまだ変わっている途中か。本体がなければ <c>false</c>。</returns>

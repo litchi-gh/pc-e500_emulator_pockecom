@@ -2,26 +2,30 @@
 
 ## Loading a file (Load program, drag and drop)
 
-Load program on the toolbar, or a file dropped on the window, loads a PC file into the machine. With "Run after loading (RUN for a BAS, CALL for a BIN)" ticked at the bottom of the file window, a BAS is loaded with `LOAD "X:name",R` and runs at once, and a BIN is `CALL`ed when where to `CALL` it is known (below). The tick is remembered, and a dropped file follows it too. Files load one at a time: the next cannot load until the keys the last one types (a machine-code area reservation, a `LOAD`) are done. Nothing loads while the machine is paused.
+Load program on the toolbar, or a file dropped on the window, loads a PC file into the machine. The file window opens in the folder used last. With "Run after loading" ticked at the bottom of it, a BASIC program is `RUN`, and machine code is `CALL`ed when where to `CALL` it is known (below). The tick is remembered, and a dropped file follows it too. It can also be set to run only BASIC, or only machine code ([chapter 8](08_SETTINGS.md)). Files load one at a time: the next cannot load until the keys the last one types (a machine-code area reservation, a `LOAD`) are done. Nothing loads while the machine is paused.
 
-- **BAS (as the machine saves it)**: written straight into RAM. No `LOAD` is typed, and neither the CE-140F nor a BASIC mode is needed (not while a program runs). It replaces the program in memory and leaves the variables, as `LOAD` does. With "Run after loading", `RUN` is typed when BASIC's RUN or PRO prompt is up. A file with a password loads as a text one does, below.
-- **BAS (text)**: the file is put in the CE-140F folder and `LOAD "X:name"` is typed. Connect the CE-140F and be at BASIC's RUN or PRO prompt (not while a program runs). The name is cut down to the 8.3 form the CE-140F takes (`my prog.bas` becomes `MYPROG.BAS`); if the folder has another file of that name, you are asked before it is overwritten.
+- **BAS (as the machine saves it)**: written straight into RAM. No `LOAD` is typed, and neither the CE-140F nor a BASIC mode is needed (not while a program runs). It replaces the program in memory and leaves the variables, as `LOAD` does. With "Run after loading", `RUN` is typed when BASIC's RUN or PRO prompt is up. A file with a password is put in the CE-140F folder and `LOAD "X:name"` is typed: connect the CE-140F and be at BASIC's RUN or PRO prompt. The name is cut down to the 8.3 form (`my prog.bas` becomes `MYPROG.BAS`); if the folder has another file of that name, you are asked before it is overwritten.
+- **BAS, TXT (text)**: made into the form the machine saves, then written straight into RAM in the same way. `LOAD` on a machine out of sight, with the same ROM, does the making; a long program can take a few seconds. If the program has a BASIC error, you are told of it and the program in memory stays.
+  - UTF-8 and Shift_JIS (the machine's own codes) are told apart. A file that reads as both is taken the way that gives the machine's characters. If a UTF-8 file has a character the machine does not have, you are told the line and nothing is loaded.
+  - Each line starts with a line number. Lines may end with CR+LF or with LF alone (made on Linux or a Mac).
 - **WAV (the sound of a tape)**: put in as a tape (see [Cassette](#cassette-csave-cload) below).
 - **E500 (machine code and BASIC)**: saved with "Save state". It replaces the BASIC program, widens the machine-code area, then writes the machine code ([chapter 15](15_SAVE.md)). With "Run after loading", `RUN` is typed when it has BASIC, otherwise `CALL`.
 - **BIN (with the 16-byte `SAVE M` header)**: written straight into memory at the address in the header. The whole range must lie in the internal RAM or the RAM card there now (an address with no RAM is a mirror of another place, so the file is not loaded).
   - When the range lies only in free space outside the machine-code area (BASIC's free space), BASIC can overwrite it, so you are asked whether to reserve the machine-code area from its start up to `BFBFF` first. Yes reserves and writes once that is done, No writes without reserving, Cancel does nothing.
   - When the range touches space in use (BASIC's program, variables, stacks, work areas, the system and so on), it is not written as it is. Only when that range can be reserved as the machine-code area first are you asked whether to reserve it and then load (No does nothing).
-  - Reserving works at BASIC's RUN or PRO prompt, when there is enough free space. For a BIN that could not be loaded, or one without the header, use Load BIN in the debugger and give the address.
+  - Reserving works at BASIC's RUN or PRO prompt, when there is enough free space. For a BIN that could not be loaded, use Load BIN in the debugger and give the address.
   - Where to `CALL` it is looked for too: the run address in the header (the fourth value of `SAVE M "X:name",start,end,run`), the one `CALL &H…` into it in the BASIC program, or else a guess from its contents. The guess follows the code from each place and takes an entry whose code gets back to BASIC by `RETF` and reads no register before setting it.
-  - With "Run after loading" ticked, an address from the header or the BASIC program is run by typing `CALL &H…` at BASIC's RUN or PRO prompt; a guessed one is asked about first. Unticked, where to `CALL` it is only said (with the confidence and the other candidates for a guess).
+  - With "Run after loading" ticked, an address from the header or the BASIC program is run by typing `CALL &H…` at BASIC's RUN or PRO prompt; a guessed one is asked about first ([chapter 8](08_SETTINGS.md) can turn the question off). Unticked, where to `CALL` it is only said (with the confidence and the other candidates for a guess).
+- **BIN (without the header)**: you are asked for the address to write it at; the rest is as with the header. The address offered is the file's name when that is an address, as in `BE000.bin`, or else the start of the machine-code area if there is one.
+- **HEX, IHX (Intel HEX)**: written at the addresses in the file; the rest is as for a BIN. When it has separate parts, the memory between them is left as it is.
 
-BASIC text loads with CR+LF at the line ends or with LF alone (made on Linux or a Mac).
+A state file (`.e500state`) or a ROM (`.rom`) dropped on the window is opened too, as with Load state and Open ROM. Any other kind of file is not loaded, and you are told so.
 
 On Ubuntu the question whether to run it comes after the file is chosen; a dropped file follows the last answer.
 
 ## Saving the BASIC program (Save BASIC)
 
-Save BASIC on the toolbar saves the BASIC program in the machine's RAM (the one `LIST` shows) to a text file on the PC: numbered lines, with the characters in the machine's own codes. Load program reads it back as it is. A program with a password cannot be saved.
+Save BASIC on the toolbar saves the BASIC program in the machine's RAM (the one `LIST` shows) to a text file on the PC: numbered lines, with the characters in the machine's own codes (half-width katakana are as in Shift_JIS). Load program reads it back as it is. A program with a password cannot be saved.
 
 ## Cassette (CSAVE, CLOAD)
 

@@ -542,25 +542,38 @@ internal sealed class Session : IDisposable
     /// <summary>BASIC のプログラム（テキストか、本体で保存した形）を読み込む。</summary>
     /// <remarks>
     /// 本体で保存した形は、まず RAM へじかに入れる（<see cref="BasicImage.Load"/>）。入れられないときと
-    /// テキストは、一時フォルダの PROG.BAS にして NEW のあと LOAD "X:PROG.BAS" で読ませる。
+    /// テキストは、一時フォルダの PROG.BAS にして NEW のあと LOAD "X:PROG.BAS" で読ませる（長いテキストは <see cref="Compile"/>）。
     /// </remarks>
-    /// <param name="file">ファイルの中身（UTF-8 のテキストか、先頭が FFh の本体で保存した形）。</param>
-    /// <exception cref="ArgumentException">テキストが UTF-8 でない、空、行番号のない行や本体にない文字がある。</exception>
+    /// <param name="file">ファイルの中身（テキスト（<see cref="BasicSource.ForLoad"/>）か、先頭が FFh の本体で保存した形）。</param>
+    /// <returns>文字コードを決めかねたときの知らせ（<see cref="BasicSource.GuessNote"/>。なければ ""）。</returns>
+    /// <exception cref="ArgumentException">テキストでない、空、行番号のない行や本体にない文字がある。</exception>
     /// <exception cref="InvalidOperationException">LOAD が時間内に終わらなかったか、BASIC のエラーになった。</exception>
-    internal void LoadBasic(byte[] file) {
+    internal string LoadBasic(byte[] file) {
         Prompt("RUN");
         if (BasicImage.IsSaved(file) && BasicImage.Load(Core, file))
-            return;
-        bool saved = file.Length > 0 && file[0] == 0xff;
-        byte[] data = saved ? file : FromText(file);
+            return "";
+        bool saved = file.Length > 0 && file[0] == 0xff, guessed = false;
+        byte[] data = saved ? file : BasicSource.ForLoad(file, out guessed);
+        Prompt("PRO");
+        Type("NEW\n");
+        Run(0.5);
+        Prompt("RUN");
+        bool quick = !saved && Pieces(data).Count > 1
+            && Compile(Setup.Rom, Core.InternalKB, data) is { } program && BasicImage.Load(Core, program);
+        if (!quick)
+            LoadThroughDrive(data);
+        return guessed ? BasicSource.GuessNote : "";
+    }
+    /// <summary>プログラムを一時フォルダの PROG.BAS にし、LOAD "X:PROG.BAS" を打って ROM に読ませる（RUN の表示で呼ぶ）。</summary>
+    /// <param name="data">LOAD が読む形のテキスト（<see cref="BasicSource.ForLoad"/>）か、本体で保存した形。</param>
+    /// <exception cref="InvalidOperationException">LOAD が時間内に終わらなかったか、BASIC のエラーになった。</exception>
+    void LoadThroughDrive(byte[] data) {
         WithScratchDrive(() => {
             File.WriteAllBytes(Path.Combine(scratch, "PROG.BAS"), data);
-            Prompt("PRO");
-            Type("NEW\n");
-            Run(0.5);
-            Prompt("RUN");
             Type("LOAD \"X:PROG.BAS\"\n");
-            bool done = Finish(30 + data.Length / 200.0);
+            // About 0.2 s a line and 3 ms a character, measured on Ver.2.1, 7.2 and 8.4; allowed half as much again and more.
+            // 1 行に約 0.2 秒、1 文字に約 3 ミリ秒（Ver.2.1・7.2・8.4 で測った）。その 1.5 倍より長く待つ。
+            bool done = Finish(30 + data.Count(b => b == 10) * 0.3 + data.Length / 200.0);
             if (!done)
                 throw new InvalidOperationException(
                     L.T("プログラムを読み込めませんでした。", "The program could not be loaded.") + "\n" + Screen());
@@ -569,6 +582,70 @@ internal sealed class Session : IDisposable
                     "プログラムの読み込みでエラーになりました: ",
                     "Loading the program ended in an error: ") + error);
         });
+    }
+    // The ROM's LOAD takes the machine's time, 0.2 s a line, and a line's tokens do not depend on the other
+    // lines: a long text is cut up and each piece LOADed on a machine of its own, all at once.
+    // ROM の LOAD は本体の時間で 1 行に約 0.2 秒かかる。行の中間コードはほかの行によらないので、長いテキストは
+    // 分けて、それぞれを別の本体に同時に LOAD させる。
+    /// <summary>BASIC のテキストを、見えない本体の ROM の LOAD で、本体が保存した形にする。</summary>
+    /// <param name="rom">ROM のファイル。</param>
+    /// <param name="ram">内蔵 RAM（KB）。</param>
+    /// <param name="text">LOAD が読む形のテキスト（<see cref="BasicSource.ForLoad"/>）。</param>
+    /// <returns>保存した形のプログラム。取り出せなければ null。</returns>
+    /// <exception cref="InvalidOperationException">BASIC のエラーになったとき（いちばん前のもの）。</exception>
+    internal static byte[]? Compile(string rom, int ram, byte[] text) {
+        byte[]? One(byte[] piece) {
+            using var machine = new Session(new Setup(rom, ram));
+            machine.Boot();
+            machine.LoadThroughDrive(piece);
+            return BasicImage.Saved(machine.Core);
+        }
+        var pieces = Pieces(text);
+        var programs = new byte[]?[pieces.Count];
+        var errors = new Exception?[pieces.Count];
+        Parallel.For(0, pieces.Count, i => {
+            try {
+                programs[i] = One(pieces[i]);
+            } catch (Exception e) { errors[i] = e; }
+        });
+        if (errors.FirstOrDefault(e => e is not null) is { } first)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
+        // Lines out of order (or given twice) do not join up: the ROM sorts them out in one LOAD.
+        // 行番号の順でない（同じ番号がある）と、つながらない。1 回の LOAD で ROM に並べさせる。
+        return pieces.Count == 1 ? programs[0] : BasicImage.Join(programs) ?? One(text);
+    }
+    /// <summary>テキストを、同時に LOAD する分に分ける（かかる時間が同じくらいになるように、行の境で）。</summary>
+    /// <param name="text">LOAD が読む形のテキスト（行ごとに CR LF）。</param>
+    /// <returns>分けたもの（短ければ 1 つ。CPU のコアの数より 1 つ少ない数まで）。</returns>
+    static List<byte[]> Pieces(byte[] text) {
+        // A line takes as long as 60 characters, besides its own; fewer than some 40 lines are not worth a machine.
+        // 1 行には、その文字のほかに 60 文字分の時間がかかる。40 行ほどより短く分けても、本体を起動する分だけ損になる。
+        const int LineCost = 60, Least = 3600;
+        int lines = text.Count(b => b == 10), total = text.Length + lines * LineCost;
+        int count = Math.Clamp(total / Least, 1, Math.Max(1, Environment.ProcessorCount - 1));
+        var pieces = new List<byte[]>();
+        int from = 0, cost = 0;
+        bool bare = true;
+        for (int i = 0; i < text.Length; i++) {
+            bare &= text[i] is >= (byte)'0' and <= (byte)'9' or (byte)' ' or 13 or 10;
+            cost++;
+            if (text[i] != 10)
+                continue;
+            // A number alone may act on a line of another piece.
+            // 行番号だけの行は、ほかの分の行に働くことがある。
+            if (bare)
+                return [text];
+            bare = true;
+            cost += LineCost;
+            if (cost < total / count)
+                continue;
+            pieces.Add(text[from..(i + 1)]);
+            from = i + 1;
+            cost = 0;
+        }
+        if (from < text.Length)
+            pieces.Add(text[from..]);
+        return pieces;
     }
     /// <summary>CE-140F を一時フォルダ（書き込みできる）につないだ間に <paramref name="action"/> を行う。</summary>
     /// <remarks>終わったら（例外でも）一時フォルダの PROG.BAS を消し、構成どおりのつなぎ方に戻す。</remarks>
@@ -590,56 +667,6 @@ internal sealed class Session : IDisposable
                 Mount(Core, there);
         }
     }
-    /// <summary>BASIC のテキストを、LOAD が読む形（本体の文字コード、行ごとに CR LF）にする。</summary>
-    /// <remarks>先頭の BOM と終わりの 1Ah は除く。各行の前後の空白を除き、空の行は飛ばす。</remarks>
-    /// <param name="file">UTF-8 のテキスト。</param>
-    /// <returns>本体の文字コードのテキスト。</returns>
-    /// <exception cref="ArgumentException">UTF-8 でない、行番号で始まらない行がある、本体にない文字がある、または空。</exception>
-    static byte[] FromText(byte[] file) {
-        string text;
-        int bom = file is [0xef, 0xbb, 0xbf, ..] ? 3 : 0;
-        try {
-            text = new UTF8Encoding(false, true).GetString(file.AsSpan(bom));
-        } catch (DecoderFallbackException) {
-            throw new ArgumentException(L.T(
-                "プログラムは UTF-8 のテキストか、本体で保存した形にしてください。",
-                "The program must be UTF-8 text, or in the form the machine saves."));
-        }
-        var bytes = new List<byte>();
-        int n = 0;
-        foreach (string raw in text.TrimEnd('\x1a').Split('\n')) {
-            n++;
-            string line = raw.Trim();
-            if (line.Length == 0)
-                continue;
-            if (!char.IsAsciiDigit(line[0]))
-                throw new ArgumentException(L.T($"{n} 行目に行番号がありません: {line}", $"Line {n} has no line number: {line}"));
-            foreach (char c in line)
-                bytes.Add(ToMachine(c) ?? throw new ArgumentException(L.T(
-                    $"{n} 行目に、本体にない文字 {c} があります。",
-                    $"Line {n} has {c}, which the machine does not have.")));
-            bytes.Add(13);
-            bytes.Add(10);
-        }
-        if (bytes.Count == 0)
-            throw new ArgumentException(L.T("プログラムが空です。", "The program is empty."));
-        return bytes.ToArray();
-    }
-    /// <summary>Unicode の文字から本体の文字コード（20h〜FFh、A0h を除く）への表。同じ文字が2つあれば小さいほうのコード。</summary>
-    static readonly Dictionary<char, byte> machineCodes = Enumerable.Range(0x20, 0xe0)
-        .Where(b => b != 0xa0)
-        .Select(b => (b, c: LcdTextDecoder.Unicode((byte)b)))
-        .Where(x => x.c is not null)
-        .GroupBy(x => x.c!.Value)
-        .ToDictionary(g => g.Key, g => (byte)g.First().b);
-    /// <summary>1文字を本体の文字コードにする（¥ は 5Ch、タブは空白）。</summary>
-    /// <param name="c">文字。</param>
-    /// <returns>文字コード。本体にない文字なら null。</returns>
-    static byte? ToMachine(char c) => c switch {
-        '¥' => 0x5c,
-        '\t' => 0x20,
-        _ => machineCodes.TryGetValue(c, out byte b) ? b : null
-    };
     // The program is saved by the ROM itself, and the machine then put back as it
     // was, screen and all: reading it changes nothing.
     /// <summary>今の BASIC のプログラムを取り出す（本体の状態は変えない）。</summary>
@@ -656,11 +683,14 @@ internal sealed class Session : IDisposable
         byte[] state = Core.Snapshot();
         byte[] result = [];
         string? failure = null;
+        // SAVE takes as long as LOAD: 0.2 s a line, some 40 bytes a second at the slowest.
+        // SAVE も LOAD と同じくらいかかる（1 行に約 0.2 秒。短い行ばかりだと 1 秒に 40 バイトほど）。
+        double limit = 120 + (BasicImage.Saved(Core)?.Length ?? 0) / 20.0;
         WithScratchDrive(() => {
             Prompt("RUN");
             string path = Path.Combine(scratch, "PROG.BAS");
             Type("SAVE \"X:PROG.BAS\"" + (saved ? "" : ",A") + "\n");
-            if (!Finish(120))
+            if (!Finish(limit))
                 failure = L.T("プログラムを取り出せませんでした。", "The program could not be read.") + "\n" + Screen();
             else if (BasicError() is string error)
                 failure = L.T("プログラムを取り出せませんでした: ", "The program could not be read: ") + error;
@@ -748,13 +778,15 @@ internal sealed class Session : IDisposable
     }
     // As the emulator's "Load program" does, it also says where to CALL it: the run
     // address in the header, the one CALL &H... into it in the BASIC program, or a guess.
-    /// <summary>ヘッダー付きの BIN を「プログラム読込」と同じように読み込み、CALL する番地も返す。</summary>
+    /// <summary>ヘッダー付きの BIN か Intel HEX を「プログラム読込」と同じように読み込み、CALL する番地も返す。</summary>
     /// <remarks>番地は読み込む前に探す（<see cref="EntryFinder.Locate"/>）。読み込みは <see cref="LoadBin"/> と同じ決まり。</remarks>
     /// <param name="file">ファイルの中身（SAVE M のヘッダー付き）。</param>
     /// <param name="reserve">書く範囲が機械語エリアの外なら、先にエリアを確保するか。</param>
     /// <returns>結果の説明と、CALL する番地（分からなければ null）</returns>
     /// <exception cref="InvalidDataException">ヘッダーがない、書く範囲がこの本体の RAM にない、または使用中の所に重なる。</exception>
     internal (string Said, EntryFinder.Entry? Entry) LoadProgramBin(byte[] file, bool reserve) {
+        if (IntelHex.Looks(file))
+            file = IntelHex.ToBin(file, Core.Dump);
         var entry = BinaryTransfer.TryReadHeader(file, out int start, out int length)
             ? EntryFinder.Locate(Core, file, start, length)
             : null;
@@ -781,7 +813,7 @@ internal sealed class Session : IDisposable
     // The rules of the emulator's "Load program": only RAM that is there, never over
     // parts in use; a place in BASIC's free space is reserved first. With an
     // address given it is the debugger's "BIN load": any RAM, asked for by name.
-    /// <summary>BIN を読み込む。address があればその番地へ（RAM ならどこでも）、なければヘッダーの番地へ。</summary>
+    /// <summary>BIN か Intel HEX を読み込む。address があればその番地へ（RAM ならどこでも）、なければヘッダーの番地へ。</summary>
     /// <remarks>
     /// <paramref name="address"/> がなければ、ヘッダーの範囲が内蔵 RAM かカードに収まり、使用中の所（空きと機械語エリアの外）に
     /// 重ならないときだけ書く。範囲が機械語エリアより下の内蔵 RAM から始まるなら、
@@ -794,6 +826,8 @@ internal sealed class Session : IDisposable
     /// <exception cref="InvalidDataException">番地がなくヘッダーもない、書く範囲がこの本体の RAM にない、または使用中の所に重なる。</exception>
     /// <exception cref="InvalidOperationException">機械語エリアを確保できなかった。</exception>
     internal string LoadBin(byte[] file, int? address, bool reserve) {
+        if (IntelHex.Looks(file))
+            file = IntelHex.ToBin(file, Core.Dump);
         bool headed = BinaryTransfer.TryReadHeader(file, out int start, out int length);
         if (address is int to) {
             byte[] payload = headed ? file[BinaryTransfer.HeaderLength..] : file;

@@ -21,6 +21,12 @@
 ls -l /dev/input/js*   # パッドが見えているか
 ```
 
+「読む権限がありません」と出るときは、利用者を `input` グループに入れて、ログインし直します。
+
+```sh
+sudo usermod -aG input $USER
+```
+
 ---
 
 [← 12. CE-126P（プリンタ）](12_CE-126P.md) ｜ [目次](../README.md) ｜ [14. デバッグと機械語エリア →](14_DEBUGGER.md)

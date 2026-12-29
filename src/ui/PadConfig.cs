@@ -202,22 +202,31 @@ internal sealed class PadConfig
         layout.Where(p => p.Key is not null && p.Value is >= 1 and <= 32).ToDictionary(p => p.Key, p => p.Value);
     /// <summary>設定ファイルを読む（なければ既定。壊れていれば別名で残して既定）。</summary>
     /// <remarks>
-    /// JSON として読めなければ、ファイルを「元の名前.bad-日時」に移して既定にする。
+    /// JSON として読めなければ、ファイルを「元の名前.bad-日時」に移して既定にする（呼んだ側が起動時に知らせる）。
+    /// 別名にできなければ、利用者のプリセットのただ1つの写しなので上書きもしない（<see cref="Unread"/>）。
     /// 今は開けないだけ（ロック中、同期の途中）ならファイルはそのままにし、<see cref="Unread"/> を立てた既定の設定を返す
     /// （呼んだ側は上書き保存しないこと）。
     /// </remarks>
     /// <param name="path">設定ファイル（state/controller.json）。</param>
+    /// <param name="problem">壊れていたときの理由（なければ null）。</param>
+    /// <param name="kept">壊れたファイルを残した名前（別名にできなければ null）。</param>
     /// <returns>読んで直した設定（上の場合は既定）。</returns>
-    internal static PadConfig Load(string path) {
+    internal static PadConfig Load(string path, out string? problem, out string? kept) {
+        problem = kept = null;
         if (!File.Exists(path))
             return Defaults();
         try {
             return (JsonSerializer.Deserialize<PadConfig>(File.ReadAllText(path)) ?? Defaults()).Repair();
-        } catch (JsonException) {
+        } catch (JsonException e) {
+            problem = e.Message;
+            string aside = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
             try {
-                File.Move(path, path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), true);
+                File.Move(path, aside, true);
+                kept = Path.GetFileName(aside);
             } catch (Exception) { }
-            return Defaults();
+            var defaults = Defaults();
+            defaults.Unread = kept is null;
+            return defaults;
         }
         // A file that cannot be read now (locked, not synced yet) is left as it is; the emulator still starts.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) {

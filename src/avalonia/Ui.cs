@@ -418,8 +418,9 @@ internal static class Ask
     /// <param name="owner">持ち主のウィンドウ。</param>
     /// <param name="title">ダイアログの題。</param>
     /// <param name="value">はじめに欄に入れておく文字。</param>
+    /// <param name="label">欄の説明（null なら「名前」）。</param>
     /// <returns>「OK」で入力した文字（前後の空白を除く）。キャンセル、閉じた、空のときは null。</returns>
-    internal static async Task<string?> Name(Window owner, string title, string value) {
+    internal static async Task<string?> Name(Window owner, string title, string value, string? label = null) {
         string? answer = null;
         var window = new AppWindow(title, 420);
         var box = new TextBox { Text = value };
@@ -432,7 +433,7 @@ internal static class Ask
         dock.Children.Add(new StackPanel {
             Margin = new Thickness(18, 16),
             Spacing = 6,
-            Children = { Ui.Label(L.T("名前", "Name")), box }
+            Children = { new TextBlock { Text = label ?? L.T("名前", "Name"), TextWrapping = TextWrapping.Wrap }, box }
         });
         window.Content = dock;
         window.Opened += (_, _) => {

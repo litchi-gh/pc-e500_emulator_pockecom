@@ -128,7 +128,7 @@ Replaces the BASIC program with this one, runs it, and shows the screen and what
 
 | Argument | |
 |---|---|
-| `file` | Program file: BASIC text (UTF-8), one the machine saved, or a BIN; - is standard input |
+| `file` | Program file: BASIC text (UTF-8 or Shift_JIS), one the machine saved, a BIN or an Intel HEX; - is standard input |
 | `--program` | The program text itself, one numbered line per line |
 | `--input` | Typed while it runs, one line per INPUT |
 | `--call` | For a BIN: the address to CALL, in hex |
@@ -140,7 +140,7 @@ Replaces the BASIC program with this one, runs it, and shows the screen and what
 pokecom-e500 load [file]
 ```
 
-Loads a program without running it, as the emulator's "Load program" does: BASIC text, one the machine saved, or a BIN with the SAVE M header. For a BIN it also says where to CALL it: the run address in its header, the CALL &H... in the BASIC program, or else a guess from its contents.
+Loads a program without running it, as the emulator's "Load program" does: BASIC text, one the machine saved, a BIN with the SAVE M header, or an Intel HEX. For a BIN it also says where to CALL it: the run address in its header, the CALL &H... in the BASIC program, or else a guess from its contents.
 
 | Argument | |
 |---|---|
@@ -492,7 +492,7 @@ Shows how the RAM (and the card) is laid out: program, variables, free space, st
 pokecom-e500 load-bin <file> [address]
 ```
 
-Writes a file's bytes to RAM at an address (any RAM), or at the one its SAVE M header names.
+Writes a file's bytes to RAM at an address (any RAM), or at the one its SAVE M header or Intel HEX records name.
 
 | Argument | |
 |---|---|
@@ -505,7 +505,7 @@ Writes a file's bytes to RAM at an address (any RAM), or at the one its SAVE M h
 pokecom-e500 save-bin <file> <address> <length>
 ```
 
-Saves a range of memory to a file.
+Saves a range of memory to a file (an Intel HEX when the name ends in .hex or .ihx).
 
 | Argument | |
 |---|---|

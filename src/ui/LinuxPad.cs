@@ -60,6 +60,10 @@ internal static partial class GamePad
     static readonly Dictionary<string, OpenPad> pads = [];
     /// <summary><see cref="pads"/> を守るロック。</summary>
     static readonly object gate = new();
+    // Without a desktop session's own rule (udev's uaccess), the devices belong to the input group.
+    // デスクトップの決まり（udev の uaccess）がない環境では、デバイスを読めるのは input グループだけ。
+    /// <summary>最後の <see cref="ScanLinux"/> で、読む権限のないコントローラーがあったか。</summary>
+    internal static volatile bool Denied;
     /// <summary>番号で指したジョイスティックのファイルのパス。</summary>
     /// <param name="index">js の番号。</param>
     /// <returns>"/dev/input/js番号"。</returns>
@@ -79,8 +83,12 @@ internal static partial class GamePad
     /// <returns>開いたパッド。開けないか、軸の数が読めなければ null。</returns>
     static OpenPad? Open(int index) {
         int fd = open(Path(index), NonBlocking);
-        if (fd < 0)
+        if (fd < 0) {
+            const int EACCES = 13;
+            if (Marshal.GetLastPInvokeError() == EACCES)
+                Denied = true;
             return null;
+        }
         var one = new byte[1];
         if (ioctl(fd, AxisCount, one) < 0) {
             close(fd);
@@ -127,6 +135,7 @@ internal static partial class GamePad
         var list = new List<PadDevice>();
         if (!OperatingSystem.IsLinux())
             return list;
+        Denied = false;
         try {
             for (int index = 0; index < 16; index++) {
                 if (!File.Exists(Path(index)))

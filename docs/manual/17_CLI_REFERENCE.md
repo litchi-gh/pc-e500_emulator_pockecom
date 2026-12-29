@@ -130,7 +130,7 @@ BIN は読み込んだあと、`--call` の番地、ヘッダーの実行アド�
 
 | 引数 | 内容 |
 |---|---|
-| `file` | BASIC のテキスト（UTF-8）、本体が保存した形、BIN。`-` は標準入力 |
+| `file` | BASIC のテキスト（UTF-8 か Shift_JIS）、本体が保存した形、BIN、Intel HEX。`-` は標準入力 |
 | `--program` | プログラムの文字。1行に1つの行番号 |
 | `--input` | 実行中に打つ文字。`INPUT` 1つに1行 |
 | `--call` | BIN を `CALL` する番地（16進） |
@@ -494,7 +494,7 @@ RAM（とカード）の並びを表示します：プログラム、変数、�
 pokecom-e500 load-bin <file> [address]
 ```
 
-ファイルを RAM に書きます。番地を省くと、`SAVE M` のヘッダーの番地に書きます。
+ファイルを RAM に書きます。番地を省くと、`SAVE M` のヘッダーか Intel HEX に書かれた番地に書きます。
 
 | 引数 | 内容 |
 |---|---|
@@ -507,7 +507,7 @@ pokecom-e500 load-bin <file> [address]
 pokecom-e500 save-bin <file> <address> <length>
 ```
 
-メモリの範囲をファイルに保存します。
+メモリの範囲をファイルに保存します。名前が `.hex` か `.ihx` なら Intel HEX で書きます。
 
 | 引数 | 内容 |
 |---|---|

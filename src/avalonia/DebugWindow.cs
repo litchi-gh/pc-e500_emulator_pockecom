@@ -730,7 +730,7 @@ internal sealed class DebugWindow : AppWindow
                 memory.Jump(r.Start);
                 Render();
             };
-        var caption = Ui.Heading(L.T("内部 RAM のポインタ・I/O と 256 バイト", "Internal RAM pointers, I/O and its 256 bytes"));
+        var caption = Ui.Heading(L.T("内部 RAM のポインタ・I/O、スタック、内部 RAM の 256 バイト", "Internal RAM pointers and I/O, the stack, and the 256 bytes"));
         cpuScroll.Content = new Border {
             Padding = new Thickness(0, 0, 16, 0),
             Child = Ui.Stack(registers, caption, cpu)
@@ -749,6 +749,8 @@ internal sealed class DebugWindow : AppWindow
         }
         body.Children.Add(Ui.CardOf(L.T("メモリ", "Memory"), hex));
         Fill(body, Ui.Footer(Ui.Stack(note, region), Ui.Button(L.T("閉じる", "Close"), Close)));
+        // Hex only: with the Japanese input method on, the digits would go to it. 16 進だけなので、日本語入力（IME）は使わない。
+        InputMethod.SetIsInputMethodEnabled(addressBox, false);
         addressBox.KeyDown += (_, e) => {
             if (e.Key != Key.Enter)
                 return;
@@ -893,6 +895,15 @@ internal sealed class DebugWindow : AppWindow
             var ports = Ports.Skip(p).Take(4).Select(x => $"{x.Name,-3} {x.Address:X2}={imem[x.Address]:X2}");
             text.AppendLine(string.Join("  ", ports));
         }
+        // The system stack from S up: 16 words, low byte first. S から上の16ワード（下位バイトが先）。
+        int s = (int)core.Register(RegisterId.S);
+        byte[] stack = core.Dump(s, Math.Min(32, 0x100000 - s));
+        text.AppendLine().AppendLine(L.T("スタック（S から）", "Stack (from S)"));
+        for (int row = 0; row < stack.Length; row += 16) {
+            var words = Enumerable.Range(0, Math.Min(16, stack.Length - row) / 2)
+                .Select(i => (stack[row + i * 2] | stack[row + i * 2 + 1] << 8).ToString("X4"));
+            text.AppendLine($"{s + row:X5}  " + string.Join(" ", words));
+        }
         text.AppendLine();
         for (int row = 0; row < 256; row += 16)
             text.AppendLine($"{row:X2}  " + string.Join(" ", imem.Skip(row).Take(16).Select(b => b.ToString("X2"))));
@@ -1013,14 +1024,16 @@ internal sealed class BinWindow : AppWindow
         header.IsEnabled = saving;
         info = Ui.Note(saving
             ? L.T(
-                "指定した範囲のメモリをファイルへ書き出します。範囲は長さか終了アドレス（その番地も含む）で決めます。実行アドレスは、ヘッダーを付けるときに書きます（空なら指定なし）。",
-                "Writes the selected memory range to a file. Give the range by its length or its end address (which is included). The run address goes in the header, when there is one (empty: none).")
+                "指定した範囲のメモリをファイルへ書き出します（名前が .hex・.ihx なら Intel HEX）。範囲は長さか終了アドレス（その番地も含む）で決めます。実行アドレスは、ヘッダーを付けるときに書きます（空なら指定なし）。",
+                "Writes the selected memory range to a file (an Intel HEX when the name ends in .hex or .ihx). Give the range by its length or its end address (which is included). The run address goes in the header, when there is one (empty: none).")
             : L.T(
-                "ファイルの内容を指定アドレスから書き込みます。内蔵RAM・RAMカードの範囲のみです。",
-                "Writes the file from the given address: internal RAM and the RAM card only."));
+                "ファイルの内容を指定アドレスから書き込みます（Intel HEX はファイルの番地へ）。内蔵RAM・RAMカードの範囲のみです。",
+                "Writes the file from the given address (an Intel HEX goes where it says): internal RAM and the RAM card only."));
         file.TextChanged += (_, _) => loaded = null;
         if (!saving)
             header.IsCheckedChanged += (_, _) => address.IsEnabled = header.IsChecked != true;
+        foreach (var hexBox in new[] { address, length, end, exec })
+            InputMethod.SetIsInputMethodEnabled(hexBox, false);
         var browse = Ui.Button(L.T("参照", "Browse"), async () => await Browse());
         var rows = Ui.Stack(
             Ui.Row(Ui.Label(L.T("ファイル", "File"), 120), file, browse),
@@ -1053,8 +1066,8 @@ internal sealed class BinWindow : AppWindow
     /// <returns>終わると完了するタスク（例外は外に出さない）。</returns>
     async Task Browse() {
         string? path = saving
-            ? await Ui.SaveFile(this, null, "MEMORY.BIN", "bin", Ui.Type(L.T("バイナリ", "Binary"), "*.bin"))
-            : await Ui.OpenFile(this, null, Ui.Type(L.T("バイナリ", "Binary"), "*.bin", "*.ram", "*.rom"));
+            ? await Ui.SaveFile(this, null, "MEMORY.BIN", "bin", Ui.Type(L.T("バイナリ", "Binary"), "*.bin"), Ui.Type("Intel HEX", "*.hex", "*.ihx"))
+            : await Ui.OpenFile(this, null, Ui.Type(L.T("バイナリ・Intel HEX", "Binary and Intel HEX"), "*.bin", "*.ram", "*.rom", "*.hex", "*.ihx"));
         if (path is null)
             return;
         file.Text = path;
@@ -1084,12 +1097,20 @@ internal sealed class BinWindow : AppWindow
             info.Text = L.T("1MBを超えるファイルは書き込めません。", "Files larger than 1MB cannot be loaded.");
             return;
         }
-        loaded = File.ReadAllBytes(path);
+        byte[] data = File.ReadAllBytes(path);
+        // An Intel HEX says where it goes, as a SAVE M header does: it becomes a BIN with one.
+        // Intel HEX は、SAVE M のヘッダーと同じく書き込む番地が決まっているので、ヘッダー付きの BIN にする。
+        bool hex = IntelHex.Named(path) || IntelHex.Looks(data);
+        if (hex)
+            data = IntelHex.ToBin(data, (at, size) => read()?.Dump(at, size) ?? new byte[size]);
+        loaded = data;
         if (BinaryTransfer.TryReadHeader(loaded, out int start, out int count)) {
             header.IsEnabled = true;
             header.IsChecked = true;
             address.Text = start.ToString("X5");
-            info.Text = L.T(
+            info.Text = hex ? L.T(
+                $"Intel HEX: 開始 {start:X5}、長さ {count:X}h ({count}バイト)。",
+                $"Intel HEX: start {start:X5}, length {count:X}h ({count} bytes).") : L.T(
                 $"{loaded.Length}バイト。SAVEMヘッダーを検出: 開始 {start:X5}、長さ {count:X}h ({count}バイト)。",
                 $"{loaded.Length} bytes. SAVEM header found: start {start:X5}, length {count:X}h ({count} bytes).");
         } else {
@@ -1133,7 +1154,9 @@ internal sealed class BinWindow : AppWindow
             }
             if (string.IsNullOrWhiteSpace(file.Text))
                 throw new InvalidOperationException(L.T("書き出すファイルを指定してください。", "Choose the file to save to."));
-            AtomicFile.Write(file.Text, BinaryTransfer.Save(core, at, count, withHeader, run));
+            bool hex = IntelHex.Named(file.Text);
+            byte[] data = BinaryTransfer.Save(core, at, count, withHeader && !hex, run);
+            AtomicFile.Write(file.Text, hex ? IntelHex.Write(at, data, run) : data);
             Done = at;
         } else {
             if (loaded is null) {

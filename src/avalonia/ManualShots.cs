@@ -109,6 +109,12 @@ internal static class ManualShots
         async Task Settle() {
             form.TestClearNotice();
             form.TestRefresh();
+            // Half a second a frame at a time, as on screen: one draw after a long run shows the average of it.
+            // 画面と同じく、0.5 秒を1コマずつ描く（長く動かしたあと1回だけ描くと、そのあいだの平均の濃さになる）。
+            for (int i = 0; i < 30; i++) {
+                core.Run(12800);
+                form.TestRefresh();
+            }
             await Task.Delay(300);
         }
         /// <summary>

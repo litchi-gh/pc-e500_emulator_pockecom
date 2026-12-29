@@ -126,7 +126,7 @@ PRINT 12*34
 
 ### And more
 
-- **Load program**: load a BAS or BIN file from the PC into the machine, from the toolbar or by drag and drop. A BAS in the form the machine saves goes straight into RAM, with no `LOAD` typed.
+- **Load program**: load BASIC (UTF-8 or Shift_JIS text, or the form the machine saves), BIN and Intel HEX files from the PC into the machine, from the toolbar or by drag and drop. BASIC goes straight into RAM, with no `LOAD` typed.
 - **Save BASIC**: save the BASIC program in RAM to a text file on the PC.
 - **Cassette**: the sound of `CSAVE` is saved as a WAV, and `CLOAD` reads that WAV back ([details](docs/manual_en/10_PROGRAMS.md#cassette-csave-cload)).
 - **Recording**: record the machine's picture and sound as an MP4 video (1280×720).
