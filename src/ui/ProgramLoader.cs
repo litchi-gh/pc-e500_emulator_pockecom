@@ -60,6 +60,8 @@ internal sealed class ProgramLoader(
     /// 先に RAM に入れる BASIC のプログラム（.e500 のもの。なければ null））。
     /// </summary>
     (string Name, byte[]? Data, int Size, string? Command, byte[]? Basic)? pendingBin;
+    /// <summary>待っている .e500 について、BUSY のあいだ BRK で止めることを知らせたか。</summary>
+    bool toldBusy;
     /// <summary>表示シンボルのバイト 0（BUSY・RUN・PRO など）を読む。</summary>
     /// <param name="core">本体。</param>
     /// <returns>e500_symbols(0) の値。</returns>
@@ -256,8 +258,17 @@ internal sealed class ProgramLoader(
         }
         // A BASIC program goes in at the prompt only: the ROM may still be busy, or the old program's ARUN started it (BRK stops it).
         // BASIC のプログラムは入力待ちでだけ入れる（ROM がまだ BUSY のことや、前のプログラムが ARUN で動き出したことがある。BRK で止まる）。
-        if (job.Basic is not null && !CanCall(core))
+        if (job.Basic is not null && !CanCall(core)) {
+            // Told once: BUSY may only be the ROM tidying RAM, so it says what to do if a program started.
+            // 一度だけ知らせる（BUSY は ROM が RAM を整えているだけのこともあるので、動き出したときにすることを言う）。
+            if (!toldBusy && ProgramRunning(Symbols(core))) {
+                toldBusy = true;
+                notify(L.T(
+                    $"{job.Name} は、BASIC の入力待ちに戻ってから読み込みます。プログラムが動き出したときは、BRK（Esc）で止めてください。",
+                    $"{job.Name} goes in once BASIC is back at its prompt. If a program started, stop it with BRK (Esc)."));
+            }
             return;
+        }
         pendingBin = null;
         try {
             string wrote = L.T("機械語エリアを確保しました。", "Reserved the machine-code area.");
@@ -479,6 +490,7 @@ internal sealed class ProgramLoader(
             // BASIC は確保のあとで入れる（先に入れると、BASIC に戻るときに ARUN で、機械語を書く前に動き出す）。
             Reserve(p.AreaSize);
             pendingBin = (name, bin, p.AreaSize, command, p.Basic.Length > 0 ? p.Basic : null);
+            toldBusy = false;
             return done + L.T(
                 $" 機械語エリアを {p.AreaSize:X}h バイトに広げてから、書き込みます。",
                 $" Widening the machine-code area to {p.AreaSize:X}h bytes, then writing it.") + note;
