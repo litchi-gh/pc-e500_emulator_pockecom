@@ -132,7 +132,7 @@ PRINT 12*34
 - **Recording**: record the machine's picture and sound as an MP4 video (1280×720).
 - **Memory**: 8 to 256KB of internal RAM (up to the E650/U6000 expansion mod). RAM cards are image files you create and swap.
 - **AMC**: the CPU's address conversion is supported, so a RAM card can join directly below the internal RAM. The card image and state file formats are unchanged.
-- **Saving**: the contents survive power-off. Save and restore the whole state at any time.
+- **Saving**: the contents survive power-off. Save and restore the whole state at any time, or keep just the machine-code area and the BASIC program as a .e500 for the web version.
 - **Speed**: 0.5x to 4x, with BEEP sound.
 - **Language**: Japanese or English.
 - **Updates**: the emulator with a window announces a newer release on the toolbar; a copy put in with the installer or the one-line command updates from that notice. The zip, the `.deb` and the command line are updated by hand ([Windows](docs/manual_en/01_WINDOWS.md#updating), [Ubuntu](docs/manual_en/02_LINUX.md#updating-and-uninstalling), [Mac](docs/manual_en/03_MACOS.md#updating)).
@@ -159,14 +159,14 @@ What follows is for Windows.
 2. Put the ROM dumped from your machine (with [ROMDump](https://github.com/litchi-gh/pc-e500_beep_romdumper/blob/main/README_en.md), for one) in the data folder's `rom`. "Open the data folder" in the right-click menu opens it.
 3. Start it, press **PF1** (F1 on the PC) to initialise memory, then **BASIC** (F7).
 
-## What is new in 0.4.2 (since 0.4.1)
+## What is new in 0.5.0 (since 0.4.2)
 
-This release fixes bugs.
-
-- **Command line and MCP**: `program` on a program with `PASS` wrote an empty file over `--to`. After loading a state with another internal RAM size, changing the card with `configure` lost the RAM. Both fixed.
-- **CE-140F**: `PRINT #` past 1 MB lost everything written to the file. Fixed.
-- **USB printer**: a printer that stopped (out of paper and so on) held up later printing for good on Ubuntu, and for 10 seconds a line on Windows. Fixed.
-- **Power cuts**: a power cut right after an automatic save or a settings save is less likely to leave an empty file.
+- **Cassette**: the sound of `CSAVE` is saved as a WAV, and `CLOAD` reads that WAV back.
+- **Recording**: record the machine's picture and sound as an MP4 video.
+- **Save BASIC**: save the BASIC program in RAM to a text file.
+- **.e500**: Save state can keep just the machine-code area and the BASIC program. [The web version](https://e500web.github.io/) loads it too.
+- **Load program**: BASIC text goes straight into RAM, with no `LOAD` typed and no CE-140F. Shift_JIS text and Intel HEX load too.
+- **Toolbar**: CE-140F, CE-126P and Controller are off the toolbar; open them from the status bar or the right-click menu.
 
 The full list is in [the change history](docs/CHANGELOG.md) (Japanese).
 
