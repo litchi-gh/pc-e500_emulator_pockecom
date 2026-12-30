@@ -126,7 +126,7 @@ PRINT 12*34
 
 ### そのほか
 
-- プログラム読込：PC の BAS・BIN を、ツールバーかドラッグ＆ドロップで本体に読み込めます。本体で保存した形の BAS は、`LOAD` を打たずに RAM へ直接入ります。
+- プログラム読込：PC の BASIC（UTF-8・Shift_JIS のテキストと、本体で保存した形）、BIN、Intel HEX を、ツールバーかドラッグ＆ドロップで本体に読み込めます。BASIC は `LOAD` を打たずに RAM へ直接入ります。
 - BASIC保存：RAM にある BASIC のプログラムを、PC にテキストのファイルで保存できます。
 - カセット：`CSAVE` の音を WAV に保存し、その WAV を `CLOAD` で読み込めます（[詳しく](docs/manual/10_PROGRAMS.md#カセットcsavecload)）。
 - 録画：本体の絵と音を MP4 の動画（1280×720）に録れます。

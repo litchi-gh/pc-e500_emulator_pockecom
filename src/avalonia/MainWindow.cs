@@ -71,10 +71,13 @@ internal sealed partial class MainWindow : Window
     /// <summary>今の設定（settings.json）。</summary>
     HardwareSettings settings = new();
     /// <summary>
-    /// paused は一時停止中か、settling は LCD の残像がまだ変わっている途中か、lastOff は前のコマで電源 OFF だったか、
+    /// paused は一時停止中か、lastOff は前のコマで電源 OFF だったか、
     /// saveOwed は前の書き込みが終わらず自動保存を延ばしているか、fault は実行停止をもう知らせたか。
     /// </summary>
-    bool paused, settling, lastOff, saveOwed, fault;
+    bool paused, lastOff, saveOwed, fault;
+    /// <summary>LCD を最後に読み直したときの本体と、そのサイクル数。</summary>
+    Core? drawnCore;
+    ulong drawnCycles;
     /// <summary>previous は前に本体を進めた時刻、lastSaved は前に自動保存した時刻、frameAt は前に描いた時刻（どれも秒）。</summary>
     double previous, lastSaved, frameAt;
     /// <summary>自動電源 OFF の残り時間を最後に初めの値へ戻したときの、本体のサイクル数。</summary>
@@ -147,9 +150,9 @@ internal sealed partial class MainWindow : Window
         driven = job is not null;
         testing = shot is not null || script is not null || driven;
         input = new(() => core, () => paused, surface.SetPressed);
-        loader = new(() => core, input, () => paused, () => settings.DiskFolder, Notify, Draw, AnswerLoader,
+        loader = new(() => core, input, () => paused, () => settings.DiskFolder, Notify, Draw, AnswerLoader, AnswerText,
             cassette, () => settings.TapeAutoLoad);
-        string? problem = null, kept = null;
+        string? problem = null, kept = null, padProblem = null, padKept = null;
         if (AppFolders.IsInstalled(programRoot))
             AppFolders.Prepare(root);
         else
@@ -157,7 +160,7 @@ internal sealed partial class MainWindow : Window
         if (!testing) {
             string file = Path.Combine(root, "state", "settings.json");
             settings = HardwareSettings.LoadOrReset(file, out problem, out kept);
-            padConfig = PadConfig.Load(PadConfigPath);
+            padConfig = PadConfig.Load(PadConfigPath, out padProblem, out padKept);
         }
         // The smoke test reads the Japanese words, whatever the system's language; the manual's pictures are in
         // the one asked for.
@@ -237,8 +240,31 @@ internal sealed partial class MainWindow : Window
             if (clock.Elapsed.TotalSeconds - frameAt > 0.1)
                 Draw();
         });
-        Opened += async (_, _) => await StartUp(args, shot, script, job, problem, kept);
+        Opened += async (_, _) => await StartUp(
+            args, shot, script, job,
+            problem is null ? null : HardwareSettings.StartNote(problem, kept, settings.Unread),
+            padProblem is null ? null : PadNote(padProblem, padKept));
     }
+    /// <summary>ProgramLoader が 1 行を聞く（試験では、初めの値を答えにする）。</summary>
+    /// <param name="title">質問のタイトル。</param>
+    /// <param name="question">質問の文。</param>
+    /// <param name="value">初めの値。</param>
+    /// <returns>入力した文字。やめたら null。</returns>
+    async Task<string?> AnswerText(string title, string question, string value) =>
+        driven ? value : await Ask.Name(this, title, value, question);
+    /// <summary>コントローラーの設定を読めなかったことを、起動時に知らせる文。</summary>
+    /// <param name="problem">理由。</param>
+    /// <param name="kept">ファイルを残した名前（別名にできなければ null）。</param>
+    /// <returns>知らせる文（表示中の言語）。</returns>
+    static string PadNote(string problem, string? kept) => L.T(
+        "コントローラーの設定（state/controller.json）を読めなかったため、既定のプリセットで起動します。\n",
+        "The controller settings (state/controller.json) could not be read, so the emulator starts with the preset defaults.\n")
+        + problem + "\n\n"
+        + (kept is not null
+            ? L.T("元のファイルは別名で残しました: ", "The file was kept under another name: ") + kept
+            : L.T(
+                "元のファイルを別名にできなかったため、上書きしないよう、コントローラーの設定は保存しません。",
+                "The file could not be renamed, so the controller settings are not saved, not to write over it."));
     /// <summary>ProgramLoader の質問に答える（試験では TestAnswer が答え、ふだんはウィンドウで聞く）。</summary>
     /// <param name="title">質問のタイトル。</param>
     /// <param name="question">質問の文。</param>
@@ -309,7 +335,7 @@ internal sealed partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, (_, e) => {
             if (e.DataTransfer.TryGetFiles()?.FirstOrDefault()?.TryGetLocalPath() is string path) {
                 Activate();
-                _ = Load(path, settings.LoadRun);
+                _ = Drop(path);
             }
         });
     }
@@ -381,18 +407,14 @@ internal sealed partial class MainWindow : Window
     /// <param name="shot"><c>--shot</c> のファイル（なければ null）。</param>
     /// <param name="script"><c>--script</c> のファイル（なければ null）。</param>
     /// <param name="job">"--smoke-test" か "--manual-shots"（ほかは null）。</param>
-    /// <param name="problem">設定ファイルを読めなかった理由（読めたら null）。</param>
-    /// <param name="kept">読めなかった設定ファイルを残した先の説明（なければ null）。</param>
+    /// <param name="notes">先に知らせる文（設定ファイルを読めなかったことなど。null は飛ばす）。</param>
     /// <returns>起動の処理が終わると完了するタスク（試験はその後も裏で走る）。</returns>
-    async Task StartUp(string[] args, string? shot, string? script, string? job, string? problem, string? kept) {
+    async Task StartUp(string[] args, string? shot, string? script, string? job, params string?[] notes) {
         surface.Focus();
         string? rom = args.FirstOrDefault(a => !a.StartsWith('-') && a != shot && a != script) ?? StartRom();
-        if (problem is not null) {
-            string reset = L.T(
-                "設定ファイルを読めなかったため、既定の設定で起動します。\n",
-                "The settings file could not be read, so the emulator starts with the default settings.\n");
-            await Ask.Message(this, reset + problem + (kept is null ? "" : "\n" + kept));
-        }
+        foreach (string? note in notes)
+            if (note is not null)
+                await Ask.Message(this, note);
         if (rom is not null)
             Try(() => SwitchRom(rom, !testing));
         else {
@@ -577,6 +599,7 @@ internal sealed partial class MainWindow : Window
     };
     /// <summary>「常に手前に表示」を切り替えて、設定に残す。</summary>
     void ToggleTopmost() {
+        CloseSettings();
         Topmost = !Topmost;
         settings = settings with {
             TopMost = Topmost
@@ -672,7 +695,7 @@ internal sealed partial class MainWindow : Window
             return;
         ReleaseKeys();
         SavePersistent();
-        Native.e500_reset(core.Handle, 0);
+        core.Reset();
         audio.Flush();
         core.Run(1024000);
         fault = false;
@@ -698,7 +721,7 @@ internal sealed partial class MainWindow : Window
             core.Save(Path.Combine(root, "state", "before-reset-" + stamp + ".e500state"));
         }
         int on = Keyboard.Codes["ON/BRK"];
-        Native.e500_reset(core.Handle, 0);
+        core.Reset();
         core.Key(on, true);
         core.Run(2048000);
         core.Key(on, false);
@@ -725,12 +748,38 @@ internal sealed partial class MainWindow : Window
     Task OpenRom() => Try(async () => {
         if (await Ui.OpenFile(this, Path.Combine(root, "rom"), Ui.Type("ROM", "*.rom", "*.bin")) is not string path)
             return;
+        OpenRomFile(path);
+    });
+    /// <summary>ROM を開き、次に起動したときの ROM として覚える。</summary>
+    /// <param name="path">ROM のファイル。</param>
+    void OpenRomFile(string path) {
         SwitchRom(path, !testing);
         settings = settings with {
             RomFile = core!.RomPath
         };
         SaveSettings();
-    });
+    }
+    /// <summary>ウィンドウに落としたファイルを開く：状態（.e500state）は読み込み、ROM（.rom）は開き、ほかは「プログラム読込」へ。</summary>
+    /// <param name="path">落としたファイル。</param>
+    /// <returns>終わったら完了する。</returns>
+    internal Task Drop(string path) {
+        string name = Path.GetFileName(path);
+        return Path.GetExtension(path).ToLowerInvariant() switch {
+            ".e500state" => Try(() => {
+                LoadStateFile(path);
+                Notify(L.T("状態を読み込みました: ", "Loaded the state ") + name);
+                return Task.CompletedTask;
+            }),
+            ".rom" => Try(() => {
+                OpenRomFile(path);
+                Notify(L.T("ROM を開きました: ", "Opened the ROM ") + name);
+                return Task.CompletedTask;
+            }),
+            _ => Load(path, settings.LoadRun)
+        };
+    }
+    /// <summary>「プログラム読込」で初めに見せるフォルダ：最後に開いたフォルダ（なければ CE-140F のフォルダ）。</summary>
+    string LoadFolder => Directory.Exists(settings.LoadFolder) ? settings.LoadFolder : settings.DiskFolder;
     /// <summary>BASIC か機械語のファイルを選んで読み込む（「プログラム読込」）。</summary>
     /// <remarks>
     /// Windows ではファイルを選ぶウィンドウに「読み込んだら実行する」のチェックボックスを置き、ほかのシステムではファイルを選んだ
@@ -745,27 +794,27 @@ internal sealed partial class MainWindow : Window
         if (OperatingSystem.IsWindows() && TryGetPlatformHandle() is { } handle) {
             bool check = settings.LoadRun;
             (string Name, string Pattern)[] filters = [
-                (L.T("BASIC・機械語・テープ (*.bas;*.bin;*.txt;*.e500;*.wav)", "BASIC, machine code and tapes (*.bas;*.bin;*.txt;*.e500;*.wav)"),
-                    "*.bas;*.bin;*.txt;*.e500;*.wav"),
+                (L.T("BASIC・機械語・テープ (*.bas;*.bin;*.txt;*.hex;*.ihx;*.e500;*.wav)", "BASIC, machine code and tapes (*.bas;*.bin;*.txt;*.hex;*.ihx;*.e500;*.wav)"),
+                    "*.bas;*.bin;*.txt;*.hex;*.ihx;*.e500;*.wav"),
                 (L.T("すべてのファイル", "All files"), "*.*")];
             string checkText = L.T(
-                "読み込んだら実行する（BAS は RUN、BIN は CALL）",
-                "Run after loading (RUN for a BAS, CALL for a BIN)");
-            string? picked = FileDialogs.OpenWithCheck(handle.Handle, filters, settings.DiskFolder, checkText, ref check);
-            RememberLoadRun(check);
+                "読み込んだら実行する（BASIC は RUN、機械語は CALL。「設定」で選べます）",
+                "Run after loading (RUN for BASIC, CALL for machine code; see Settings)");
+            string? picked = FileDialogs.OpenWithCheck(handle.Handle, filters, LoadFolder, checkText, ref check);
+            RememberLoad(check, picked);
             if (picked is not null)
                 await Load(picked, check);
             return;
         }
-        var programs = Ui.Type(L.T("BASIC・機械語・テープ", "BASIC, machine code and tapes"), "*.bas", "*.bin", "*.txt", "*.e500", "*.wav");
-        if (await Ui.OpenFile(this, settings.DiskFolder, programs) is not string path)
+        var programs = Ui.Type(L.T("BASIC・機械語・テープ", "BASIC, machine code and tapes"), "*.bas", "*.bin", "*.txt", "*.hex", "*.ihx", "*.e500", "*.wav");
+        if (await Ui.OpenFile(this, LoadFolder, programs) is not string path)
             return;
         // Elsewhere the system's own file window has no room for the check box, so it is asked about after
         // (a BAS is RUN, a BIN is CALLed where ProgramLoader finds it, as in the Windows program).
         string name = Path.GetFileName(path);
         string question = L.T($"{name} を読み込んだあと、実行しますか？", $"Run {name} after loading it?");
         bool run = await Ask.YesNo(this, question, L.T("プログラム読込", "Load program"));
-        RememberLoadRun(run);
+        RememberLoad(run, path);
         await Load(path, run);
     });
     /// <summary>RAM にある BASIC のプログラムを、テキストのファイルに保存する（「BASIC保存」）。</summary>
@@ -794,13 +843,17 @@ internal sealed partial class MainWindow : Window
                 $"プログラムを保存しました: {path}。知らないキーワード {lost} 個を「?」にしました。",
                 $"Saved the program: {path}. {lost} unknown keywords became \"?\"."));
     });
-    /// <summary>「読み込んだら実行する」の選択が変わっていれば、設定に残す。</summary>
+    /// <summary>「読み込んだら実行する」の選択と、開いたフォルダが変わっていれば、設定に残す。</summary>
     /// <param name="run">読み込んだあと実行するか。</param>
-    void RememberLoadRun(bool run) {
-        if (run == settings.LoadRun)
+    /// <param name="path">選んだファイル（選ばなかったら null）。</param>
+    void RememberLoad(bool run, string? path) {
+        string folder = path is null ? settings.LoadFolder : Path.GetDirectoryName(path) ?? "";
+        if (run == settings.LoadRun && folder == settings.LoadFolder)
             return;
+        CloseSettings();
         settings = settings with {
-            LoadRun = run
+            LoadRun = run,
+            LoadFolder = folder
         };
         SaveSettings();
     }
@@ -808,7 +861,10 @@ internal sealed partial class MainWindow : Window
     /// <param name="path">読み込むファイル。</param>
     /// <param name="run">読み込んだあと実行するか（BAS は RUN、BIN は CALL）。</param>
     /// <returns>処理が終わると完了するタスク（失敗はメッセージで見せる）。</returns>
-    Task Load(string path, bool run) => Try(async () => Notify(await loader.Load(path, run)));
+    Task Load(string path, bool run) => Try(async () => {
+        loader.Kinds = settings.LoadKinds;
+        Notify(await loader.Load(path, run));
+    });
     /// <summary>ファイルを選ぶウィンドウに出す状態ファイルの種類（*.e500state）。</summary>
     static FilePickerFileType StateType => Ui.Type(L.T("PC-E500シリーズ state", "PC-E500 series state"), "*.e500state");
     /// <summary>ファイルを選ぶウィンドウに出す、機械語と BASIC のファイルの種類（*.e500。<see cref="ProgramPackage"/>）。</summary>
@@ -852,10 +908,7 @@ internal sealed partial class MainWindow : Window
         if (core is null)
             return;
         ReleaseKeys();
-        // A tape being played holds a load off; it is taken out once a file is chosen.
-        // 流しているテープは読み込みを止めるので、ファイルを選んだあとで取り出す。
-        if (!core.CanLoad && !cassette.TapePlaying)
-            throw new InvalidOperationException(Core.CannotLoad);
+        CheckCanLoad(core);
         if (await Ui.OpenFile(this, null, Ui.Type(L.T("状態・.e500", "States and .e500"), "*.e500state", "*.e500"),
                 StateType, PackageType) is not string path)
             return;
@@ -863,20 +916,41 @@ internal sealed partial class MainWindow : Window
             await Load(path, settings.LoadRun);
             return;
         }
+        LoadStateFile(path);
+    });
+    // A tape being played holds a load off; it is taken out once a file is chosen.
+    // 流しているテープは読み込みを止めるので、ファイルを選んだあとで取り出す。
+    /// <summary>今、状態を読み込めるか確かめる（流しているテープは、読み込むときに取り出すので数えない）。</summary>
+    /// <param name="core">本体。</param>
+    /// <exception cref="InvalidOperationException">読み込めないとき。</exception>
+    void CheckCanLoad(Core core) {
+        if (!core.CanLoad && !cassette.TapePlaying)
+            throw new InvalidOperationException(Core.CannotLoad);
+    }
+    /// <summary>状態のファイル（.e500state）を読み込む。</summary>
+    /// <param name="path">状態のファイル。</param>
+    /// <exception cref="InvalidOperationException">ROM がないか、今は読み込めないとき。</exception>
+    void LoadStateFile(string path) {
+        if (core is null)
+            throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
+        ReleaseKeys();
+        CheckCanLoad(core);
         cassette.Eject(core);
         SavePersistent();
         core.Load(path);
         fault = false;
         if (settings.InternalKB != core.InternalKB) {
+            CloseSettings();
             settings = settings with {
                 InternalKB = core.InternalKB
             };
             SaveSettings();
         }
         audio.Flush();
+        drawnCore = null;
         surface.Redraw();
         Draw();
-    });
+    }
 
     // --- Windows -------------------------------------------------------------------
     // Modeless, one of each: opened again, it comes to the front.
@@ -902,6 +976,16 @@ internal sealed partial class MainWindow : Window
     }
     /// <summary>「設定」のウィンドウを開き、適用したら <see cref="ApplySettings"/> で設定を変える。</summary>
     /// <remarks>適用に失敗したときは、そのウィンドウの上でメッセージを見せ、Apply が false を返す（ウィンドウは閉じない）。</remarks>
+    // The settings window holds a copy of the settings, and "Apply" writes the whole of it back: one changed
+    // elsewhere (mute, always on top, "Run after loading", the RAM of a loaded state) closes it, so that a
+    // stale copy is never applied.
+    // 設定のウィンドウは開いたときの写しを持ち、「適用」で全部を書き戻す。ほかの所で設定を変えたとき（消音、手前に表示、
+    // 「読み込んだら実行する」、読み込んだ状態の RAM の容量）は閉じる（古い写しを適用しない）。
+    /// <summary>設定のウィンドウが開いていれば閉じる。</summary>
+    void CloseSettings() {
+        if (windows.TryGetValue("settings", out var open))
+            open.Close();
+    }
     void ShowSettings() {
         string ramFolder = Path.Combine(root, "ram");
         Directory.CreateDirectory(ramFolder);
@@ -1288,6 +1372,40 @@ internal sealed partial class MainWindow : Window
         if (core is not null && !testing)
             writer.WriteNow(PersistentItems());
     }
+    /// <summary>読めないファイルを別名（.bad-日時）にする。</summary>
+    /// <param name="file">ファイル。</param>
+    /// <returns>残した名前を知らせる文（先頭に改行）。別名にできなければ ""。</returns>
+    static string SetAside(string file) {
+        string aside = file + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        try {
+            File.Move(file, aside, true);
+        } catch (Exception) { return ""; }
+        return L.T(
+            $"\n元のファイルは {Path.GetFileName(aside)} として残しました。",
+            $"\nThe file was kept as {Path.GetFileName(aside)}.");
+    }
+    // Left in place, a RAM file that cannot be read would stop this ROM from opening at every start; the machine
+    // starts without it. If it cannot be moved, nothing changes: the autosave would write over it.
+    // 読めない RAM のファイルをそのままにすると、この ROM が毎回開けない。別名で残し、それなしで起動する。
+    // 別名にできなければ開かない（自動保存が上書きするため）。
+    /// <summary>保存した内蔵 RAM を本体に読む。読めないファイルは別名で残す。</summary>
+    /// <param name="next">読み込む先の本体（まだ使っていないもの）。</param>
+    /// <param name="directory">RAM のファイルのフォルダ。</param>
+    /// <returns>知らせる文（読めたら null）。</returns>
+    /// <exception cref="IOException">読めず、別名にもできないとき（<see cref="Core.MemoryFiles"/> の例外のまま）。</exception>
+    internal static string? RestoreMemory(Core next, string directory) {
+        try {
+            next.MemoryFiles(directory, true);
+            return null;
+        } catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) {
+            string kept = SetAside(next.InternalFile(directory));
+            if (kept.Length == 0)
+                throw;
+            return L.T(
+                "保存RAMを読めなかったため、RAMを初期化して起動します。\n",
+                "Could not read the saved RAM, starting with a cleared RAM.\n") + ex.Message + kept;
+        }
+    }
     /// <summary>ROM を開いて本体を作り直す。今の本体があれば、その RAM と状態を先に保存する。</summary>
     /// <remarks>
     /// 新しい本体を作れないとき（ROM が読めないなど）は例外を出し、今の本体はそのまま。そのほか、CE-140F をつなげない
@@ -1305,9 +1423,10 @@ internal sealed partial class MainWindow : Window
             cassette.Eject(core);
         }
         Core next = new(path, settings.InternalKB, settings.CardPath.Length > 0 ? settings.CardPath : null);
+        var problems = new List<string>();
         try {
-            if (restore)
-                next.MemoryFiles(MemoryDirectory(next), true);
+            if (restore && RestoreMemory(next, MemoryDirectory(next)) is { } broken)
+                problems.Add(broken);
         } catch { next.Dispose(); throw; }
         core?.Dispose();
         core = next;
@@ -1350,10 +1469,11 @@ internal sealed partial class MainWindow : Window
                 try {
                     core.Load(snapshot, sameCard: true);
                 } catch (Exception ex) {
-                    string fallback = L.T(
+                    // Kept under another name first: the autosave would write over it within seconds.
+                    // 先に別名で残す（自動保存が数秒で上書きする）。
+                    problems.Add(L.T(
                         "状態を復元できなかったため、保存RAMから起動します。\n",
-                        "Could not restore the snapshot, starting from the saved RAM.\n");
-                    _ = Ask.Message(this, fallback + ex.Message);
+                        "Could not restore the snapshot, starting from the saved RAM.\n") + ex.Message + SetAside(snapshot));
                 }
         }
         core.Run(1024000);
@@ -1369,8 +1489,10 @@ internal sealed partial class MainWindow : Window
             string unplugged = L.T(
                 "CE-140Fを接続できないため、外した状態で続けます。\n",
                 "The CE-140F could not be connected, and stays disconnected.\n");
-            _ = Ask.Message(this, unplugged + mount.Message);
+            problems.Add(unplugged + mount.Message);
         }
+        if (problems.Count > 0)
+            _ = Ask.Message(this, string.Join("\n\n", problems));
     }
     /// <summary>画面の書き換えごとに本体を進めて描く（ウィンドウが見えている間、続ける）。</summary>
     /// <remarks>ウィンドウが見えなくなったら止まる。<see cref="StartUp"/> が1回呼ぶ。</remarks>
@@ -1456,7 +1578,14 @@ internal sealed partial class MainWindow : Window
         if (core is null)
             return;
         var file = cassette.Tick(core, name => Notify(L.T($"テープ {name} を最後まで流しました。", $"Tape {name} played to its end.")));
-        if (file is not null && !askingTape)
+        if (file is null)
+            return;
+        string name = file.Name.Length > 0 ? file.Name : "TAPE";
+        if (askingTape)
+            Notify(L.T(
+                $"保存先を聞いている間に録音したテープ（{name}）は保存しませんでした。",
+                $"The tape recorded while asking where to save ({name}) was not saved."));
+        else
             _ = SaveTape(file);
     }
     /// <summary>CSAVE などで録音したファイルを、保存先を聞いて WAV にする。</summary>
@@ -1516,9 +1645,14 @@ internal sealed partial class MainWindow : Window
     void Draw() {
         frameAt = clock.Elapsed.TotalSeconds;
         frames++;
-        if (core is not null) {
+        // Read again only when the machine has run since (not while paused, or by Apply in Settings): with nothing
+        // run, a grey made by blinking would read as solid.
+        // 前に読んでから本体が進んだときだけ読み直す（一時停止中や設定の適用では読まない。何も動いていないと、点滅の灰色が点か消になる）。
+        if (core is not null && (core != drawnCore || core.Cycles != drawnCycles)) {
+            drawnCore = core;
+            drawnCycles = core.Cycles;
             core.Refresh();
-            settling = surface.UpdateLcd();
+            surface.UpdateLcd();
         }
         if (recorder is not null && !recordBusy)
             Record(recorder);
@@ -1721,6 +1855,7 @@ internal sealed partial class MainWindow : Window
         if (pad is not null) {
             string padTip = (padDevice is not null
                     ? padDevice.Name + L.T($"\nプリセット: {padConfig.Current.Name}", $"\nPreset: {padConfig.Current.Name}")
+                    : GamePad.Denied ? L.T("コントローラーを読む権限がありません", "No permission to read the controller")
                     : L.T("コントローラーが見つかりません", "No controller found"))
                 + L.T("\n押すと「コントローラー」を開きます", "\nClick to open the Controller window");
             fields.Add(new(Icons.Game, pad, Click: ShowPad, Tip: padTip,
@@ -1734,6 +1869,7 @@ internal sealed partial class MainWindow : Window
     }
     /// <summary>消音を切り替えて、設定に残す。</summary>
     void ToggleMute() {
+        CloseSettings();
         settings = settings with {
             Muted = !settings.Muted
         };

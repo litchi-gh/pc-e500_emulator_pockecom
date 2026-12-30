@@ -9,6 +9,7 @@
 - Snapshots cannot be saved or loaded during a CE-140F transfer or with a file OPEN; `CLOSE` first. RAM autosave continues. Virtual disk files are not part of snapshots.
 - "All Reset" saves the previous state to `state/before-reset-<date>.e500state` first. The RAM card is kept.
 - Files are hash-checked and replaced atomically from a temporary file. The ROM itself is not stored.
+- If an autosaved internal RAM or state file, the settings or the controller file is damaged and cannot be read, it is kept with `.bad-date` added to its name, and the emulator starts without it and tells you. If `settings.json` cannot be opened (another program has it open, say), the emulator starts with the default settings and saves no settings until it is closed; the file is left as it is.
 - The state file is version 4 (holding `E500ST05`, which records the ROM's size and checksum, so another ROM's state is refused); version 3 (`E500ST04`) from 0.0.4 and versions 1 and 2 (`E500ST01`, `E500ST02`) up to 0.0.3 still load. A file from a newer emulator does not load in an older one, which says so from 0.0.4 on. Not compatible with other emulators.
 
 ## The data folder

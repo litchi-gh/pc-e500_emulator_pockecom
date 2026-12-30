@@ -79,7 +79,7 @@ Printed:
 - `--input` answers `INPUT`. Several answers are separated by `\n` (`--input "3\n5"`).
 - Only the last four lines stay on the LCD. **Use `LPRINT` for long output**: what the CE-126P printed is shown as it is.
 - `-` for the file reads standard input; `--program "10 PRINT 1\n20 PRINT 2"` gives the text itself.
-- BASIC text (UTF-8), the form the machine saves, and BINs with the `SAVE M` header are read. A BIN is loaded, not run.
+- BASIC text (UTF-8 or Shift_JIS), the form the machine saves, BINs with the `SAVE M` header and Intel HEX files are read. A BIN or HEX is loaded, not run.
 - `--seconds` sets how long to wait for the end (60 seconds).
 
 ### Go on from before: --state

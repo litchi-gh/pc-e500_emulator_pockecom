@@ -35,6 +35,9 @@
   <ItemGroup>
     <Compile Include="../shared/*.cs" LinkBase="shared" />
     <Compile Include="../ui/*.cs" LinkBase="ui" />
+    <!-- The machine out of sight that makes tokens of a BASIC text (ProgramLoader.Compile).
+         BASIC のテキストを中間コードにする、見えない本体（ProgramLoader.Compile）。 -->
+    <Compile Include="../cli/Session.cs;../cli/Png.cs" LinkBase="cli" />
     <EmbeddedResource Include="pc-e500.png" LogicalName="pc-e500.png" />
     <None Include="$(CoreFile)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>

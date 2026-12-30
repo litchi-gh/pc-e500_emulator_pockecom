@@ -1,8 +1,12 @@
 # 8. Settings and sound
 
-Settings is split into Display, Machine, CE-140F, Cassette, and Sound, power and more. It covers the UI language, the theme (as the system, light or dark; a new language or theme restarts the emulator when applied), the appearance (automatic, or one of nine models), internal RAM size, RAM card creation/attach/detach, CE-140F connection, folder and write protection, whether CLOAD is typed after loading a WAV ([chapter 10](10_PROGRAMS.md#cassette-csave-cload)), volume and mute, the auto power off, and always on top. With "Always on top" ticked, the main window is never hidden under other windows (the right-click menu switches it too).
+Settings is split into Display, Machine, CE-140F, Load program, Cassette, and Sound, power and more. It covers the UI language, the theme (as the system, light or dark; a new language or theme restarts the emulator when applied), the appearance (automatic, or one of nine models), internal RAM size, RAM card creation/attach/detach, CE-140F connection, folder and write protection, whether CLOAD is typed after loading a WAV ([chapter 10](10_PROGRAMS.md#cassette-csave-cload)), whether a loaded program is run (below), volume and mute, the auto power off, and always on top. With "Always on top" ticked, the main window is never hidden under other windows (the right-click menu switches it too).
 
 With "Auto power off" cleared, the machine no longer switches itself off when left without a key (the real one does after about 11 minutes): once a second of the machine's time, the count the ROM runs down is put back to its start, as a key press does.
+
+Load program sets what "Run after loading" does: whether BASIC is RUN, whether machine code is CALLed, and whether you are asked first when the address to CALL is a guess (all on by default). [Chapter 10](10_PROGRAMS.md#loading-a-file-load-program-drag-and-drop) tells how files load.
+
+An open Settings window closes when a setting is changed elsewhere (mute, "Always on top", loading a state of another RAM size and so on), so that Apply does not put old values back.
 
 Display covers the LCD look, its contrast, the LCD afterimage ([chapter 7](07_WINDOW.md)) and the window view. By default the LCD scales its dots without gaps (Standard); "Real" leaves a little space between them, as on the real LCD. The contrast works like the real unit's dial, on the dots and the legends together: lower hides the legends that are off, higher shows the dots and legends that are off, and at 100 the whole glass is black.
 

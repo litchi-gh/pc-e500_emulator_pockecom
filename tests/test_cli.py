@@ -474,6 +474,70 @@ class Scripts(Folder):
             self.assertIn('no program', self.script(f'program{saved} --to "{kept}"\n'))
         self.assertEqual(kept.read_text(encoding='utf-8'), 'MY COPY\n')
 
+    # BASIC のテキストの文字コード：UTF-8、Shift_JIS、両方に読めるもの、本体にない文字、テキストでない中身。
+    def test_program_encodings(self):
+        for data, note in (
+            ('\ufeff10 REM ﾊﾛｰ\n\n20 PRINT 1\n'.encode('utf-8'), False),
+            ('10 REM ﾊﾛｰ\r20 PRINT 1\r\x1a30 X'.encode('cp932'), False),
+            ('10 REM ﾃｷ\n20 PRINT 1\n'.encode('cp932'), True),
+        ):
+            (self.dir / 'e.bas').write_bytes(data)
+            out = self.script(f'load "{self.path("e.bas")}"\nprogram\n')
+            self.assertIn('10 REM ' + ('ﾃｷ' if note else 'ﾊﾛｰ'), out)
+            self.assertIn('20 PRINT 1', out)
+            self.assertNotIn('30 ', out)
+            self.assertEqual('read as Shift_JIS' in out, note)
+        for data, why in (
+            ('10 PRINT 1\n20 REM é漢\n'.encode('utf-8'), 'Line 2 has é'),
+            (b'10 REM \x00\n', 'not text'),
+            (b'PRINT 1\n', 'no line number'),
+        ):
+            (self.dir / 'e.bas').write_bytes(data)
+            self.assertIn(why, self.script(f'load "{self.path("e.bas")}"\n', code=1))
+
+    # 長いテキストは分けて変換してつなぐ。1 回の LOAD と同じになり、順でない行は ROM が並べ、エラーはいちばん前のものが出る。
+    def test_long_program(self):
+        lines = [f'{n} A{n}=A+{n}:PRINT "{n}":GOTO {n + 1}' if n % 3 else f'{n} A=1' for n in range(1, 601)]
+        def load(text, code=0):
+            (self.dir / 'l.bas').write_text('\n'.join(text) + '\n', encoding='utf-8')
+            return self.script(f'load "{self.path("l.bas")}"\nprogram --to "{self.path("back.bas")}"\n', code=code)
+        load(lines)
+        whole = (self.dir / 'back.bas').read_text(encoding='utf-8').split('\n')
+        self.assertEqual([l.replace(' ', '') for l in whole if l], [l.replace(' ', '') for l in lines])
+        load(lines[300:] + lines[:300])
+        self.assertEqual((self.dir / 'back.bas').read_text(encoding='utf-8').split('\n'), whole)
+        bad = lines[:]
+        bad[200] = '201 A="' + 'X' * 300
+        self.assertIn('overflow', load(bad, code=1))
+
+    # Intel HEX：64KB の境をまたぐ書き出し、読み戻し（離れた塊の間は変えない）、実行アドレス、壊れたもの。
+    def test_intel_hex(self):
+        out_hex, code = self.dir / 'm.hex', bytes([0x08, 0x05, 0xA8, 0x00, 0xE1, 0x0B, 0x07])
+        self.script(
+            f'poke AFFF8 "{" ".join(f"{i:02X}" for i in range(20))}"\nsave-bin "{out_hex}" AFFF8 14\n', '--ram', '128'
+        )
+        lines = out_hex.read_text().split()
+        self.assertEqual(
+            [line[:9] for line in lines], [':02000004', ':08FFF800', ':02000004', ':0C000000', ':00000001']
+        )
+        out = self.script(f'load-bin "{out_hex}"\nmemory AFFF8 16\n', '--ram', '128')
+        self.assertIn('AFFF8: ' + ' '.join(f'{i:02X}' for i in range(16)), out)
+
+        def record(at, kind, data):
+            body = bytes([len(data), at >> 8, at & 255, kind]) + data
+            return ':' + (body + bytes([-sum(body) & 255])).hex() + '\r'
+
+        high = record(0, 4, b'\x00\x0b')
+        out_hex.write_text(
+            high + record(0xE000, 0, code) + record(0xE010, 0, b'\x77') + record(0, 5, b'\x00\x0b\xe0\x00') + record(0, 1, b'')
+        )
+        out = self.script(f'reserve 1C00\npoke BE008 55\nrun "{out_hex}"\nmemory BE100 1\nmemory BE008 9\n')
+        self.assertIn('Ran it with CALL &HBE000', out)
+        self.assertIn('BE100: 05', out)
+        self.assertRegex(out, r'BE008: 55 (?!77).* 77\n')
+        out_hex.write_text(':0100000001FF\n')
+        self.assertIn('checksum', self.script(f'load-bin "{out_hex}"\n', code=1))
+
     # 機械語の BIN の読み込み（機械語エリアの確保、使用中や RAM のない番地の拒否）、load-bin と save-bin。
     def test_machine_code(self):
         # MV A,5 / MV [BE100],A / RETF at BE000.

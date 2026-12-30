@@ -21,6 +21,12 @@ The kernel's joysticks (`/dev/input/js0` and so on) are read. After plugging a p
 ls -l /dev/input/js*   # is the pad seen?
 ```
 
+When it says "No permission to read the controller", add the user to the `input` group and log in again.
+
+```sh
+sudo usermod -aG input $USER
+```
+
 ---
 
 [← 12. CE-126P (printer)](12_CE-126P.md) ｜ [Contents](../README_en.md) ｜ [14. Debugger and the machine-code area →](14_DEBUGGER.md)

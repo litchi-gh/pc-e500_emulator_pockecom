@@ -790,6 +790,15 @@ internal sealed class Core : IDisposable
         var json = JsonSerializer.SerializeToUtf8Bytes(new SavedState(CurrentVersion, romHash, dataHash, data));
         return AtomicFile.Write(path, json);
     }
+    /// <summary>状態を読み込むかリセットするたびに増える数（変わっていれば、同じ Core でも前とは別の本体）。</summary>
+    internal int Generation {
+        get; private set;
+    }
+    /// <summary>RESET の穴を押す（メモリは残る）。</summary>
+    internal void Reset() {
+        Native.e500_reset(Handle, 0);
+        Generation++;
+    }
     /// <summary>状態を読み込む。RAM カードはファイルの中身のまま使い、スナップショットからは戻さない。</summary>
     /// <param name="path">状態保存ファイル</param>
     /// <param name="sameCard">スナップショットの中のカードが今のカードと同じ中身のときだけ読む（自動保存の復元）</param>
@@ -859,6 +868,7 @@ internal sealed class Core : IDisposable
         }
         if (card is not null)
             Native.e500_memory(Handle, 1, card, card.Length, 1);
+        Generation++;
         Refresh();
     }
     /// <summary>状態ファイルが壊れているか、別の ROM のものだったときのメッセージ。</summary>

@@ -2,7 +2,7 @@
 namespace PokeCom;
 
 /// <summary>
-/// 「プログラム読込」：BAS・BIN のファイルを本体に読み込み、WAV はカセットのテープとして入れる。機械語エリアの確保も行う。
+/// 「プログラム読込」：BASIC と機械語（BIN・Intel HEX）のファイルを本体に読み込み、WAV はカセットのテープとして入れる。機械語エリアの確保も行う。
 /// </summary>
 /// <param name="getCore">今の本体（なければ null）</param>
 /// <param name="input">キー入力</param>
@@ -11,6 +11,7 @@ namespace PokeCom;
 /// <param name="notify">メッセージを知らせる</param>
 /// <param name="refreshed">メモリを書き換えたあと、画面を更新する</param>
 /// <param name="ask">はい・いいえを聞く（タイトル、質問、取り消しも選べるか）</param>
+/// <param name="askText">1 行を聞く（タイトル、質問、初めの値。やめたら null）</param>
 /// <param name="cassette">本体のカセット（WAV をテープとして入れる）</param>
 /// <param name="tapeAuto">WAV を入れたあと、CLOAD（CLOAD M）を打つか</param>
 /// <remarks>
@@ -25,6 +26,7 @@ internal sealed class ProgramLoader(
     Action<string> notify,
     Action refreshed,
     Func<string, string, bool, Task<ProgramLoader.Answer>> ask,
+    Func<string, string, string, Task<string?>> askText,
     Cassette cassette,
     Func<bool> tapeAuto)
 {
@@ -33,6 +35,38 @@ internal sealed class ProgramLoader(
     internal enum Answer
     {
         Yes, No, Cancel
+    }
+    /// <summary>「読み込んだら実行する」ときの、種類ごとの動作（「設定」）。</summary>
+    /// <param name="Basic">BASIC のプログラムは RUN する</param>
+    /// <param name="Code">機械語は CALL する</param>
+    /// <param name="AskGuessedCall">CALL する番地が推定なら、先に聞く</param>
+    internal readonly record struct RunKinds(bool Basic, bool Code, bool AskGuessedCall);
+    /// <summary>今の種類ごとの動作（読み込む前に MainWindow が設定から入れる）。</summary>
+    internal RunKinds Kinds {
+        get; set;
+    } = new(true, true, true);
+    // A question is answered, or a program made into tokens, while the machine may change (a ROM or a state
+    // dropped on the window meanwhile): what was settled about that machine is not done to the next one.
+    // 質問に答えるあいだや BASIC を中間コードにするあいだに、本体が替わることがある（ウィンドウに ROM や状態を落とすなど）。
+    // 前の本体について決めたことは、次の本体にはしない。
+    /// <summary>読み込みを始めたときの <see cref="Core.Generation"/>。</summary>
+    int generation;
+    /// <summary>読み込みの途中か（質問の答えや変換を待っている間も）。</summary>
+    bool loading;
+    /// <summary>読み込みを始めたときと同じ本体か確かめる。</summary>
+    /// <param name="core">読み込みを始めたときの本体。</param>
+    /// <exception cref="OperationCanceledException">本体が替わったとき。</exception>
+    void CheckSame(Core core) {
+        if (!ReferenceEquals(getCore(), core) || core.Generation != generation)
+            throw new OperationCanceledException(L.T(
+                "本体が替わった（ROM の切り替え、状態の読み込み、リセット）ので、読み込みをやめました。",
+                "The machine changed (another ROM, a state loaded, a reset), so loading was cancelled."));
+    }
+    /// <summary>はい・いいえを聞く（答えるあいだに本体が替わったら、読み込みをやめる）。</summary>
+    async Task<Answer> AskAbout(Core core, string title, string question, bool cancel) {
+        var answer = await ask(title, question, cancel);
+        CheckSame(core);
+        return answer;
     }
     /// <summary>本体の CPU のクロック（Hz）。確保のあと BASIC キーを押すまで待つ長さ（1秒）に使う。</summary>
     const int CpuHz = 768000;
@@ -121,11 +155,11 @@ internal sealed class ProgramLoader(
                 $" No run address is given; the address to CALL looks like {entry.Address:X5}h ({entry.Source}{EntryFinder.Others(entry)}).");
         if (!run)
             return (null, where);
-        if (!entry.Sure) {
+        if (!entry.Sure && Kinds.AskGuessedCall) {
             string question = L.T(
                 $"{name} には実行アドレスが書かれていません。\n\nCALL する番地は {entry.Address:X5}h のようです（{entry.Source}{EntryFinder.Others(entry)}）。\n\nCALL &H{entry.Address:X5} で実行しますか？",
                 $"{name} gives no run address.\n\nThe address to CALL looks like {entry.Address:X5}h ({entry.Source}{EntryFinder.Others(entry)}).\n\nRun it with CALL &H{entry.Address:X5}?");
-            if (await ask(RunAddressTitle, question, false) != Answer.Yes)
+            if (await AskAbout(core, RunAddressTitle, question, false) != Answer.Yes)
                 return (null, where);
         }
         if (!CanCall(core))
@@ -204,7 +238,7 @@ internal sealed class ProgramLoader(
             string reserve = inUse + L.T(
                 $"\n\n機械語エリアを {size:X}h バイト（{start:X5}〜BFBFF）確保してから読み込みますか？",
                 $"\n\nReserve {size:X}h bytes ({start:X5}-BFBFF) for machine code first, then load?");
-            var yes = await ask(MachineCodeTitle, reserve, false);
+            var yes = await AskAbout(core, MachineCodeTitle, reserve, false);
             if (yes != Answer.Yes)
                 throw new OperationCanceledException(Cancelled);
             Reserve(size);
@@ -224,7 +258,7 @@ internal sealed class ProgramLoader(
                 tooLarge
                     ? "\n\nThere is not enough free RAM to reserve that much. Load it as it is?"
                     : "\n\nReserving needs BASIC's RUN or PRO prompt. Load it as it is?");
-        var answer = await ask(MachineCodeTitle, question, canReserve);
+        var answer = await AskAbout(core, MachineCodeTitle, question, canReserve);
         if (answer == Answer.Cancel || (!canReserve && answer == Answer.No))
             throw new OperationCanceledException(Cancelled);
         if (!canReserve || answer != Answer.Yes)
@@ -344,32 +378,11 @@ internal sealed class ProgramLoader(
     static string ProgramRunningOnLoad => L.T(
         "プログラムの実行中です。BRK（Esc）で止めてから読み込んでください。",
         "A program is running. Stop it with BRK (Esc) first.");
-    // A machine-code file with the SAVE M header goes straight into memory at the
-    // address the header gives, in any mode. Anything else is a BASIC program,
-    // text or the machine's own tokenised form: the ROM reads either from the
-    // CE-140F, so the file is put in the drive's folder (under a name the drive
-    // takes) and LOAD "X:..." is typed, as the user would.
-    // SAVE M のヘッダーがある機械語は、ヘッダーのアドレスへそのまま書く（どのモードでも）。ほかは BASIC のプログラム
-    //（テキストでも中間コードでも ROM が読む）として、CE-140F のフォルダに置き、LOAD "X:..." を打つ。
-    /// <summary>BAS・BIN のファイルを本体に読み込む。</summary>
-    /// <param name="path">読み込むファイル</param>
-    /// <param name="run">BAS なら読み込んだあと実行する（LOAD "X:...",R）</param>
-    /// <returns>結果のメッセージ</returns>
-    /// <remarks>
-    /// SAVE M のヘッダーのある機械語はそのアドレスへ書き、本体が保存した形の BASIC は RAM に直接入れ、
-    /// ほかの BAS は CE-140F のフォルダに置いて LOAD を打つ。UI のスレッドから呼ぶ。
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">
-    /// 本体がない、一時停止中、前の読み込みのキー入力が残っている、プログラムの実行中、CE-140F がない、BASIC の入力待ちでないとき。
-    /// </exception>
-    /// <exception cref="FileNotFoundException">ファイルがないとき。</exception>
-    /// <exception cref="InvalidDataException">
-    /// 1MB を超えるとき、ヘッダーのない BIN、書く範囲が RAM にないか使用中の所に重なるとき。
-    /// </exception>
-    /// <exception cref="OperationCanceledException">機械語エリアの質問で読み込みをやめたとき。</exception>
-    internal async Task<string> Load(string path, bool run) {
-        if (getCore() is not { } core)
-            throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
+    /// <summary>読み込みについての質問のタイトル。</summary>
+    static string LoadTitle => L.T("プログラム読込", "Load program");
+    /// <summary>今、読み込めるか確かめる。</summary>
+    /// <exception cref="InvalidOperationException">一時停止中、または前の読み込みのキー入力が残っているとき。</exception>
+    void CheckReady() {
         if (paused())
             throw new InvalidOperationException(L.T(
                 "一時停止を解除してから読み込んでください。",
@@ -380,6 +393,50 @@ internal sealed class ProgramLoader(
             throw new InvalidOperationException(L.T(
                 "前の読み込み（キー入力）が終わってから読み込んでください。",
                 "Wait for the last load (keys still being typed) to finish."));
+    }
+    // Machine code (a SAVE M header, Intel HEX, or a BIN whose address is asked for) goes straight into memory,
+    // in any mode. A BASIC program goes straight into RAM in the machine's own form: a text is made into it by
+    // the ROM's own LOAD, on a machine out of sight (Session.Compile). Should the RAM be laid out as this does not know,
+    // the ROM reads it from the CE-140F: it is put in the drive's folder and LOAD "X:..." is typed.
+    // 機械語（SAVE M のヘッダー付き、Intel HEX、番地を聞く BIN）は、そのままメモリに書く（どのモードでも）。
+    // BASIC のプログラムは本体の形で RAM に直接入れる。テキストは、見えない本体の ROM の LOAD でその形にする（Session.Compile）。
+    // RAM の並びが想定と違うときは、CE-140F のフォルダに置いて LOAD "X:..." を打ち、ROM に読ませる。
+    /// <summary>ファイルを本体に読み込む。</summary>
+    /// <param name="path">読み込むファイル</param>
+    /// <param name="run">読み込んだあと実行する（種類ごとの動作は <see cref="Kinds"/>）</param>
+    /// <returns>結果のメッセージ</returns>
+    /// <remarks>
+    /// UI のスレッドから呼ぶ。読み込みは1つずつで、終わる前に呼ぶと例外。
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// 本体がない、一時停止中、前の読み込みが終わっていない、プログラムの実行中、BASIC のエラーで読めないとき。
+    /// </exception>
+    /// <exception cref="ArgumentException">BASIC のテキストとして読めないとき（<see cref="BasicSource.ForLoad"/>）。</exception>
+    /// <exception cref="FileNotFoundException">ファイルがないとき。</exception>
+    /// <exception cref="InvalidDataException">
+    /// 1MB を超えるとき、読み込めない種類のファイル、書く範囲が RAM にないか使用中の所に重なるとき。
+    /// </exception>
+    /// <exception cref="OperationCanceledException">質問で読み込みをやめたとき、待つあいだに本体が替わったとき。</exception>
+    internal async Task<string> Load(string path, bool run) {
+        if (getCore() is not { } core)
+            throw new InvalidOperationException(L.T("ROMが読み込まれていません。", "No ROM is loaded."));
+        CheckReady();
+        if (loading)
+            throw new InvalidOperationException(L.T(
+                "前の読み込みが終わってから読み込んでください。",
+                "Wait for the last load to finish."));
+        loading = true;
+        generation = core.Generation;
+        try {
+            return await LoadFile(core, path, run);
+        } finally { loading = false; }
+    }
+    /// <summary><see cref="Load"/> の中身：ファイルの種類を見分けて読み込む。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="path">読み込むファイル。</param>
+    /// <param name="run">読み込んだあと実行するか。</param>
+    /// <returns>結果のメッセージ。</returns>
+    async Task<string> LoadFile(Core core, string path, bool run) {
         var info = new FileInfo(path);
         if (!info.Exists)
             throw new FileNotFoundException(L.T("ファイルが見つかりません。", "The file was not found."), path);
@@ -390,22 +447,56 @@ internal sealed class ProgramLoader(
                 "1MBを超えるファイルは読み込めません。",
                 "Files larger than 1MB cannot be loaded."));
         byte[] data = File.ReadAllBytes(path);
-        bool bin = string.Equals(info.Extension, ".bin", StringComparison.OrdinalIgnoreCase);
         if (string.Equals(info.Extension, ".e500", StringComparison.OrdinalIgnoreCase))
             return await LoadPackage(core, info.Name, data, run);
+        if (IntelHex.Named(info.Name) || IntelHex.Looks(data))
+            data = IntelHex.ToBin(data, core.Dump);
+        else if (string.Equals(info.Extension, ".bin", StringComparison.OrdinalIgnoreCase)
+            && !BinaryTransfer.TryReadHeader(data, out _, out _)) {
+            if (data.Length == 0)
+                throw new InvalidDataException(L.T("ファイルが空です。", "The file is empty."));
+            if (await AskAddress(core, info.Name, data.Length) is not int address)
+                return Cancelled;
+            data = BinaryTransfer.WithHeader(address, data);
+        }
         if (BinaryTransfer.TryReadHeader(data, out int binStart, out int binLength))
-            return await LoadMachineCode(core, info.Name, data, binStart, binLength, run);
-        // A program the machine saved goes straight into RAM: no LOAD, no CE-140F,
-        // any mode. A layout this does not know, or a text file, goes on to LOAD.
-        // 本体が保存した形のプログラムは RAM に直接入れる（LOAD も CE-140F も使わず、どのモードでも）。
-        if (!bin && BasicImage.IsSaved(data)) {
+            return await LoadMachineCode(core, info.Name, data, binStart, binLength, run && Kinds.Code);
+        run = run && Kinds.Basic;
+        byte[]? saved = BasicImage.IsSaved(data) ? data : null;
+        string note = "";
+        // One the machine saved in a form this does not read (with a password, say) is left to the ROM's LOAD.
+        // 本体が保存した形でも、読めないもの（パスワード付きなど）は ROM の LOAD に任せる。
+        if (saved is null && data is not [0xff, ..]) {
+            byte[] text;
+            try {
+                text = BasicSource.ForLoad(data, out bool guessed);
+                if (guessed)
+                    note = " " + BasicSource.GuessNote;
+            } catch (ArgumentException) when (info.Extension.ToLowerInvariant() is not (".bas" or ".txt")) {
+                throw new InvalidDataException(L.T(
+                    $"{info.Name} は読み込めない種類のファイルです。読み込めるのは、BASIC（.bas・.txt）、機械語（.bin・.hex・.ihx）、機械語と BASIC（.e500）、テープ（.wav）です（状態は .e500state、ROM は .rom を、ウィンドウに落とすか、それぞれのボタンで開いてください）。",
+                    $"{info.Name} is not a kind of file that can be loaded: BASIC (.bas, .txt), machine code (.bin, .hex, .ihx), machine code and BASIC (.e500), or a tape (.wav). (A .e500state state or a .rom ROM can be dropped on the window, or opened with their buttons.)"));
+            }
             if (ProgramRunning(Symbols(core)))
                 throw new InvalidOperationException(ProgramRunningOnLoad);
-            if (BasicImage.Load(core, data)) {
+            notify(L.T($"{info.Name} を読み込んでいます...", $"Loading {info.Name}..."));
+            string rom = core.RomPath;
+            int ram = core.InternalKB;
+            // Only the ROM knows how each of its versions makes tokens of a line. Errors are the ROM's own.
+            // 行を中間コードにする決まりは ROM だけが知っている（版によっても違う）。エラーも ROM のものが出る。
+            saved = await Task.Run(() => Session.Compile(rom, ram, text));
+            CheckSame(core);
+            CheckReady();
+            data = text;
+        }
+        if (saved is not null) {
+            if (ProgramRunning(Symbols(core)))
+                throw new InvalidOperationException(ProgramRunningOnLoad);
+            if (BasicImage.Load(core, saved)) {
                 refreshed();
                 string loaded = L.T(
-                    $"{info.Name} を RAM に直接読み込みました（{data.Length}バイト）。",
-                    $"Loaded {info.Name} straight into RAM ({data.Length} bytes).");
+                    $"{info.Name} を RAM に直接読み込みました（{saved.Length}バイト）。",
+                    $"Loaded {info.Name} straight into RAM ({saved.Length} bytes).") + note;
                 if (!run)
                     return loaded;
                 // RUN is typed at BASIC's prompt only; elsewhere it would be a stray key.
@@ -416,14 +507,33 @@ internal sealed class ProgramLoader(
                 TypeLine("RUN");
                 return L.T(
                     $"{info.Name} を RAM に直接読み込んで実行します。",
-                    $"Loaded {info.Name} straight into RAM and running it.");
+                    $"Loaded {info.Name} straight into RAM and running it.") + note;
             }
         }
-        if (bin)
+        return await LoadThroughDrive(core, info, data, run) + note;
+    }
+    /// <summary>ヘッダーのない BIN を書き込む番地を聞く。</summary>
+    /// <param name="core">本体。</param>
+    /// <param name="name">ファイル名（BE000.bin のように番地だけなら、それを初めの値にする）。</param>
+    /// <param name="length">バイト数。</param>
+    /// <returns>番地。やめたら null。</returns>
+    /// <exception cref="InvalidDataException">16 進の番地でないか、範囲外のとき。</exception>
+    async Task<int?> AskAddress(Core core, string name, int length) {
+        string stem = Path.GetFileNameWithoutExtension(name).ToUpperInvariant();
+        string guess = stem.Length == 5 && stem.All(char.IsAsciiHexDigit) ? stem
+            : MachineCodeArea.Read(core) is { Size: > 0 } area ? area.Start.ToString("X5")
+            : "BE000";
+        string? answer = await askText(LoadTitle, L.T(
+            $"{name}（{length} バイト）には、書き込む番地が書かれていません（SAVE M のヘッダーがありません）。書き込む番地（16 進）",
+            $"{name} ({length} bytes) does not say where it goes (it has no SAVE M header). Address to write it at (hex)"), guess);
+        CheckSame(core);
+        if (answer is null)
+            return null;
+        if (!DebugWindow.TryParse(answer, out int address) || address < 0 || address + length > 0x100000)
             throw new InvalidDataException(L.T(
-                "SAVE M のヘッダーがない BIN は、書き込むアドレスが分かりません。デバッグ（Ctrl+D）の「BIN書込み」でアドレスを指定してください。",
-                "A BIN without the SAVE M header does not say where it goes. Use BIN load in the debugger (Ctrl+D) and give the address."));
-        return await LoadThroughDrive(core, info, data, run);
+                "番地は 00000〜FFFFF の 16 進で入力してください。",
+                "Enter the address in hex, 00000 to FFFFF."));
+        return address;
     }
     // A .e500 (ProgramPackage) is loaded without questions, as the PC-G850 emulator loads a .g850: its BASIC
     // program takes the place of the one in RAM (none in it: the program stays), the machine-code area is
@@ -477,10 +587,10 @@ internal sealed class ProgramLoader(
         byte[]? bin = p.AreaSize > 0 ? BinaryTransfer.WithHeader(p.AreaStart, areaBytes) : null;
         string? command = null, note = "";
         if (p.Basic.Length > 0) {
-            if (run)
+            if (run && Kinds.Basic)
                 command = "RUN";
         } else if (p.Code.Length > 0) {
-            var (call, said) = await RunPlan(core, name, bin!, p.AreaStart, p.Code.Length, run);
+            var (call, said) = await RunPlan(core, name, bin!, p.AreaStart, p.Code.Length, run && Kinds.Code);
             command = call is int c ? CallCommand(c) : null;
             note = said;
         }
@@ -599,8 +709,8 @@ internal sealed class ProgramLoader(
         // A BASIC program goes through the CE-140F, with the machine at its BASIC prompt.
         if ((Native.e500_disk_status(core.Handle) & DiskConnected) == 0)
             throw new InvalidOperationException(L.T(
-                "BAS の読み込みには CE-140F を使います。「設定」で CE-140F を接続してください。",
-                "A BAS file loads through the CE-140F. Connect the CE-140F in Settings."));
+                "今の RAM には直接読み込めないため、CE-140F を使います。「設定」で CE-140F を接続してください。",
+                "It cannot go straight into the RAM as it is now, so it loads through the CE-140F. Connect the CE-140F in Settings."));
         int symbols = Symbols(core);
         if (ProgramRunning(symbols))
             throw new InvalidOperationException(ProgramRunningOnLoad);
@@ -614,7 +724,7 @@ internal sealed class ProgramLoader(
                 string question = L.T(
                     $"CE-140F のフォルダに、中身の違う {name} があります。上書きしますか？",
                     $"The CE-140F folder has another {name}. Overwrite it?");
-                if (await ask(L.T("プログラム読込", "Load program"), question, false) != Answer.Yes)
+                if (await AskAbout(core, LoadTitle, question, false) != Answer.Yes)
                     return Cancelled;
             }
             File.WriteAllBytes(target, data);

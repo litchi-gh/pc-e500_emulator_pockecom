@@ -342,7 +342,7 @@ internal sealed class Ops : IDisposable
     // A program as given: its text, or a file (a BIN by its header or its name).
     /// <summary>run・load に渡されたプログラム（引数 program のテキストか、引数 file のファイル）を取り出す。</summary>
     /// <param name="v">操作の値（file か program のどちらか1つ）。</param>
-    /// <returns>中身（program なら UTF-8）と、BIN か（SAVE M のヘッダーがあるか、名前が .bin で終わる）。</returns>
+    /// <returns>中身（program なら UTF-8）と、BIN か（SAVE M のヘッダーがあるか、名前が .bin で終わるか、Intel HEX）。</returns>
     /// <exception cref="ArgumentException">file と program が両方ある、またはどちらもない（ほかは <see cref="ReadFile"/> と同じ）。</exception>
     (byte[] Data, bool Bin) Program(Values v) {
         string? text = v.Text("program"), file = v.Text("file");
@@ -352,7 +352,8 @@ internal sealed class Ops : IDisposable
             return (Encoding.UTF8.GetBytes(text), false);
         byte[] data = ReadFile(file!);
         bool bin = BinaryTransfer.TryReadHeader(data, out _, out _)
-            || file!.EndsWith(".bin", StringComparison.OrdinalIgnoreCase);
+            || file!.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)
+            || IntelHex.Looks(data);
         return (data, bin);
     }
     /// <summary>引数 path を、状態ファイルの完全なパスにする。</summary>
@@ -496,7 +497,7 @@ internal sealed class Ops : IDisposable
                 + "with none of them it is only loaded, and the address it seems to start at is told.",
             [
                 F("file", Kind.Text,
-                    "Program file: BASIC text (UTF-8), one the machine saved, or a BIN; - is standard input",
+                    "Program file: BASIC text (UTF-8 or Shift_JIS), one the machine saved, a BIN or an Intel HEX; - is standard input",
                     place: 1),
                 F("program", Kind.Text, "The program text itself, one numbered line per line"),
                 F("input", Kind.Text, "Typed while it runs, one line per INPUT"),
@@ -506,7 +507,7 @@ internal sealed class Ops : IDisposable
             RunProgram),
         new("load",
             "Loads a program without running it, as the emulator's \"Load program\" does: "
-                + "BASIC text, one the machine saved, or a BIN with the SAVE M header.",
+                + "BASIC text, one the machine saved, a BIN with the SAVE M header, or an Intel HEX.",
             [
                 F("file", Kind.Text, "The file; - is standard input", place: 1),
                 F("program", Kind.Text, "BASIC text itself"),
@@ -714,14 +715,14 @@ internal sealed class Ops : IDisposable
             [],
             RamMap),
         new("load_bin",
-            "Writes a file's bytes to RAM at an address (any RAM), or at the one its SAVE M header names.",
+            "Writes a file's bytes to RAM at an address (any RAM), or at the one its SAVE M header or Intel HEX records name.",
             [
                 F("file", Kind.Text, "The file", true, 1),
                 F("address", Kind.Address, "Where to, in hex", place: 2)
             ],
             v => new(Machine.LoadBin(ReadFile(v.Need("file")), v.Address("address"), true), false)),
         new("save_bin",
-            "Saves a range of memory to a file.",
+            "Saves a range of memory to a file (an Intel HEX when the name ends in .hex or .ihx).",
             [
                 F("file", Kind.Text, "The file", true, 1),
                 F("address", Kind.Address, "Where from, in hex", true, 2),
@@ -861,10 +862,10 @@ internal sealed class Ops : IDisposable
         var s = Machine;
         if (bin)
             return RunBin(v, s, data, seconds);
-        s.LoadBasic(data);
+        string note = s.LoadBasic(data);
         long before = s.Paper.Dropped + s.Paper.Count;
         bool ended = s.RunBasic(v.Text("input"), seconds);
-        return Ended(ended, Since(s, before));
+        return Ended(ended, (note.Length > 0 ? note + "\n" : "") + Since(s, before));
     }
     /// <summary>
     /// BIN を読み込み、call・ヘッダーの実行アドレス・BASIC の CALL のどれかで分かる番地を CALL する
@@ -895,8 +896,8 @@ internal sealed class Ops : IDisposable
         var s = Machine;
         if (bin)
             return new(s.LoadProgramBin(data, v.Flag("no_reserve") != true).Said);
-        s.LoadBasic(data);
-        return new(L.T("読み込みました。", "Loaded."));
+        string note = s.LoadBasic(data);
+        return new((L.T("読み込みました。", "Loaded.") + " " + note).TrimEnd());
     }
     /// <summary>program：今の BASIC のプログラムを取り出し、見せるかファイルに書く。</summary>
     /// <param name="v">to（書くファイル）、saved（本体で保存した形。to が要る）。</param>
@@ -1181,8 +1182,9 @@ internal sealed class Ops : IDisposable
         var core = Machine.Core;
         int address = v.Address("address")!.Value;
         int length = v.Address("length", 0x100000)!.Value;
-        bool header = v.Flag("header") == true;
-        Save(file, BinaryTransfer.Save(core, address, length, header));
+        bool hex = IntelHex.Named(file), header = v.Flag("header") == true && !hex;
+        byte[] data = BinaryTransfer.Save(core, address, length, header);
+        Save(file, hex ? IntelHex.Write(address, data) : data);
         return new(L.T("保存しました: ", "Saved ") + file, false);
     }
 

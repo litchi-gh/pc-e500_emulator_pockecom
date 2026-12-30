@@ -94,6 +94,21 @@ internal static class BasicImage
         }
         return at == linesEnd;
     }
+    /// <summary>本体が保存した形のプログラムを、順につないで1つにする。</summary>
+    /// <param name="programs">つなぐプログラム（null は、取り出せなかったもの）。</param>
+    /// <returns>つないだもの。null があるか、行番号が昇順にならなければ null。</returns>
+    internal static byte[]? Join(byte[]?[] programs) {
+        var joined = new List<byte>();
+        foreach (byte[]? program in programs) {
+            if (program is null || !IsSaved(program))
+                return null;
+            joined.AddRange(joined.Count == 0 ? program[..^1] : program[0x13..^1]);
+        }
+        joined.Add(0xff);
+        byte[] file = joined.ToArray();
+        Put3(file, 7, BlockHeader + file.Length - 1);
+        return IsSaved(file) ? file : null;
+    }
     /// <summary>区画1つ：先頭の番地、大きさ、使っている大きさ。</summary>
     /// <param name="At">区画の先頭の番地。</param>
     /// <param name="Size">区画の大きさ（バイト。+11h の値）。</param>

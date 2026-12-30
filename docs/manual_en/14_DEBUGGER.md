@@ -5,7 +5,7 @@
 ![Debug window](../../app/manual/images-en/debugger.png)
 
 - **Memory map** (top): the internal RAM as a coloured bar (variables, program, PF keys and AER, free space, stacks, work areas, machine-code area, system), with a second bar for the RAM card when one is in. Click a region to take the memory view to its start; the marker under the bar is where the view is. Hover for the region's name, range and size.
-- **CPU** (left): A, B, BA, I, IL, IH, X, Y, U, S, PC and F as tiles, the running / HALT / power-off / fault state as a coloured badge, the C and Z flags as lamps, and the cycle count. Below them, the 256 bytes of SC62015 internal RAM, with the BP, PX and PY pointers and the KOL–SSR I/O registers listed by name and address.
+- **CPU** (left): A, B, BA, I, IL, IH, X, Y, U, S, PC and F as tiles, the running / HALT / power-off / fault state as a coloured badge, the C and Z flags as lamps, and the cycle count. Below them, the 256 bytes of SC62015 internal RAM, with the BP, PX and PY pointers and the KOL–SSR I/O registers listed by name and address, and 16 words of the stack from where S points.
 - **Memory** (right): `00000-FFFFF` as a hex dump, 16 or 8 bytes a row (the "16 bytes/row" and "8 bytes/row" choice on the toolbar; 16 by default), each group of eight followed by ": XX", its checksum (below). Move with the scrollbar, a hex address in the box (`B8000`, `&HB8000` or `0xB8000` and Enter), the mouse wheel, the arrow keys, PageUp/PageDown, Ctrl+Home/End, or the PC, S, X, Y, U, Internal RAM, Card and ROM buttons. The bottom line names the region of the visible range and of the caret.
 
 ```
@@ -35,8 +35,8 @@ After each ":" in the memory view is the low byte of the sum of the eight bytes 
 | ![Load BIN](../../app/manual/images-en/bin-load.png) | ![Save BIN](../../app/manual/images-en/bin-save.png) |
 |---|---|
 
-- **Load BIN** writes a file into memory at the given address. The 16-byte header written by the CE-140F `SAVE M` is detected automatically and the data returns to the start address recorded in it (untick to load anywhere). The whole range must be RAM; if a single byte would land in ROM or unmapped space nothing is written.
-- **Save BIN** writes memory from the given address to a file. Give the range as a length or as an end address (that byte included). By default the file gets the same 16-byte header as `SAVE M`, so `LOAD M` or Load BIN can put it back where it came from. The header can also carry a run address (blank means none).
+- **Load BIN** writes a file into memory at the given address. The 16-byte header written by the CE-140F `SAVE M` is detected automatically and the data returns to the start address recorded in it (untick to load anywhere). An Intel HEX (`.hex`, `.ihx`) goes to the addresses in the file. The whole range must be RAM; if a single byte would land in ROM or unmapped space nothing is written.
+- **Save BIN** writes memory from the given address to a file. Give the range as a length or as an end address (that byte included). By default the file gets the same 16-byte header as `SAVE M`, so `LOAD M` or Load BIN can put it back where it came from. The header can also carry a run address (blank means none). Name the file `.hex` or `.ihx` to write an Intel HEX.
 
 Memory reads bypass the LCD controller, so looking at `2000-3FFF` does not disturb the display.
 

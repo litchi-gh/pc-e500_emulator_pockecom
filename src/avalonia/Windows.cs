@@ -46,6 +46,27 @@ internal sealed class SettingsWindow : AppWindow
     readonly CheckBox topMost = new() { Content = L.T("常に手前に表示", "Always on top") };
     /// <summary>
     /// 「プログラム読込」で WAV を選んだら CLOAD を打つか。
+    // On Windows the same check box is in the file window; elsewhere "Load program" asks after the file is chosen.
+    // Windows では、ファイルを選ぶウィンドウに同じチェックがある。ほかのシステムでは、選んだあとに聞く。
+    /// <summary>読み込んだら実行するか（<see cref="HardwareSettings.LoadRun"/>）。</summary>
+    readonly CheckBox loadRun = new() {
+        Content = OperatingSystem.IsWindows()
+            ? L.T(
+                "読み込んだら実行する（ファイルを選ぶウィンドウのチェックと同じ）",
+                "Run after loading (the same as the check box in the file window)")
+            : L.T(
+                "読み込んだら実行する（「プログラム読込」では、ファイルを選んだあとに聞きます）",
+                "Run after loading (\"Load program\" asks after the file is chosen)")
+    };
+    /// <summary>実行するときの種類ごとの動作（<see cref="HardwareSettings.LoadKinds"/>）。</summary>
+    readonly CheckBox runBasic = new() { Content = L.T("BASIC は RUN する", "RUN BASIC"), Margin = new(20, 0, 0, 0) },
+        callCode = new() { Content = L.T("機械語は CALL する", "CALL machine code"), Margin = new(20, 0, 0, 0) },
+        askCall = new() {
+            Content = L.T(
+                "CALL する番地が中身からの推定のときは、先に聞く",
+                "Ask first when the address to CALL is a guess from the bytes"),
+            Margin = new(40, 0, 0, 0)
+        };
     /// </summary>
     readonly CheckBox tapeAuto = new() {
         Content = L.T("WAV を読み込んだら CLOAD（CLOAD M）を打つ", "Type CLOAD (CLOAD M) after loading a WAV")
@@ -122,6 +143,10 @@ internal sealed class SettingsWindow : AppWindow
         AutoPowerOff = autoOff.IsChecked == true,
         TopMost = topMost.IsChecked == true,
         TapeAutoLoad = tapeAuto.IsChecked == true,
+        LoadRun = loadRun.IsChecked == true,
+        LoadRunBasic = runBasic.IsChecked == true,
+        LoadCallCode = callCode.IsChecked == true,
+        LoadAskCall = askCall.IsChecked == true,
         Appearance = appearance.SelectedIndex <= 0
             ? HardwareSettings.Auto
             : HardwareSettings.Appearances[appearance.SelectedIndex - 1],
@@ -167,6 +192,7 @@ internal sealed class SettingsWindow : AppWindow
         volume.Value = settings.Volume;
         folder.Text = settings.DiskFolder;
         body.Children.Add(DiskCard());
+        body.Children.Add(LoadCard(settings));
         body.Children.Add(Ui.CardOf(L.T("カセット", "Cassette"), Ui.Stack(
             tapeAuto,
             Ui.Note(
@@ -258,6 +284,30 @@ internal sealed class SettingsWindow : AppWindow
         } catch (Exception ex) {
             await Ask.Message(this, ex.Message, L.T("RAMカード作成", "Create RAM card"));
         }
+    }
+    /// <summary>「プログラム読込」のカードを作る。</summary>
+    /// <param name="settings">今の設定。</param>
+    /// <returns>カード。</returns>
+    Border LoadCard(HardwareSettings settings) {
+        loadRun.IsChecked = settings.LoadRun;
+        runBasic.IsChecked = settings.LoadRunBasic;
+        callCode.IsChecked = settings.LoadCallCode;
+        askCall.IsChecked = settings.LoadAskCall;
+        void Enable() {
+            runBasic.IsEnabled = callCode.IsEnabled = loadRun.IsChecked == true;
+            askCall.IsEnabled = loadRun.IsChecked == true && callCode.IsChecked == true;
+        }
+        loadRun.IsCheckedChanged += (_, _) => Enable();
+        callCode.IsCheckedChanged += (_, _) => Enable();
+        Enable();
+        return Ui.CardOf(L.T("プログラム読込", "Load program"), Ui.Stack(
+            loadRun,
+            runBasic,
+            callCode,
+            askCall,
+            Ui.Note(
+                L.T("ウィンドウにファイルを落としたときも同じです。", "The same for a file dropped on the window."),
+                560)));
     }
     /// <summary>「CE-140F」の面：接続、書込み禁止、保存フォルダ。</summary>
     /// <returns>作った面。</returns>

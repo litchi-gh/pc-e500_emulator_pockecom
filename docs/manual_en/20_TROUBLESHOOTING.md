@@ -25,6 +25,7 @@
 | No sound, or broken sound | See that it is not muted and the speed is 1x |
 | `LPRINT` does nothing | The CE-126P is not "Connected"; the ROM then skips it without an error ([chapter 12](12_CE-126P.md)) |
 | "Load state" refuses | Use the same ROM and a RAM card of the same size as when it was saved ([chapter 15](15_SAVE.md)) |
+| At the start it says that the saved RAM or the settings file could not be read | The damaged file is kept under a `.bad-date` name ([chapter 15](15_SAVE.md)). If the settings file "cannot be opened", start again once syncing or the like is done |
 | It hangs | Press the RESET hole; data survives. If that does not help, All Reset ([chapter 6](06_KEYS.md#resetting)) |
 
 ## CE-140F (X:)
@@ -45,6 +46,7 @@
 | A USB thermal printer does not print on Ubuntu (permission denied) | Run `sudo usermod -aG lp $USER` and log in again |
 | A CUPS printer is not listed on Ubuntu | See whether `lpstat -e` shows it (from `cups-client`) |
 | The pad does nothing | Bring the main window to the front, check "Use a controller" and "Use", and press "Search again" |
+| Ubuntu says "No permission to read the controller" | Add the user to the `input` group ([chapter 13](13_CONTROLLER.md#controllers-on-ubuntu)) |
 | The buttons are in other places | Set them with "Match button places..." ([chapter 13](13_CONTROLLER.md)) |
 
 ## The command line and MCP
