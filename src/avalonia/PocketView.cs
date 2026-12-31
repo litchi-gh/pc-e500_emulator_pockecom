@@ -25,6 +25,10 @@ internal sealed class PocketView : Panel
     internal Core? Core;
     /// <summary>キーがクリックされたときに、キーの Id を知らせる。</summary>
     internal event Action<string, KeyModifiers>? KeyClicked;
+    /// <summary>クリックしたキーからボタンを離したときに、キーの Id と押していたミリ秒を知らせる。</summary>
+    internal event Action<string, long>? KeyReleased;
+    /// <summary>ボタンで押しているキーの Id と押した時刻（Environment.TickCount64。なければ null）。</summary>
+    (string Id, long At)? pressedKey;
     /// <summary>キーのない所（画面だけの表示ではどこでも）のダブルクリック。</summary>
     internal event Action? BackgroundDoubleClicked;
     /// <summary>キーのない所で左ボタンを押したまま、少し動かしたこと（ドラッグの始まり。引数は押したときのもの）。</summary>
@@ -83,8 +87,17 @@ internal sealed class PocketView : Panel
     internal bool RealAfterimage => motion.Real;
     /// <summary>画面だけの表示か。</summary>
     internal bool ScreenOnly => screenOnly;
-    /// <summary>表示している部分の大きさ（仮想の座標）。</summary>
-    internal Size ShownSize => screenOnly ? LcdRegion.Size : new Size(CanvasWidth, CanvasHeight);
+    /// <summary>表示している部分の大きさ（仮想の座標。90 度・270 度に回したときは縦と横を入れ替える）。</summary>
+    internal Size ShownSize {
+        get {
+            var size = screenOnly ? LcdRegion.Size : new Size(CanvasWidth, CanvasHeight);
+            return Quarter % 2 == 1 ? new Size(size.Height, size.Width) : size;
+        }
+    }
+    // The window turns the control (a layout transform around it); the control
+    // only needs the angle for the sizes, the edges and the recording.
+    /// <summary>絵を右へ回した回数（90 度ずつ、0〜3）。回すのはウィンドウの側で、ここでは大きさ・端・録画に使う。</summary>
+    internal int Quarter { get; set; }
     /// <summary>本体の絵の周りの余白（左右・上下それぞれの合計。画面だけの表示では 0）。</summary>
     internal double Border => screenOnly ? 0 : CaseBorder;
 
@@ -230,8 +243,12 @@ internal sealed class PocketView : Panel
     /// <param name="body">true ならケースの1枚、false なら表示シンボルと LCD のドットを描く。</param>
     internal void RenderFrame(DrawingContext g, Size size, bool body) {
         var was = (Zoom, Ox, Oy);
-        (Zoom, Ox, Oy) = Fit(size);
-        frameSize = size;
+        var turned = Quarter % 2 == 1 ? new Size(size.Height, size.Width) : size;
+        (Zoom, Ox, Oy) = Fit(turned);
+        frameSize = turned;
+        // Drawn upright in the turned size, then turned about the middle into the frame.
+        using var _turn = g.PushTransform(Matrix.CreateTranslation(-turned.Width / 2, -turned.Height / 2)
+            * Matrix.CreateRotation(Math.PI / 2 * Quarter) * Matrix.CreateTranslation(size.Width / 2, size.Height / 2));
         try {
             if (body)
                 DrawCase(g);
@@ -281,8 +298,17 @@ internal sealed class PocketView : Panel
     /// いつも null。
     /// </remarks>
     /// <param name="p">コントロールの座標の点。</param>
-    /// <returns>端の向き。絵の外、キーの上、端でないときは <c>null</c>。</returns>
-    internal WindowEdge? EdgeAt(Point p) {
+    /// <returns>端の向き（回した絵では、画面で見たときの向き）。絵の外、キーの上、端でないときは <c>null</c>。</returns>
+    internal WindowEdge? EdgeAt(Point p) => UnturnedEdgeAt(p) is { } e ? Clockwise[(Array.IndexOf(Clockwise, e) + 2 * Quarter) % 8] : null;
+    /// <summary>右回りに並べた端の向き（右へ 90 度回すと 2 つ先になる）。</summary>
+    static readonly WindowEdge[] Clockwise = [
+        WindowEdge.North, WindowEdge.NorthEast, WindowEdge.East, WindowEdge.SouthEast,
+        WindowEdge.South, WindowEdge.SouthWest, WindowEdge.West, WindowEdge.NorthWest
+    ];
+    /// <summary>回す前の絵で、点がどの端にあるか（<see cref="EdgeAt"/>）。</summary>
+    /// <param name="p">コントロールの座標の点。</param>
+    /// <returns>端の向き（なければ null）。</returns>
+    WindowEdge? UnturnedEdgeAt(Point p) {
         if (!Resizable)
             return null;
         var area = PictureArea;
@@ -339,6 +365,7 @@ internal sealed class PocketView : Panel
         var at = e.GetPosition(this);
         if (KeyAt(at) is Key k) {
             dragFrom = null;
+            pressedKey = (k.Id, Environment.TickCount64);
             KeyClicked?.Invoke(k.Id, e.KeyModifiers);
             e.Handled = true;
             return;
@@ -377,6 +404,10 @@ internal sealed class PocketView : Panel
     protected override void OnPointerReleased(PointerReleasedEventArgs e) {
         base.OnPointerReleased(e);
         dragFrom = null;
+        if (pressedKey is { } key) {
+            pressedKey = null;
+            KeyReleased?.Invoke(key.Id, Environment.TickCount64 - key.At);
+        }
     }
 
     // --- The LCD ---------------------------------------------------------------

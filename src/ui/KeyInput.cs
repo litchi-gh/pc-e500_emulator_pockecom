@@ -56,6 +56,14 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
     public Queue<(int Code, bool Down, int Cycles)> Queue { get; } = new();
     /// <summary>画面でクリックして押したままの SHIFT・CTRL。</summary>
     internal readonly HashSet<int> Held = new();
+    // A SHIFT or CTRL held down with the mouse is the finger on it: it comes up
+    // with the button when a game is being played (a key already held when it went
+    // down, a key pressed while it is down, or a long press). A short click alone
+    // still keeps it down for the next key, for typing.
+    /// <summary>マウスのボタンで今押している画面の SHIFT・CTRL（なければ -1）。</summary>
+    int pressing = -1;
+    /// <summary>pressing を押したときにほかのキーを押したままだったか、押している間にほかのキーを送ったか。</summary>
+    bool pressingWithKey;
     // A PC key held down holds the machine's key down until it comes up, as a
     // finger on the real keys would: the ROM's own repeat (BS, DEL, the cursor
     // keys) and games that read a held key then work as on the machine.
@@ -90,10 +98,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
         if (ChangesMode(code))
             Queue.Enqueue((code, false, ModeSettleCycles));
         // Keep a clicked modifier held until the character's matrix scan completes.
-        foreach (var modifier in Held.ToArray()) {
-            Queue.Enqueue((modifier, false, ModifierCycles));
-            Held.Remove(modifier);
-        }
+        LetGoHeld();
         // Press now instead of on the next frame: the 16 ms timer would otherwise
         // add its own wait in front of the ROM scan on every keystroke.
         Next();
@@ -122,6 +127,8 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
             bool down = Held.Add(code);
             if (!down)
                 Held.Remove(code);
+            pressing = down ? code : -1;
+            pressingWithKey = Holding.Count > 0;
             Queue.Enqueue((code, down, down ? ShiftLeadCycles : ModifierCycles));
             Next();
             show(name, down);
@@ -131,6 +138,34 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
             TapWith(Keyboard.Codes["CTRL"], code);
         else
             Tap(code);
+    }
+    /// <summary>画面のキーからマウスのボタンを離したとき：SHIFT・CTRL をゲームの操作として押していたなら離す。</summary>
+    /// <param name="name">キーの名前。</param>
+    /// <param name="longPress">長く押していたか。</param>
+    /// <remarks>短いクリックだけなら、SHIFT・CTRL は次のキーまで押したままにする（<see cref="Click"/>）。</remarks>
+    internal void ClickUp(string name, bool longPress) {
+        int code = Keyboard.Codes[name];
+        if (pressing != code)
+            return;
+        pressing = -1;
+        if (!Held.Contains(code) || !(pressingWithKey || longPress))
+            return;
+        Held.Remove(code);
+        Queue.Enqueue((code, false, ModifierCycles));
+        Next();
+        show(name, false);
+    }
+    /// <summary>画面でクリックして押したままの SHIFT・CTRL を、待ち行列で離す（マウスで押している最中のものは残す）。</summary>
+    void LetGoHeld() {
+        foreach (var modifier in Held.ToArray()) {
+            if (modifier == pressing) {
+                pressingWithKey = true;
+                continue;
+            }
+            Queue.Enqueue((modifier, false, ModifierCycles));
+            Held.Remove(modifier);
+            show(NameOf(modifier), false);
+        }
     }
     /// <summary>前のキーの時間が過ぎていれば、待ち行列の次の操作を本体へ送る。</summary>
     /// <returns>送ったか</returns>
@@ -172,11 +207,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
         if (held.Modifier >= 0)
             Queue.Enqueue((held.Modifier, false, ShiftTailCycles));
         // A SHIFT or CTRL clicked on the case goes with this key, as with a tap.
-        foreach (var modifier in Held.ToArray()) {
-            Queue.Enqueue((modifier, false, ModifierCycles));
-            Held.Remove(modifier);
-            show(NameOf(modifier), false);
-        }
+        LetGoHeld();
         Next();
     }
     /// <summary>押したままの本体のキーをすべて離す（ウィンドウからフォーカスが離れたとき）。</summary>
@@ -189,6 +220,7 @@ internal sealed class KeyInput<TBy>(Func<Core?> getCore, Func<bool> blocked, Act
         Holding.Clear();
         getCore()?.Release();
         Held.Clear();
+        pressing = -1;
         Queue.Clear();
         Wait = 0;
         overrun = 0;

@@ -95,6 +95,11 @@ internal sealed partial class MainWindow
     internal int TestBacklogCycles => input.Backlog;
     /// <summary>試験用：コントローラーの割り当てで押したままにしているキーの数。</summary>
     internal int TestPadHeld => input.Holding.Keys.Count(h => h.Binding is not null);
+    /// <summary>試験用：PC の左 Shift で本体の SHIFT を押したままにしているか。</summary>
+    internal bool TestPcShiftHeld => PcShiftHeld;
+    /// <summary>試験用：画面でクリックした SHIFT・CTRL が押したままか。</summary>
+    /// <param name="name">"SHIFT" か "CTRL"。</param>
+    internal bool TestClickedHeld(string name) => input.Held.Contains(Keyboard.Codes[name]);
     /// <summary>試験用：ツールバー（新しいバージョンのお知らせを含む）。</summary>
     internal WrapPanel TestToolbarPanel => bar;
     /// <summary>試験用：本体のカセット。</summary>
@@ -302,6 +307,27 @@ internal sealed partial class MainWindow
         OnPcKeyDown(this, KeyArgs(key));
         OnPcText(this, new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Text = ch.ToString() });
     }
+    /// <summary>試験用：PC の左 Shift を押す・離す。</summary>
+    /// <param name="down">押すなら <c>true</c>。</param>
+    internal void TestPcShift(bool down) {
+        if (down)
+            OnPcKeyDown(this, new KeyEventArgs {
+                RoutedEvent = InputElement.KeyDownEvent, Key = PcKey.LeftShift, KeyModifiers = KeyModifiers.Shift
+            });
+        else
+            TestRelease(PcKey.LeftShift);
+    }
+    /// <summary>試験用：PC の Shift を押したまま、文字を1つずつ打つ（人が大文字や記号を打つときと同じ）。</summary>
+    /// <param name="text">打つ文字列。</param>
+    internal void TestTypeWithShift(string text) {
+        foreach (char ch in text) {
+            TestPcShift(true);
+            TestRepeat(TestKey, ch);
+            TestRelease(TestKey);
+            TestPcShift(false);
+            TestSettle();
+        }
+    }
     /// <summary>試験用：PC のキーを離す。</summary>
     /// <param name="key">離す PC のキー。</param>
     internal void TestRelease(PcKey key) =>
@@ -372,10 +398,25 @@ internal sealed partial class MainWindow
     /// <summary>試験用：キー（RESET 穴も）を画面でクリックする。</summary>
     /// <param name="id">キーの Id（<see cref="PocketLayout.Key"/> の Id）。</param>
     /// <exception cref="ArgumentException">今の外観にその Id のキーがない。</exception>
-    internal void TestPhysicalKey(string id) {
+    internal void TestPhysicalKey(string id) => TestClickAt(TestKeyPoint(id));
+    /// <summary>試験用：キーを画面で ms ミリ秒押してから離す。</summary>
+    /// <param name="id">キーの Id。</param>
+    /// <param name="ms">押している時間（ミリ秒）。</param>
+    /// <returns>離すと完了するタスク。</returns>
+    internal async Task TestPressPhysicalKey(string id, int ms) {
+        var at = TestKeyPoint(id);
+        TestPointerDown(at);
+        await Task.Delay(ms);
+        TestPointerUp(surface.PointToScreen(at));
+    }
+    /// <summary>キーの真ん中の点（本体の絵のコントロールの座標）。</summary>
+    /// <param name="id">キーの Id。</param>
+    /// <returns>キーの真ん中。</returns>
+    /// <exception cref="ArgumentException">今の外観にその Id のキーがない。</exception>
+    Point TestKeyPoint(string id) {
         if (!surface.Keys.Any(k => k.Id == id))
             throw new ArgumentException("Unknown surface key: " + id);
         var k = surface.Keys.First(k => k.Id == id);
-        TestClickAt(surface.ToView(k.Bounds.X + k.Bounds.Width / 2, k.Bounds.Y + k.Bounds.Height / 2));
+        return surface.ToView(k.Bounds.X + k.Bounds.Width / 2, k.Bounds.Y + k.Bounds.Height / 2);
     }
 }

@@ -1621,6 +1621,17 @@ void testCpuBusBasics(Machine *m) {
     l.command(0x40);
     check(l.command(0x300) == 0xa5, "LCD pipelined read");
     // The fast (MSEC) timer is 1/64 s: 12000 cycles at 768 kHz, not the 2 ms PockEmul uses.
+    // That is with SCR bit 1 (MTS) set, as the ROM keeps it; cleared, it is a quarter of that.
+    c.imem[IMEM_SCR] = 0;
+    c.ticks2 = 0;
+    c.imem[IMEM_ISR] = 0;
+    for (int i = 0; i < 11; i++)
+        c.AddState(255);
+    check(!(c.imem[IMEM_ISR] & 1), "4 ms fast timer waits 3000 cycles");
+    c.AddState(255);
+    check(c.imem[IMEM_ISR] & 1, "4 ms fast timer (SCR bit 1 = 0)");
+    c.imem[IMEM_SCR] = 2;
+    c.ticks2 = 0;
     c.imem[IMEM_ISR] = 0;
     for (int i = 0; i < 47; i++)
         c.AddState(255);

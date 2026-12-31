@@ -277,7 +277,7 @@ internal static class ManualShots
         async Task Views() {
             // The display window, and the window with only the case, then only the screen, left.
             var display = new DisplayWindow();
-            display.Sync(false, LcdGlass.DefaultContrast, WindowView.Normal, true, false);
+            display.Sync(false, LcdGlass.DefaultContrast, WindowView.Normal, true, false, 0);
             await Open(display, "display");
             // A new view takes the window manager a while (MainWindow.Settle).
             // 表示を変えたら、ウィンドウが落ち着くまで待つ。

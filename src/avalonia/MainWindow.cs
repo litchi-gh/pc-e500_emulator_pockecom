@@ -98,6 +98,8 @@ internal sealed partial class MainWindow : Window
     bool normalMaximized;
     /// <summary>ツールバー、ステータスバー、本体の絵を並べる枠。</summary>
     readonly DockPanel frame = new();
+    /// <summary>本体の絵を回すもの（画面設定の「画面の向き」。中の絵は回す前の向きで並べる）。</summary>
+    readonly LayoutTransformControl turner = new();
     /// <summary>ツールバー。</summary>
     readonly WrapPanel bar = new() { Margin = new Thickness(10, 6, 10, 4) };
     /// <summary>ステータスバー。</summary>
@@ -185,6 +187,7 @@ internal sealed partial class MainWindow : Window
         surface.SetModel(Shown);
         surface.SetLcd(settings.LcdDotLines, settings.LcdContrast);
         surface.SetAfterimage(settings.LcdAfterimage, settings.LcdAfterimageReal);
+        Turn(settings.Rotation);
         Title = TitleOf(Shown);
         FontFamily = Paint.Ui;
         FontSize = 13;
@@ -296,7 +299,8 @@ internal sealed partial class MainWindow : Window
         BuildToolbar(commands);
         DockPanel.SetDock(bar, Dock.Top);
         DockPanel.SetDock(status, Dock.Bottom);
-        frame.Children.AddRange([bar, status, surface]);
+        turner.Child = surface;
+        frame.Children.AddRange([bar, status, turner]);
         Content = frame;
         // Built afresh each time, so its checks and its pause item say what is so now.
         // On the toolbar and the status bar too, as the Windows program had it.
@@ -307,6 +311,8 @@ internal sealed partial class MainWindow : Window
             on.ContextMenu = menu;
         }
     }
+    /// <summary>画面の SHIFT・CTRL をこれより長く押したら、ボタンを離したときに離す（ミリ秒）。</summary>
+    const long LongPressMs = 400;
     /// <summary>本体の絵のクリック、ダブルクリック、ドラッグを受ける。</summary>
     void HookSurface() {
         surface.KeyClicked += (name, modifiers) => {
@@ -317,6 +323,10 @@ internal sealed partial class MainWindow : Window
                 return;
             }
             input.Click(name, modifiers.HasFlag(KeyModifiers.Control));
+        };
+        surface.KeyReleased += (name, ms) => {
+            if (name is "SHIFT" or "CTRL")
+                input.ClickUp(name, ms >= LongPressMs);
         };
         surface.BackgroundDoubleClicked += CycleView;
         surface.BackgroundDragged += e => {
@@ -1016,7 +1026,56 @@ internal sealed partial class MainWindow : Window
         w.LcdChanged = SetLcd;
         w.ViewChanged = SetView;
         w.AfterimageChanged = SetAfterimage;
-        w.Sync(surface.RealLcd, surface.Contrast, view, settings.LcdAfterimage, settings.LcdAfterimageReal);
+        w.RotationChanged = SetRotation;
+        w.Sync(surface.RealLcd, surface.Contrast, view, settings.LcdAfterimage, settings.LcdAfterimageReal, settings.Rotation);
+    }
+    /// <summary>本体の絵を degrees 度、右へ回す（設定には残さない）。</summary>
+    /// <param name="degrees">0・90・180・270。</param>
+    void Turn(int degrees) {
+        surface.Quarter = degrees / 90 % 4;
+        turner.LayoutTransform = degrees == 0 ? null : new RotateTransform(degrees);
+    }
+    /// <summary>画面の向きを変えて、設定に残す。枠のない表示なら、ウィンドウを回した絵に合わせる。</summary>
+    /// <remarks>枠のない表示では拡大率を保つが、回した絵が画面に入らなければ入るまで小さくし、ウィンドウを画面の中に置く。</remarks>
+    /// <param name="degrees">右へ回す角度（0・90・180・270）。</param>
+    void SetRotation(int degrees) {
+        if (degrees == settings.Rotation)
+            return;
+        double zoom = surface.Zoom;
+        Turn(degrees);
+        settings = settings with {
+            Rotation = degrees
+        };
+        if (view == WindowView.Normal) {
+            SaveSettings();
+            return;
+        }
+        // An upright screen at the old zoom can be taller than the screen.
+        if (Screens.ScreenFromWindow(this) is { } screen) {
+            var area = screen.WorkingArea;
+            var shown = surface.ShownSize;
+            double room = Math.Min((area.Width / screen.Scaling - surface.Border) / shown.Width,
+                (area.Height / screen.Scaling - surface.Border) / shown.Height);
+            zoom = Math.Min(zoom, room * 0.95);
+        }
+        _ = TurnWindow(zoom);
+    }
+    /// <summary>ウィンドウを回した絵の大きさにし、はみ出していれば画面の中へ動かして、表示を設定に残す。</summary>
+    /// <param name="zoom">倍率。</param>
+    /// <returns>終わると完了するタスク。</returns>
+    async Task TurnWindow(double zoom) {
+        await Settle(zoom, null);
+        if (view == WindowView.Normal || Screens.ScreenFromWindow(this) is not { } screen)
+            return;
+        var area = screen.WorkingArea;
+        int w = (int)Math.Ceiling(ClientSize.Width * RenderScaling), h = (int)Math.Ceiling(ClientSize.Height * RenderScaling);
+        var at = new PixelPoint(Math.Clamp(Position.X, area.X, Math.Max(area.X, area.Right - w)),
+            Math.Clamp(Position.Y, area.Y, Math.Max(area.Y, area.Bottom - h)));
+        if (at == Position)
+            return;
+        Position = at;
+        RememberView();
+        SaveSettings();
     }
     /// <summary>LCD の残像を変えて、設定に残す（切ったときは、実機に近い残像かどうかの選択を残しておく）。</summary>
     /// <param name="on">残像を使うか。</param>
@@ -2070,6 +2129,7 @@ internal sealed partial class MainWindow : Window
             e.Handled = true;
             if (charRepeats)
                 return;
+            ReleasePcShift();
             if (e.Key == PcKey.V)
                 _ = PasteClipboard();
             else if (e.Key == PcKey.C)
@@ -2078,12 +2138,19 @@ internal sealed partial class MainWindow : Window
                 ShowDebugger();
             return;
         }
+        // The PC's Shift on its own holds the machine's SHIFT, for games that read it
+        // as a button; a character typed with it lets it go first (see OnPcText).
+        if (e.Key is PcKey.LeftShift or PcKey.RightShift) {
+            if (!ctrl)
+                input.Hold(new(e.Key), Keyboard.Codes["SHIFT"], -1);
+            return;
+        }
         if (Special.TryGetValue(e.Key, out string? name)) {
             e.Handled = true;
             if (!charRepeats) {
                 int code = Keyboard.Codes[name];
                 int modifier = ctrl ? Keyboard.Codes["CTRL"]
-                    : e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Keyboard.Codes["SHIFT"]
+                    : e.KeyModifiers.HasFlag(KeyModifiers.Shift) && !PcShiftHeld ? Keyboard.Codes["SHIFT"]
                     : -1;
                 input.Hold(new(e.Key), code, modifier);
             }
@@ -2097,6 +2164,15 @@ internal sealed partial class MainWindow : Window
                 input.Hold(new(e.Key), Keyboard.Codes[letter], Keyboard.Codes["CTRL"]);
             }
         }
+    }
+    /// <summary>PC の Shift だけで本体の SHIFT を押したままにしているか。</summary>
+    bool PcShiftHeld => input.Holding.ContainsKey(new(PcKey.LeftShift)) || input.Holding.ContainsKey(new(PcKey.RightShift));
+    /// <summary>PC の Shift だけで押したままにしている本体の SHIFT を離す（文字や貼り付けの前）。</summary>
+    void ReleasePcShift() {
+        if (!PcShiftHeld)
+            return;
+        input.Unhold(new(PcKey.LeftShift));
+        input.Unhold(new(PcKey.RightShift));
     }
     /// <summary>PC のキーを離したとき：そのキーで押したままにしていた本体のキーを離す。</summary>
     /// <param name="sender">イベントの送り手。</param>
@@ -2116,6 +2192,8 @@ internal sealed partial class MainWindow : Window
         if (e.Text is not { Length: > 0 } text)
             return;
         e.Handled = true;
+        // The character already says whether it is shifted (Shift+Q is Q, not the machine's SHIFT+Q, !).
+        ReleasePcShift();
         if (text.Length == 1 && downKeys.Contains(lastDown)) {
             // The key last pressed holds its character until it comes up; its repeats are not used.
             if (charRepeats || char.IsControl(text[0]))
@@ -2205,7 +2283,7 @@ internal sealed partial class MainWindow : Window
         } else
             _ = Settle(zoom, anchor);
         if (windows.TryGetValue("display", out var open) && open is DisplayWindow d)
-            d.Sync(surface.RealLcd, surface.Contrast, view, settings.LcdAfterimage, settings.LcdAfterimageReal);
+            d.Sync(surface.RealLcd, surface.Contrast, view, settings.LcdAfterimage, settings.LcdAfterimageReal, settings.Rotation);
         // Without or with its frame the window is a new one to the window manager, which may put it behind.
         Activate();
         surface.Focus();
@@ -2364,6 +2442,10 @@ internal sealed partial class MainWindow : Window
                         break;
                     case "model":
                         surface.SetModel(rest);
+                        break;
+                    // "rotate 0|90|180|270": the screen's turn, as the Display window sets it.
+                    case "rotate":
+                        SetRotation(int.Parse(rest, CultureInfo.InvariantCulture));
                         break;
                     case "top":
                         Topmost = !Topmost;
