@@ -212,6 +212,10 @@ internal static class SmokeTest
                             + $"got [{screen.Replace(Environment.NewLine, " / ")}]");
             }
             ExpectShifted(() => Type2(shifted), "typed");
+            // The PC's Shift on its own holds the machine's SHIFT (a game's button), but a
+            // character typed with it is the character: Shift+Q is Q, not the machine's SHIFT+Q (!).
+            ExpectShifted(() => form.TestTypeWithShift(shifted), "typed with Shift held");
+            await steps.ShiftAsButton();
             ExpectShifted(() => form.TestPaste(shifted), "pasted");
             // The keycaps' ¥ and ¦ type 5Ch and 7Ch, read back as \ and |.
             Key("ON/BRK");
@@ -1511,6 +1515,44 @@ internal static class SmokeTest
             display.TestSet(false, LcdGlass.DefaultContrast);
             if (surface.RealLcd || form.TestSettings.LcdContrast != LcdGlass.DefaultContrast)
                 throw new Exception("Display window did not go back to the default LCD");
+            // Turned a quarter, the screen-only window stands upright at the same zoom, its edges
+            // named as seen, and a recording's frame turns with it; turned back, it lies flat again.
+            // 90 度回すと、画面だけのウィンドウは同じ倍率で縦長になり、端の向きも見たとおり、録画の絵も回る。戻すと横長に戻る。
+            {
+                var flat = form.ClientSize;
+                var glass = surface.ShownSize;
+                // ウィンドウが、絵（縦横を入れ替えたガラス）と同じ比で、画面の作業領域に入っているか。
+                bool Upright() {
+                    var c = form.ClientSize;
+                    var area = form.Screens.ScreenFromWindow(form)?.WorkingArea;
+                    double s = form.RenderScaling;
+                    return Math.Abs(c.Height - c.Width * glass.Width / glass.Height) <= c.Height * 0.015 && area is { } a
+                        && a.Contains(new PixelRect(form.Position, new PixelSize((int)(c.Width * s), (int)(c.Height * s))));
+                }
+                display.TestRotation(90);
+                await Task.Delay(1000);
+                if (form.TestSettings.Rotation != 90 || surface.Quarter != 1 || !Upright())
+                    throw new Exception($"Turned 90 degrees, the screen-only window is {form.ClientSize} at {form.Position}, from {flat}");
+                if (surface.EdgeAt(new Point(surface.Bounds.Width / 2, 2)) != WindowEdge.East)
+                    throw new Exception("Turned 90 degrees, the glass's top edge is not the window's right");
+                Shot(form, "window-screen-90.png");
+                using (var frame = new RenderTargetBitmap(new PixelSize(320, 180))) {
+                    // The legends and the dots alone (the glass fills the whole frame): they span the glass's length.
+                    using (var g = frame.CreateDrawingContext())
+                        surface.RenderFrame(g, new Size(320, 180), false);
+                    var px = Bytes(frame);
+                    var painted = Enumerable.Range(0, 320 * 180).Where(i => px[i * 4 + 3] != 0).ToArray();
+                    int wide = painted.Max(i => i % 320) - painted.Min(i => i % 320) + 1;
+                    int high = painted.Max(i => i / 320) - painted.Min(i => i / 320) + 1;
+                    if (high < 150 || wide * 2 > high)
+                        throw new Exception($"Turned 90 degrees, a recording's frame is {wide}x{high}, not upright");
+                }
+                display.TestRotation(0);
+                await Task.Delay(1000);
+                if (form.TestSettings.Rotation != 0 || surface.Quarter != 0
+                    || Math.Abs(form.ClientSize.Width - form.ClientSize.Height * glass.Width / glass.Height) > form.ClientSize.Width * 0.015)
+                    throw new Exception($"Turned back, the screen-only window is {form.ClientSize}, not the glass's shape");
+            }
             display.TestView(WindowView.Normal);
             await Task.Delay(500);
             if (form.TestView != WindowView.Normal
@@ -2191,6 +2233,45 @@ internal static class SmokeTest
             if (BasicImage.Saved(core) is not { } again || !again.SequenceEqual(program))
                 throw new Exception("Save BASIC: the saved text did not load back to the same program: " + shown.Replace("\r\n", " / "));
             Type("NEW");
+        }
+        /// <summary>
+        /// SHIFT をゲームのボタンとして押す：PC の Shift だけを押している間は本体の SHIFT も押したまま、
+        /// 画面の SHIFT はキーを押したままのときと長押しでは、ボタンを離すと離れる（短いクリックだけなら次のキーまで）。
+        /// </summary>
+        /// <returns>確認が終わると完了するタスク。</returns>
+        /// <exception cref="Exception">確認が通らないとき。</exception>
+        internal async Task ShiftAsButton() {
+            form.TestPcShift(true);
+            form.TestRunCycles(76800);
+            if (!form.TestPcShiftHeld)
+                throw new Exception("The PC's Shift alone did not hold the machine's SHIFT");
+            // A cursor key under the held Shift leaves SHIFT down when it comes up.
+            form.TestRepeatKey(PcKey.Left);
+            form.TestRunCycles(76800);
+            form.TestRelease(PcKey.Left);
+            form.TestRunCycles(76800);
+            if (!form.TestPcShiftHeld)
+                throw new Exception("SHIFT held by the PC's Shift came up with a cursor key");
+            form.TestPcShift(false);
+            form.TestSettle();
+            if (form.TestPcShiftHeld)
+                throw new Exception("The machine's SHIFT stayed down after the PC's Shift came up");
+            form.TestPhysicalKey("SHIFT");
+            if (!form.TestClickedHeld("SHIFT"))
+                throw new Exception("A short click on SHIFT did not keep it down for the next key");
+            form.TestPhysicalKey("SHIFT");
+            form.TestRepeat(MainWindow.TestKey, 'A');
+            form.TestPhysicalKey("SHIFT");
+            bool stuck = form.TestClickedHeld("SHIFT");
+            form.TestRelease(MainWindow.TestKey);
+            if (stuck)
+                throw new Exception("SHIFT clicked while a key was held stayed down after the button came up");
+            await form.TestPressPhysicalKey("SHIFT", 600);
+            if (form.TestClickedHeld("SHIFT"))
+                throw new Exception("SHIFT held down with the mouse stayed down after the button came up");
+            form.TestSettle();
+            Key("ON/BRK");
+            core.Run(1024000);
         }
         /// <summary>「録画」：本体を 2 秒動かして録り、MP4 のファイルになる。</summary>
         /// <remarks>Windows 以外で ffmpeg がなければ飛ばす。</remarks>

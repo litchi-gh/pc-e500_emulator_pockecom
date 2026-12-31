@@ -124,6 +124,10 @@ void Machine::scanKeys() {
 /// </summary>
 /// <remarks>SecTimerCycles：遅いタイマーの周期（サイクル数）。MsecTimerCycles：速いタイマーの周期（1/64 秒）。</remarks>
 static constexpr uint64_t SecTimerCycles = CpuHz / 2, MsecTimerCycles = CpuHz / 64;
+// SCR bit 1 (MTS) picks the fast timer: 1 = the 16 ms above, 0 = a quarter of it
+// (4 ms). Games that run their music from the fast timer set it to 4 ms.
+/// <summary>速いタイマーの今の周期。SCR のビット 1（MTS）が 0 なら 4 ms（16 ms の 1/4）。</summary>
+static uint64_t msecPeriod(const BYTE* imem) { return (imem[IMEM_SCR] & 2) ? MsecTimerCycles : MsecTimerCycles / 4; }
 // Snapshots taken while the core ran at 1.024 MHz counted the timers up to these;
 // they still load, with the counts folded into the periods above.
 /// <summary>
@@ -143,9 +147,9 @@ void Csc62015::AddState(BYTE n) {
         imem[IMEM_ISR] |= 2;
         ticks %= SecTimerCycles;
     }
-    if (ticks2 >= MsecTimerCycles) {
+    if (uint64_t period = msecPeriod(imem); ticks2 >= period) {
         imem[IMEM_ISR] |= 1;
-        ticks2 %= MsecTimerCycles;
+        ticks2 %= period;
     }
     pPC->peripherals(n);
 }
@@ -262,7 +266,7 @@ void Csc62015::step() {
 static constexpr uint64_t IdleChunk = 64;
 void Machine::step(uint64_t budget) {
     if ((cpu.halt || cpu.off) && !cpu.prefixed) {
-        uint64_t idle = std::min({budget, SecTimerCycles - cpu.ticks, MsecTimerCycles - cpu.ticks2, IdleChunk});
+        uint64_t idle = std::min({budget, SecTimerCycles - cpu.ticks, msecPeriod(cpu.imem) - std::min(cpu.ticks2, msecPeriod(cpu.imem) - 1), IdleChunk});
         cpu.AddState(BYTE(std::max<uint64_t>(idle, 1)));
     } else
         cpu.step();

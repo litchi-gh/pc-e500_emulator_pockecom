@@ -430,10 +430,17 @@ internal sealed class DisplayWindow : AppWindow
         ViewChoice(L.T("本体だけ", "Case only")),
         ViewChoice(L.T("画面だけ", "Screen only"))
     ];
+    /// <summary>画面の向きの選択（0・90・180・270 度の順）。</summary>
+    readonly RadioButton[] rotations = [.. new[] { 0, 90, 180, 270 }.Select(d => new RadioButton {
+        Content = d == 0 ? L.T("回さない", "Upright") : L.T($"{d} 度", $"{d}°"),
+        GroupName = "rotation"
+    })];
     /// <summary>
     /// <see cref="Sync"/> で欄を合わせている間 <c>true</c>（その間の変更は知らせない）。
     /// </summary>
     bool syncing;
+    /// <summary>画面の向きを変えたときに呼ぶ処理（右へ回す角度）。メインウィンドウが入れる。</summary>
+    internal Action<int>? RotationChanged;
     /// <summary>
     /// 液晶の表示かコントラストを変えたときに呼ぶ処理（リアル表示か、コントラスト 0〜100）。メインウィンドウが入れる。
     /// </summary>
@@ -480,6 +487,11 @@ internal sealed class DisplayWindow : AppWindow
                 "本体のキーのない所をダブルクリックしても切り替わります。右クリックでメニュー。",
                 "A double-click on the case off the keys switches too. Right-click for the menu."),
             440);
+        var rotationNote = Ui.Note(
+            L.T(
+                "本体の絵を右へ回します。縦長の画面のゲームに使います。",
+                "Turns the picture clockwise, for games with an upright screen."),
+            440);
         var defaultContrast = Ui.Button(L.T("標準に戻す", "Default"), () => contrast.Value = LcdGlass.DefaultContrast);
         var body = new StackPanel {
             Spacing = 10,
@@ -491,7 +503,8 @@ internal sealed class DisplayWindow : AppWindow
                 Ui.CardOf(
                     L.T("液晶のコントラスト", "LCD contrast"),
                     Ui.Stack(Ui.Row(contrast, contrastText, defaultContrast), contrastNote)),
-                Ui.CardOf(L.T("ウィンドウの表示", "Window"), Ui.Stack([.. views, viewNote]))
+                Ui.CardOf(L.T("ウィンドウの表示", "Window"), Ui.Stack([.. views, viewNote])),
+                Ui.CardOf(L.T("画面の向き", "Rotation"), Ui.Stack(Ui.Row(rotations), rotationNote))
             }
         };
         Fill(body, Ui.Footer(null, Ui.Button(L.T("閉じる", "Close"), Close)));
@@ -517,6 +530,14 @@ internal sealed class DisplayWindow : AppWindow
                 if (!syncing && choice.IsChecked == true)
                     AfterimageChanged?.Invoke(choice != noAfterimage, choice == realAfterimage);
             };
+        for (int i = 0; i < rotations.Length; i++) {
+            int degrees = i * 90;
+            var choice = rotations[i];
+            choice.IsCheckedChanged += (_, _) => {
+                if (!syncing && choice.IsChecked == true)
+                    RotationChanged?.Invoke(degrees);
+            };
+        }
         for (int i = 0; i < views.Length; i++) {
             var view = (WindowView)i;
             var choice = views[i];
@@ -539,6 +560,9 @@ internal sealed class DisplayWindow : AppWindow
     /// <summary>テスト用：ウィンドウの表示を選ぶ。</summary>
     /// <param name="view">選ぶ表示（押したときと同じに <see cref="ViewChanged"/> へ知らせる）。</param>
     internal void TestView(WindowView view) => views[(int)view].IsChecked = true;
+    /// <summary>テスト用：画面の向きを選ぶ（押したときと同じに <see cref="RotationChanged"/> へ知らせる）。</summary>
+    /// <param name="degrees">0・90・180・270。</param>
+    internal void TestRotation(int degrees) => rotations[degrees / 90].IsChecked = true;
     /// <summary>表示を今の値に合わせる（メインウィンドウ側で変わったとき）。変更は知らせない。</summary>
     /// <remarks>
     /// ウィンドウを開いたときと、メインウィンドウの側でウィンドウの表示が変わったときにメインウィンドウが呼ぶ。
@@ -548,7 +572,8 @@ internal sealed class DisplayWindow : AppWindow
     /// <param name="view">ウィンドウの表示。</param>
     /// <param name="lcdAfterimage">残像を使うか（<c>false</c> なら「残像なし」）。</param>
     /// <param name="realLike">実機に近い残像か（<paramref name="lcdAfterimage"/> が <c>true</c> のときだけ使う）。</param>
-    internal void Sync(bool realLcd, int lcdContrast, WindowView view, bool lcdAfterimage, bool realLike) {
+    /// <param name="rotation">画面の向き（右へ回す角度）。</param>
+    internal void Sync(bool realLcd, int lcdContrast, WindowView view, bool lcdAfterimage, bool realLike, int rotation) {
         syncing = true;
         try {
             (realLcd ? real : packed).IsChecked = true;
@@ -556,6 +581,7 @@ internal sealed class DisplayWindow : AppWindow
             contrast.Value = lcdContrast;
             contrastText.Text = lcdContrast.ToString();
             views[(int)view].IsChecked = true;
+            rotations[rotation / 90 % 4].IsChecked = true;
         } finally { syncing = false; }
     }
 }

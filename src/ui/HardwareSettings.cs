@@ -68,6 +68,7 @@ internal sealed partial record PrintTarget(string Kind, string Id, string Name)
 /// <param name="LoadRunBasic">「読み込んだら実行する」とき、BASIC のプログラムを RUN するか</param>
 /// <param name="LoadCallCode">「読み込んだら実行する」とき、機械語を CALL するか</param>
 /// <param name="LoadAskCall">CALL する番地が推定のとき、先に聞くか</param>
+/// <param name="Rotation">本体の絵を右へ回す角度（0・90・180・270 度）</param>
 internal sealed record HardwareSettings(
     int InternalKB = 32,
     string CardPath = "",
@@ -100,7 +101,8 @@ internal sealed record HardwareSettings(
     string LoadFolder = "",
     bool LoadRunBasic = true,
     bool LoadCallCode = true,
-    bool LoadAskCall = true)
+    bool LoadAskCall = true,
+    int Rotation = 0)
 {
     /// <summary>選べる RAM の容量（KB）。機種ごとの一覧と直し方は RamSizes。</summary>
     internal static int[] Sizes => RamSizes.Sizes;
@@ -192,6 +194,10 @@ internal sealed record HardwareSettings(
         if (!Themes.Contains(settings.Theme))
             settings = settings with {
                 Theme = "System"
+            };
+        if (settings.Rotation is not (0 or 90 or 180 or 270))
+            settings = settings with {
+                Rotation = 0
             };
         return settings;
     }
